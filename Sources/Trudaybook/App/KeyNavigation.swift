@@ -1,0 +1,89 @@
+import AppKit
+import WebKit
+import TrudaybookCore
+
+/// Стрелки вверх-вниз без модификаторов — к соседнему письму или событию
+/// (с ⇧ — растянуть выделение);
+/// цифры 0–3 — приоритет выбранного;
+/// Esc — снять выбор и вернуться к сводке дня (или очистить поиск);
+/// ↩ — открыть выбранное письмо в отдельном окне.
+///
+/// Через перехват клавиш окна, а не фокус SwiftUI: список писем и таймлайн
+/// — не поля ввода, фокуса у них нет, а переходить хочется сразу после
+/// щелчка по письму. Стрелки не трогаются, когда их ждёт кто-то другой:
+/// поле ввода, текст письма, открытый лист или ответ.
+@MainActor
+enum KeyNavigation {
+    static let up: UInt16 = 126
+    static let down: UInt16 = 125
+    static let delete: UInt16 = 51
+    static let forwardDelete: UInt16 = 117
+    static let escape: UInt16 = 53
+    static let returnKey: UInt16 = 36
+    static let enter: UInt16 = 76
+
+    /// `true` — клавиша обработана и дальше не идёт.
+    static func handle(_ event: NSEvent, window: NSWindow?, model: AppModel) -> Bool {
+        let arrow = event.keyCode == up || event.keyCode == down
+        // ⌫ (и ⌘⌫, как в Почте) — выбранные письма в «Корзину».
+        let erase = event.keyCode == delete || event.keyCode == forwardDelete
+        // Цифры 0–3 — приоритет выбранного письма (как ⌘0…⌘3 в меню).
+        let priority = event.charactersIgnoringModifiers.flatMap(Int.init).flatMap(Priority.init(rawValue:))
+        let escape = event.keyCode == Self.escape
+        let open = event.keyCode == returnKey || event.keyCode == enter
+        // ⇧ со стрелкой — растянуть выделение в списке.
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let extend = arrow && modifiers == .shift
+        guard event.type == .keyDown, arrow || priority != nil || erase || escape || open,
+              let window, event.window === window, window.attachedSheet == nil,
+              modifiers.isEmpty || extend || (erase && modifiers == .command),
+              model.draft == nil,
+              // Список и таймлайн, по которым ходят стрелки, — на домашней
+              // и в почте; в календаре Esc закрывает встречу справа.
+              model.section == .home || model.section == .mail || (escape && model.section == .calendar)
+        else { return false }
+        if let responder = window.firstResponder, isTextOrWeb(responder) { return false }
+        if escape {
+            // Как щелчок по пустому месту: к сводке дня.
+            if model.selectedID != nil || !model.multiSelection.isEmpty {
+                model.showDayOverview()
+            } else if model.relatedTarget != nil {
+                model.clearRelated()
+            } else if model.showsDashboard, !model.dashboardSearch.isEmpty {
+                model.dashboardSearch = ""
+            } else if model.showsDashboard, model.dashboardListOpen {
+                model.closeDashboardList()
+            } else if !model.searchText.isEmpty {
+                model.searchText = ""
+            } else {
+                return false
+            }
+        } else if open {
+            guard let item = model.selectedItem, item.kind == .mail else { return false }
+            LetterWindow.show(item, model: model)
+        } else if erase {
+            let targets = model.trashTargets
+            guard !targets.isEmpty else { return false }
+            model.trash(targets)
+        } else if let priority {
+            guard let id = model.selectedID else { return false }
+            model.setPriority(priority, for: id)
+        } else if extend {
+            model.extendSelection(by: event.keyCode == down ? 1 : -1)
+        } else {
+            model.moveSelection(by: event.keyCode == down ? 1 : -1)
+        }
+        return true
+    }
+
+    private static func isTextOrWeb(_ responder: NSResponder) -> Bool {
+        if responder is NSText { return true }
+        var view = responder as? NSView
+        while let current = view {
+            if current is WKWebView || current is NSTextView || current is NSTextField
+                || current is NSDatePicker || current is NSPopUpButton || current is NSStepper { return true }
+            view = current.superview
+        }
+        return false
+    }
+}
