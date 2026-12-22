@@ -616,6 +616,7 @@ private struct AssistantCircle: View {
         .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
         .labelHelp(model.assistantOpen ? String(localized: "Закрыть чат с ассистентом (⌥⌘A)")
                                        : String(localized: "Чат с ассистентом (⌥⌘A)"))
+        .tourSpot(.assistantButton)
     }
 }
 
@@ -711,6 +712,7 @@ struct SectionPage<Content: View, Trailing: View>: View {
                         .background(Panel())
                         .clipShape(RoundedRectangle(cornerRadius: Panel.radius, style: .continuous))
                         .frame(width: Self.assistantWidth)
+                        .tourSpot(.assistant)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
                 if model.dayCalendarOpen {

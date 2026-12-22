@@ -6,7 +6,7 @@ import TrudaybookCore
 
 /// Части главного окна, на которые показывает обучение.
 enum TourSpot: Hashable {
-    case widgets, workspace, actionBar, create, timeline, inspector, mailList, month, note, assistantButton, assistant, phoneButton, phone, sections
+    case calendar, widgets, workspace, actionBar, create, timeline, inspector, mailList, month, note, assistantButton, assistant, phoneButton, phone, sections
 }
 
 /// Где на экране эти части: собирается со всего окна через предпочтения.
@@ -37,6 +37,7 @@ struct TourStep {
     let symbol: String
     let title: String
     let text: String
+    var section: AppSection = .home
     var task: Task?
     var taskTitle: String?
 
@@ -47,61 +48,40 @@ struct TourStep {
                      text: String(localized: "Почта, календарь, заметки и телефон — в одном рабочем пространстве. Покажем всё на тестовых письмах и встречах: нажимайте смело — ваши почта и календарь не затронуты.")),
             TourStep(spots: [.sections], symbol: "square.stack",
                      title: String(localized: "Разделы"),
-                     text: String(localized: "Слева — разделы: почта, календарь, заметки и телефон на всё окно, а домик — домашняя, эта страница, где всё вместе (⌃⌘1–⌃⌘5). Под ними — «Сейчас»: дата, погода, ближайшая встреча и пропущенные звонки. Круг сверху — профиль, внизу — связь (почта и телефон: зелёная точка — всё в порядке), ассистент и настройки. Дальше — по домашней.")),
+                     text: String(localized: "Слева переключайте почту, календарь, домашний экран, заметки и телефон. Внизу находятся ассистент и настройки. Далее познакомимся с каждым разделом."), section: .home),
+            TourStep(spots: [.mailList], symbol: "tray",
+                     title: String(localized: "Почта"),
+                     text: String(localized: "Папки слева, письма по центру, чтение справа. Ищите письма по теме и людям, раскрывайте диалоги и используйте «Найти связанные» для всей переписки."), section: .mail,
+                     task: .selectMail, taskTitle: String(localized: "Выберите письмо")),
+            TourStep(spots: [.inspector], symbol: "envelope.open",
+                     title: String(localized: "Работа с письмом"),
+                     text: String(localized: "Ответьте, перешлите или отложите письмо прямо из области чтения. Двойной щелчок открывает письмо в отдельном окне. Архив — ⌘E, отмена — ⌘Z."), section: .mail,
+                     task: .archive, taskTitle: String(localized: "Уберите письмо в архив — ⌘E или кнопкой")),
+            TourStep(spots: [.calendar], symbol: "calendar",
+                     title: String(localized: "Календарь"),
+                     text: String(localized: "Переключайтесь между годом, месяцем, неделей и днём. Откройте встречу, чтобы увидеть участников, ответить на приглашение или подключиться к созвону. Свою встречу можно перенести перетаскиванием."), section: .calendar,
+                     task: .moveMeeting, taskTitle: String(localized: "Перенесите встречу")),
+            TourStep(spots: [.create], symbol: "plus",
+                     title: String(localized: "Создать"),
+                     text: String(localized: "Плюс справа вверху доступен в каждом разделе. Наведите мышь и выберите письмо, встречу, напоминание, звонок или заметку. Перетащите значок встречи на нужное время календаря."), section: .calendar),
+            TourStep(spots: [.note], symbol: "note.text",
+                     title: String(localized: "Заметки"),
+                     text: String(localized: "Ведите заметки дня, недели, месяца или свободные записи. Используйте форматирование, таблицы и списки дел. Ассистент может подготовить повестку или итоги."), section: .notes),
+            TourStep(spots: [.phone], symbol: "phone.fill",
+                     title: String(localized: "Телефон"),
+                     text: String(localized: "Звоните через SIP, смотрите журнал и пропущенные вызовы, сохраняйте контакты. В обучении звонок тестовый. Подключение АТС находится в настройках телефона."), section: .phone,
+                     task: .dial, taskTitle: String(localized: "Позвоните — в обучении ответят понарошку")),
             TourStep(spots: [.workspace, .widgets], symbol: "slider.horizontal.3",
                      title: String(localized: "Настроить рабочее пространство"),
-                     text: String(localized: "Откройте настройки виджетов и нажмите «Добавить виджет». В галерее можно посмотреть примеры и выбрать нужный блок. Перетаскивайте блоки за ручку или меняйте порядок стрелками. Кнопка ширины позволяет поставить два виджета в ряд. Высоту таймлайна и заметки меняйте нижней ручкой. Раскладка сохраняется, правая панель всегда остаётся на экране.")),
-            TourStep(spots: [.create], symbol: "plus",
-                     title: String(localized: "Создать"),
-                     text: String(localized: "Кнопка создания всегда справа вверху. Наведите мышь для выбора письма, встречи, напоминания, звонка или заметки. Щелчок создаёт объект текущего раздела. Встречу или напоминание можно перетащить на время в календаре.")),
-            TourStep(spots: [.inspector], symbol: "sidebar.right",
-                     title: String(localized: "Окно событий"),
-                     text: String(localized: "Справа всегда остаётся сводка дня или выбранное событие. Нажмите счётчик фильтра, чтобы увидеть его письма или звонки. Нажмите письмо, встречу или напоминание для просмотра. Кнопка возврата ведёт к списку или сводке дня.")),
-            TourStep(spots: [.timeline], symbol: "calendar.day.timeline.left",
-                     title: String(localized: "Таймлайн дня"),
-                     text: String(localized: "Часы идут сверху вниз: слева — письма по времени прихода, посередине — встречи и напоминания, справа — погода по часам. Красная линия — сейчас (в обучении всегда утро). Листать дни — «‹ Сегодня ›» над таймлайном, рядом — «День | Неделя». Двойной щелчок по своей встрече открывает её редактор, по письму — отдельное окно."),
-                     task: .selectMail, taskTitle: String(localized: "Щёлкните письмо на таймлайне")),
-            TourStep(spots: [.inspector], symbol: "sidebar.right",
-                     title: String(localized: "Письмо или встреча — справа"),
-                     text: String(localized: "Здесь читают и отвечают. Значки вверху справа: письмо на белом листе, приоритет, «Сохранить» в файл и отдельное окно. У приглашения — «Принять» и «Отклонить». Пока ничего не выбрано, здесь сводка дня: встречи впереди, непрочитанные письма и напоминания.")),
-            TourStep(spots: [.actionBar], symbol: "hand.tap",
-                     title: String(localized: "Действия"),
-                     text: String(localized: "В архив, ответить, переслать, отложить — кнопками, клавишами (⌘E, ⌘R, ⇧⌘F…) или перетаскиванием: бросьте карточку на кнопку. Ошиблись — ⌘Z. Наведите на значок — появится подпись. Набор и порядок кнопок — в Настройках → Оформление.")),
-            TourStep(spots: [.mailList], symbol: "tray",
-                     title: String(localized: "Входящие"),
-                     text: String(localized: "Письма Входящих, новые сверху. ↑↓ — соседнее письмо, ⇧ или ⌘ со щелчком — выделить несколько и убрать пачкой, ⌫ — в корзину, Esc — к сводке дня. Другие папки — вкладками рядом."),
-                     task: .archive, taskTitle: String(localized: "Уберите письмо в архив — ⌘E или кнопкой")),
-            TourStep(spots: [.timeline], symbol: "arrow.left.and.right",
-                     title: String(localized: "Перенос перетаскиванием"),
-                     text: String(localized: "Потяните свою встречу по таймлайну — подсказка покажет новое время; если есть участники, приложение сначала спросит. Чужую встречу переносит организатор. Письмо, брошенное ниже красной линии, отложится до этого времени."),
-                     task: .moveMeeting, taskTitle: String(localized: "Перенесите встречу или бросьте письмо на время")),
-            TourStep(spots: [.create], symbol: "plus",
-                     title: String(localized: "Создать"),
-                     text: String(localized: "Наведите на плюс для выбора объекта или щёлкните для создания письма. Перетащите значок встречи или напоминания на календарь, чтобы задать время."),
-                     task: .create, taskTitle: String(localized: "Создайте что-нибудь")),
-            TourStep(spots: [.month, .note], symbol: "calendar",
-                     title: String(localized: "Месяц и заметка дня"),
-                     text: String(localized: "Щёлкните день — таймлайн перейдёт к нему; точки — дни со встречами. Название месяца открывает весь год, «#» — номера недель. Ниже — заметка дня, ⌘J открывает её в окне. Месяц и встречи есть и в значке в строке меню.")),
+                     text: String(localized: "На домашнем экране добавляйте виджеты из галереи, меняйте их порядок и размеры. Настройте счётчики писем и звонков. Справа всегда доступны сводка дня и выбранное событие."), section: .home),
             TourStep(spots: [.assistantButton], symbol: "bubble.left.and.text.bubble.right",
                      title: String(localized: "Ассистент"),
-                     text: String(localized: "Поле над письмом — вопрос ИИ, который знает ваши встречи, напоминания, письма и заметку дня. Пишите сразу: после ↩ чат раскроется с ответом. Кнопка слева от поля или ⌥⌘A открывает чат и так, в разделах — кнопка внизу панели слева. Всё работает на этом Mac через Ollama — письма в интернет не уходят."),
+                     text: String(localized: "Ассистент может пересказать письмо, составить ответ или подготовить встречу и напоминание. Он работает локально через Ollama. Откройте чат и попробуйте пример."), section: .mail,
                      task: .openAssistant, taskTitle: String(localized: "Задайте вопрос или откройте чат кнопкой слева")),
-            TourStep(spots: [.assistant], symbol: "square.grid.2x2",
-                     title: String(localized: "Плитки и вопросы"),
-                     text: String(localized: "Плитка — готовая просьба: «Мой день», «Ждут ответа», «Пересказать письмо»… Или спросите своими словами. Письмо или встречу приложат «+» или команды /mail и /cal со словами из темы. Зажмите кнопку отправки и говорите: отпустите — отправится, потяните вверх — запись без рук."),
-                     task: .askAssistant, taskTitle: String(localized: "Нажмите плитку или задайте вопрос")),
             TourStep(spots: [.assistant], symbol: "rectangle.on.rectangle",
                      title: String(localized: "Предлагает ассистент — решаете вы"),
-                     text: String(localized: "Напоминание, встречу, письмо или запись в заметку дня ассистент присылает карточкой — без вашего нажатия ничего не создаётся. Письмо откроется в отдельном окне, отправляете его сами. «Напомни в 9:00», сказанное после девяти, — это завтра, и карточка так и пишет."),
+                     text: String(localized: "Проверьте карточку предложенного напоминания. Действие выполняется после вашего подтверждения."), section: .mail,
                      task: .useCard, taskTitle: String(localized: "Нажмите «Создать» на карточке")),
-            TourStep(spots: [.phoneButton], symbol: "phone.fill",
-                     title: String(localized: "Телефон"),
-                     text: String(localized: "Звонки через АТС компании (SIP) — прямо в Trudaybook. Включается в Настройках → Телефон: адрес АТС, добавочный и пароль. Кнопка открывает телефон справа, на месте письма; во время разговора на ней идёт время, а у пропущенных — их число. ⌥⌘P — открыть и закрыть; у телефона есть и свой раздел."),
-                     task: .openPhone, taskTitle: String(localized: "Откройте телефон")),
-            TourStep(spots: [.phone], symbol: "circle.grid.3x3.fill",
-                     title: String(localized: "Набор, недавние и номера"),
-                     text: String(localized: "Номер набирают клавишами панели или с клавиатуры. «Недавние» — журнал звонков, «Номера» — сохранённые, избранные со звёздочкой сверху. Номеру можно дать имя — правой кнопкой по звонку. Входящий покажет окошко в углу экрана со звуком, а Trunook — ещё и плашку в вырезе."),
-                     task: .dial, taskTitle: String(localized: "Позвоните — в обучении ответят понарошку")),
             TourStep(spots: [], symbol: "checkmark.seal",
                      title: String(localized: "Готово"),
                      text: String(localized: "Подключите почту и календари — и таймлайн заполнится вашими делами. Ассистенту нужна Ollama: Настройки → ИИ предложат её установить. Пройти обучение снова — в меню профиля (круг слева вверху), в Настройках → Оформление или в меню «Справка».")),
@@ -134,10 +114,10 @@ final class TourState: ObservableObject {
 
     /// Подготовить окно к шагу: правой панели нужно выбранное письмо.
     func enter(model: AppModel) {
-        // Ушли в другой раздел — остальные шаги про домашнюю: вернуть на неё,
-        // иначе подсвечивать было бы нечего.
-        if !step.spots.contains(.sections), !step.spots.isEmpty, model.section != .home { model.show(.home) }
-        model.dashboardHome = index < 5
+        model.show(step.section)
+        model.dashboardHome = step.section == .home
+        if step.section == .calendar { model.showCalendar(.day); model.showDayOverview() }
+        if step.task == .selectMail { model.showDayOverview() }
         switch step.task {
         case .archive: unresolvedBefore = model.unresolved.count
         case .moveMeeting:
@@ -147,7 +127,7 @@ final class TourState: ObservableObject {
         default: break
         }
         let chat = step.spots.contains(.assistant)
-        if (step.spots.contains(.inspector) && !model.dashboardHome) || step.spots.contains(.assistantButton) || chat, model.selectedItem == nil {
+        if step.spots.contains(.inspector) || step.spots.contains(.assistantButton) || chat, model.selectedItem == nil {
             model.selectedID = (model.dayItems.first { $0.kind == .mail } ?? model.unresolved.first)?.id
         }
         // Чат открыт только на своих шагах: вернулись к прежним — панель
@@ -159,7 +139,7 @@ final class TourState: ObservableObject {
         }
         // Телефон — так же: открыт на своём шаге, на прежних — письмо.
         // Кнопку телефона нажимает сам человек.
-        if step.spots.contains(.phone) {
+        if step.spots.contains(.phone), step.section != .phone {
             withAnimation(Motion.move) { model.phoneOpen = true }
         } else if !step.spots.isEmpty, !step.spots.contains(.phoneButton) {
             withAnimation(Motion.move) { model.phoneOpen = false }
@@ -403,7 +383,7 @@ private struct TourOverlay: View {
         if hole.maxX + margin + width + margin <= size.width {
             return CGPoint(x: hole.maxX + margin + width / 2, y: clampY(hole.midY))
         }
-        return middle
+        return CGPoint(x: size.width - width / 2 - margin, y: size.height - height / 2 - margin - 60)
     }
 }
 

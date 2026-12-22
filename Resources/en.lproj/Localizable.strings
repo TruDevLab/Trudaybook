@@ -104,6 +104,7 @@
 "Анна Смирнова" = "Anna Smirnova";
 "Архив" = "Archive";
 "Ассистент" = "Assistant";
+"Ассистент может пересказать письмо, составить ответ или подготовить встречу и напоминание. Он работает локально через Ollama. Откройте чат и попробуйте пример." = "The assistant can summarize an email, draft a reply or prepare a meeting or reminder. It runs locally through Ollama. Open the chat and try an example.";
 "Без TLS пароль не уходит, но номера и сам разговор идут по сети открыто. В офисной сети так обычно и бывает; для звонков через интернет выберите TLS." = "Without TLS your password is not sent, but numbers and the conversation itself travel over the network unencrypted. That is usual in an office network; for calls over the internet, choose TLS.";
 "Без адресов и текста писем; файл читает лишь Trunook на этом Mac." = "No addresses or email text; the file is read only by Trunook on this Mac.";
 "Без выделения" = "No highlight";
@@ -172,6 +173,7 @@
 "Важных: %lld" = "Important: %lld";
 "Ваш календарь в этот день; снизу — приглашение" = "Your calendar that day; the invitation is below";
 "Ваш ответ" = "Your response";
+"Ведите заметки дня, недели, месяца или свободные записи. Используйте форматирование, таблицы и списки дел. Ассистент может подготовить повестку или итоги." = "Keep daily, weekly, monthly or free-form notes. Use formatting, tables and checklists. The assistant can prepare an agenda or summary.";
 "Везде" = "Everywhere";
 "Вернувшееся отложенное письмо" = "Snoozed email coming back";
 "Вернулось %lld %@" = "%lld %@ back from snooze";
@@ -454,6 +456,7 @@
 "Запускаю Ollama…" = "Starting Ollama…";
 "Запустить Ollama" = "Start Ollama";
 "Затемнение" = "Dimming";
+"Звоните через SIP, смотрите журнал и пропущенные вызовы, сохраняйте контакты. В обучении звонок тестовый. Подключение АТС находится в настройках телефона." = "Make SIP calls, view history and missed calls, and save contacts. Calls in the tour are simulated. Configure your PBX in Phone settings.";
 "Звонить и принимать звонки в Trudaybook" = "Make and receive calls in Trudaybook";
 "Звонит…" = "Ringing…";
 "Звонки через АТС компании (SIP) — прямо в Trudaybook. Включается в Настройках → Телефон: адрес АТС, добавочный и пароль. Кнопка открывает телефон справа, на месте письма; во время разговора на ней идёт время, а у пропущенных — их число. ⌥⌘P — открыть и закрыть; у телефона есть и свой раздел." = "Calls through your company's PBX (SIP) — right in Trudaybook. Turn it on in Settings → Phone: the PBX address, extension and password. The button opens the phone on the right, in place of the email; during a call it shows the time, and missed calls show their count. ⌥⌘P opens and closes it; the phone also has its own section.";
@@ -660,6 +663,7 @@
 "На 30 минут позже" = "30 minutes later";
 "На Mac" = "On Mac";
 "На весь день" = "All day";
+"На домашнем экране добавляйте виджеты из галереи, меняйте их порядок и размеры. Настройте счётчики писем и звонков. Справа всегда доступны сводка дня и выбранное событие." = "Add widgets from the gallery on Home, reorder and resize them. Configure mail and call counters. The day summary and selected item are always available on the right.";
 "На значке — сегодняшнее число; по нажатию — месяц и встречи дня с кнопкой «Подключиться»." = "The icon shows today’s date; click it for the month and the day’s meetings with a “Join” button.";
 "На напоминание отвечать некому" = "There's no one to reply to on a reminder";
 "На таймлайне" = "On timeline";
@@ -909,6 +913,7 @@
 "Ответить на письмо" = "Reply to email";
 "Ответить — черновик откроется в главном окне" = "Reply — the draft opens in the main window";
 "Ответы собираются под самым свежим письмом переписки; стрелка слева раскрывает весь диалог." = "Replies are grouped under the newest email of the thread; the arrow on the left expands the whole conversation.";
+"Ответьте, перешлите или отложите письмо прямо из области чтения. Двойной щелчок открывает письмо в отдельном окне. Архив — ⌘E, отмена — ⌘Z." = "Reply, forward or snooze directly from the reading pane. Double-click to open a message in its own window. Archive with ⌘E; undo with ⌘Z.";
 "Отвечает" = "Answering";
 "Отвечает сервер Exchange — даже когда Mac выключен. Каждому отправителю ответ уходит один раз." = "The Exchange server replies — even when your Mac is off. Each sender gets the reply once.";
 "Отвечает сразу, но в длинных письмах ошибается чаще." = "Answers instantly but makes more mistakes in long emails.";
@@ -1007,6 +1012,7 @@
 "Папки" = "Folders";
 "Папки в списке писем" = "Folders in the email list";
 "Папки появятся после первой синхронизации" = "Folders will appear after the first sync";
+"Папки слева, письма по центру, чтение справа. Ищите письма по теме и людям, раскрывайте диалоги и используйте «Найти связанные» для всей переписки." = "Folders on the left, messages in the center, reading on the right. Search by subject or people, expand conversations and use Find Related for the full thread.";
 "Пароль" = "Password";
 "Пароль проверяется на сервере и сохраняется в Связке ключей — письма и отметки остаются. Поле не показывает набранное; ошибка входа — значит, пароль не подошёл." = "The password is verified against the server and saved to the Keychain — mail and marks stay put. The field hides what you type; a sign-in error means the password was not accepted.";
 "Пароль удалится из Связки ключей, а скачанные письма — с этого Mac. На сервере ничего не изменится." = "The password will be removed from the Keychain, and downloaded emails from this Mac. Nothing changes on the server.";
@@ -1016,12 +1022,14 @@
 "Перезапустить" = "Restart";
 "Перезапустить и обновить" = "Restart and Update";
 "Перезвонить" = "Call back";
+"Переключайтесь между годом, месяцем, неделей и днём. Откройте встречу, чтобы увидеть участников, ответить на приглашение или подключиться к созвону. Свою встречу можно перенести перетаскиванием." = "Switch between year, month, week and day. Open a meeting to see attendees, respond to an invitation or join a call. Drag your own meeting to reschedule it.";
 "Переменная облачность" = "Partly cloudy";
 "Переместить вверх" = "Move up";
 "Переместить влево" = "Move left";
 "Переместить вниз" = "Move down";
 "Переместить во Входящие" = "Move to Inbox";
 "Переместить вправо" = "Move right";
+"Перенесите встречу" = "Reschedule a meeting";
 "Перенесите встречу или бросьте письмо на время" = "Move a meeting or drop an email on a time";
 "Перенесите встречу на другое время" = "Move a meeting to another time";
 "Перенести" = "Reschedule";
@@ -1113,6 +1121,7 @@
 "Плитка — готовая просьба: «Мой день», «Ждут ответа», «Пересказать письмо»… Или спросите своими словами. Письмо или встречу приложат «+» или команды /mail и /cal со словами из темы. Зажмите кнопку отправки и говорите: отпустите — отправится, потяните вверх — запись без рук." = "A tile is a ready-made request: “My day”, “Awaiting reply”, “Summarize email”… Or ask in your own words. Attach an email or meeting with “+” or the /mail and /cal commands plus words from the subject. Hold the send button and speak: release to send, drag up to keep recording hands-free.";
 "Плитки и вопросы" = "Tiles and questions";
 "Плотность списка" = "List density";
+"Плюс справа вверху доступен в каждом разделе. Наведите мышь и выберите письмо, встречу, напоминание, звонок или заметку. Перетащите значок встречи на нужное время календаря." = "The plus at the top right is available in every section. Hover to choose an email, meeting, reminder, call or note. Drag the meeting icon to the desired time on the calendar.";
 "Пн" = "Mo";
 "По" = "To";
 "По будням" = "Every weekday";
@@ -1274,6 +1283,7 @@
 "Проверить почту сейчас" = "Check mail now";
 "Проверить снова" = "Check again";
 "Проверка: заметка дня для Trunook" = "Test: day note for Trunook";
+"Проверьте карточку предложенного напоминания. Действие выполняется после вашего подтверждения." = "Review the suggested reminder card. The action runs after you confirm it.";
 "Проверьте модель в Настройках → ИИ или выберите другую." = "Check the model in Settings → AI or choose another one.";
 "Проверяем…" = "Checking…";
 "Проверять обновления" = "Check for updates";
@@ -1302,6 +1312,7 @@
 "Прошло" = "Passed";
 "Пт" = "Fr";
 "Пятна света плывут" = "Light spots drift";
+"Работа с письмом" = "Working with email";
 "Рабочая неделя или полная" = "Work week or full week";
 "Рабочие часы на шкале светлее, остальные — чуть темнее. Сколько часов видно — подбирается под высоту таймлайна; ⌘= и ⌘− меняют масштаб до следующей смены этой настройки." = "Working hours are lighter on the timeline, the rest slightly darker. The visible hours fit the timeline height; ⌘= and ⌘− change the zoom until you change this setting again.";
 "Рабочий день" = "Working day";
@@ -1424,6 +1435,7 @@
 "Скрыть папки" = "Hide folders";
 "Скрыть разобранные письма с таймлайна (⇧⌘H)" = "Hide handled emails from the timeline (⇧⌘H)";
 "Сланец" = "Slate";
+"Слева переключайте почту, календарь, домашний экран, заметки и телефон. Внизу находятся ассистент и настройки. Далее познакомимся с каждым разделом." = "Switch between Mail, Calendar, Home, Notes and Phone on the left. The assistant and settings are below. Next, explore each section.";
 "Слева — разделы: почта, календарь, заметки и телефон на всё окно, а домик — домашняя, эта страница, где всё вместе (⌃⌘1–⌃⌘5). Под ними — «Сейчас»: дата, погода, ближайшая встреча и пропущенные звонки. Круг сверху — профиль, внизу — связь (почта и телефон: зелёная точка — всё в порядке), ассистент и настройки. Дальше — по домашней." = "On the left are the sections: mail, calendar, notes and phone across the whole window, and the house is Home — this page, with everything together (⌃⌘1–⌃⌘5). Below them is “Now”: the date, the weather, the next meeting and missed calls. The circle at the top is your profile; at the bottom — connection status (mail and phone: a green dot means all is well), the assistant and settings. Next — a tour of Home.";
 "Следующая неделя" = "Next Week";
 "Следующая неделя (⌘])" = "Next week (⌘])";

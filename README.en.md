@@ -2,12 +2,10 @@
 
 [Русский](README.md) · **English** · [简体中文](README.zh.md)
 
-A macOS workspace: mail, calendar, notes and phone in one window. At its
-heart is the day timeline: emails sit where they arrived, meetings where
-they start, and everything still to sort piles up in one list until you
-clear it.
+A macOS workspace for mail, calendar, reminders, notes and phone in one window.
+Customize Home to suit your working day.
 
-![Home: emails and meetings on the day timeline](docs/day-en.png)
+![Home with widgets and daily overview](docs/day-en.png)
 
 **Everything stays on your Mac.** Mail comes straight from your mail
 servers, passwords live in the macOS Keychain, AI runs on this same Mac,
@@ -36,13 +34,15 @@ with a join button and missed calls; at the bottom — connection status (mail
 and phone: “online”, “error” or “away” under the icon), the assistant and
 settings.
 
-Home has everything together. At the top is the day timeline: emails,
-meetings and reminders by the hour. Drag any item onto **Archive**,
-**Reply**, **Snooze** — or straight onto the timeline, to a new time. Below
-are the **Inbox** and other folders as tabs, the month and the day note. On the
-right — the selected email or meeting in full, and with nothing selected,
-a summary of the day: meetings ahead, unread emails, reminders and the week
-ahead.
+Home has an adaptive widget layout. Add widgets from a visual gallery, reorder
+and resize them. Configure mail and SIP call counters by conditions, folders,
+senders and date range. Basic conditions work without AI. The next meeting,
+day calendar, reminders and other widgets sit on the left. The right pane
+shows the daily overview, selected filter results or selected item. Switch
+to the classic timeline at the top.
+
+The universal **+** at the top right creates an email, meeting, reminder,
+call or note. Hover to choose.
 
 ---
 
@@ -52,9 +52,8 @@ ahead.
 
 - iCloud, Gmail, Yandex, Mail.ru and any IMAP/SMTP server; corporate
   Exchange directly over EWS. Several mailboxes at once.
-- Folders as a tree; folders added or renamed on the server show up by
-  themselves. Up to four favorites as buttons at the bottom (by default
-  Inbox, Sent, Archive).
+- Folder tree with automatic server updates and adjustable column widths.
+- Conversation previews, Find Related for the complete thread including sent replies, and configurable read marking.
 - Search by subject and people, and on the server — by message text.
 - Replies with formatting, attachments and a signature; drafts save themselves.
   Attachments are large tiles above the text; paste a screenshot with ⌘V

@@ -61,10 +61,10 @@ struct MailSectionView: View {
                             ResizeHandle(value: $preferredFolderWidth, current: folderWidth, range: 150...folderLimit,
                                          dimension: .width, reset: 0, name: String(localized: "Ширина папок"))
                         }
-                        MailListPanel(showsTabs: false).frame(width: list)
+                        MailListPanel(showsTabs: false).frame(width: list).tourSpot(.mailList)
                         ResizeHandle(value: $preferredListWidth, current: list, range: 260...listLimit,
                                      dimension: .width, reset: 0, name: String(localized: "Ширина списка писем"))
-                        letter.frame(maxWidth: .infinity)
+                        letter.frame(maxWidth: .infinity).tourSpot(.inspector)
                     }
                 }
             }

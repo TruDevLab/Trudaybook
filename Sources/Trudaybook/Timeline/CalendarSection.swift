@@ -29,6 +29,7 @@ struct CalendarSectionView: View {
                 // Нижняя капсула плавает над сеткой, запас прокрутки позволяет
                 // вывести выбранное событие целиком из-под неё.
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .tourSpot(.calendar)
                 if calendarsOpen {
                     CalendarListPanel { calendarsOpen = false }
                         .frame(width: Self.calendarsWidth)

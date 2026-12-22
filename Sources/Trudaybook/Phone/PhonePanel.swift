@@ -273,6 +273,7 @@ struct PhonePanel: View {
             RoundCallButton(symbol: "phone.fill", tint: Palette.success, title: String(localized: "Позвонить")) { callDialed() }
                 .disabled(PhoneNumber.dialable(phone.dialed).isEmpty || !phone.isRegistered)
         }
+        .tourSpot(.phone)
     }
 
     /// Чей номер набран — или «Сохранить номер».

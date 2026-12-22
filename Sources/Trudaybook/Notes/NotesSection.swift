@@ -74,7 +74,7 @@ struct NotesSectionView: View {
         SectionPage(.notes, capsule: capsule) {
             HStack(spacing: MainView.gap) {
                 list.frame(width: Self.listWidth)
-                editor
+                editor.tourSpot(.note)
             }
         }
         .onAppear {
