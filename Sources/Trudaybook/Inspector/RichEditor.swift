@@ -18,7 +18,12 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
     }
 
     weak var textView: NSTextView? {
-        didSet { if textView !== oldValue { undo = UndoManager() } }
+        didSet {
+            if textView !== oldValue {
+                undo = UndoManager()
+                refreshFormat()
+            }
+        }
     }
     /// Своя история отмены у поля, а не общая у окна. `NSUndoManager` не
     /// держит то, что отменяет: шаги закрытого ответа оставались в истории
@@ -36,6 +41,80 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
     var onRewrite: ((ModelPrompts.Rewrite) -> Void)?
     /// Выделено ли что-то — для кнопки ИИ над полем.
     @Published private(set) var hasSelection = false
+
+    struct FormatState: Equatable {
+        var family: String? = ""
+        var size: CGFloat? = RichTextHTML.bodySize
+        var bold = false
+        var italic = false
+        var underline = false
+        var strike = false
+        var linked = false
+        var lineSpacing: CGFloat? = 1
+        var alignment: NSTextAlignment? = .natural
+        var list: ListKind?
+        var foreground: NSColor?
+        var background: NSColor?
+        var mixedForeground = false
+        var mixedBackground = false
+    }
+
+    @Published private(set) var format = FormatState()
+
+    /// Курсор использует атрибуты набора, выделение — общие свойства всех его частей.
+    /// Публикация только при изменении стиля, чтобы набор текста не обновлял панель.
+    private func refreshFormat() {
+        guard let view = textView, let storage = view.textStorage else { return }
+        let range = view.selectedRange()
+        let manager = NSFontManager.shared
+
+        func state(_ attributes: [NSAttributedString.Key: Any]) -> FormatState {
+            let font = attributes[.font] as? NSFont ?? Self.bodyFont
+            let family = font.familyName ?? ""
+            let system = family.hasPrefix(".") || family == NSFont.systemFont(ofSize: font.pointSize).familyName
+            let traits = manager.traits(of: font)
+            let foreground = attributes[.foregroundColor] as? NSColor
+            let paragraph = attributes[.paragraphStyle] as? NSParagraphStyle
+            return FormatState(family: system ? "" : family, size: font.pointSize,
+                               bold: traits.contains(.boldFontMask), italic: traits.contains(.italicFontMask),
+                               underline: (attributes[.underlineStyle] as? Int ?? 0) != 0,
+                               strike: (attributes[.strikethroughStyle] as? Int ?? 0) != 0,
+                               linked: attributes[.link] != nil,
+                               lineSpacing: max(paragraph?.lineHeightMultiple ?? 1, 1),
+                               alignment: paragraph?.alignment ?? .natural,
+                               foreground: foreground == NSColor.textColor ? nil : foreground,
+                               background: attributes[.backgroundColor] as? NSColor)
+        }
+
+        var next = state(view.typingAttributes)
+        if range.length > 0, NSMaxRange(range) <= storage.length {
+            next = state(storage.attributes(at: range.location, effectiveRange: nil))
+            storage.enumerateAttributes(in: range) { attributes, _, _ in
+                let other = state(attributes)
+                if next.family != other.family { next.family = nil }
+                if next.size != other.size { next.size = nil }
+                next.bold = next.bold && other.bold
+                next.italic = next.italic && other.italic
+                next.underline = next.underline && other.underline
+                next.strike = next.strike && other.strike
+                next.linked = next.linked && other.linked
+                if next.lineSpacing != other.lineSpacing { next.lineSpacing = nil }
+                if next.alignment != other.alignment { next.alignment = nil }
+                if next.foreground != other.foreground { next.foreground = nil; next.mixedForeground = true }
+                if next.background != other.background { next.background = nil; next.mixedBackground = true }
+            }
+        }
+        let string = storage.string as NSString
+        if NSMaxRange(range) <= string.length {
+            let paragraphs = string.paragraphRange(for: range)
+            var kinds: [ListKind?] = []
+            string.enumerateSubstrings(in: paragraphs, options: [.byParagraphs]) { line, _, _, _ in
+                kinds.append(ListKind.allCases.first { Self.marker(in: line ?? "", kind: $0) != nil })
+            }
+            if let first = kinds.first, kinds.allSatisfy({ $0 == first }) { next.list = first }
+        }
+        if next != format { format = next }
+    }
 
     var attributed: NSAttributedString {
         textView.map { NSAttributedString(attributedString: $0.attributedString()) } ?? NSAttributedString()
@@ -104,6 +183,7 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
         undo.removeAllActions()
         textView.typingAttributes = [.font: Self.bodyFont, .foregroundColor: NSColor.textColor]
         textView.setSelectedRange(NSRange(location: 0, length: 0))
+        refreshFormat()
     }
 
     /// Вставить собранный текст (повестку, итоги) с отменой по ⌘Z.
@@ -152,7 +232,10 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
     func textViewDidChangeSelection(_ notification: Notification) {
         let selected = (textView?.selectedRange().length ?? 0) > 0
         if selected != hasSelection { hasSelection = selected }
+        refreshFormat()
     }
+
+    func textViewDidChangeTypingAttributes(_ notification: Notification) { refreshFormat() }
 
     /// Меню правой кнопки: «ИИ» с правками выделенного — над пунктами системы.
     func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
@@ -196,6 +279,8 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
         let range = view.selectedRange()
         if range.length == 0 {
             if let value { view.typingAttributes[key] = value } else { view.typingAttributes.removeValue(forKey: key) }
+            refreshFormat()
+            focus()
             return
         }
         edit(range) {
@@ -352,6 +437,8 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
         let range = view.selectedRange()
         guard range.length > 0 else {
             view.typingAttributes[.font] = transform(view.typingAttributes[.font] as? NSFont ?? Self.bodyFont)
+            refreshFormat()
+            focus()
             return
         }
         edit(range) {
@@ -377,10 +464,12 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
         guard range.length > 0 else {
             let font = view.typingAttributes[.font] as? NSFont ?? Self.bodyFont
             view.typingAttributes[.font] = converted(font, remove: manager.traits(of: font).contains(trait))
+            refreshFormat()
+            focus()
             return
         }
-        let first = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont ?? Self.bodyFont
-        let remove = manager.traits(of: first).contains(trait)
+        refreshFormat()
+        let remove = trait == .boldFontMask ? format.bold : format.italic
         edit(range) {
             storage.enumerateAttribute(.font, in: range) { value, sub, _ in
                 storage.addAttribute(.font, value: converted(value as? NSFont ?? Self.bodyFont, remove: remove), range: sub)
@@ -389,38 +478,140 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
     }
 
     func toggleUnderline() {
-        guard let view = textView, let storage = view.textStorage else { return }
-        let range = view.selectedRange()
-        guard range.length > 0 else {
-            let current = view.typingAttributes[.underlineStyle] as? Int ?? 0
-            view.typingAttributes[.underlineStyle] = current == 0 ? NSUnderlineStyle.single.rawValue : 0
-            return
-        }
-        let current = storage.attribute(.underlineStyle, at: range.location, effectiveRange: nil) as? Int ?? 0
-        edit(range) {
-            if current == 0 {
-                storage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range)
-            } else {
-                storage.removeAttribute(.underlineStyle, range: range)
-            }
+        refreshFormat()
+        apply(.underlineStyle, format.underline ? nil : NSUnderlineStyle.single.rawValue)
+    }
+
+    func toggleStrike() {
+        refreshFormat()
+        apply(.strikethroughStyle, format.strike ? nil : NSUnderlineStyle.single.rawValue)
+    }
+
+    // MARK: - Абзац
+
+    func setAlignment(_ alignment: NSTextAlignment) {
+        changeParagraph { $0.alignment = alignment }
+    }
+
+    func changeIndent(by delta: CGFloat) {
+        changeParagraph {
+            $0.headIndent = min(max($0.headIndent + delta, 0), 240)
+            $0.firstLineHeadIndent = min(max($0.firstLineHeadIndent + delta, 0), 240)
         }
     }
 
-    /// Ссылка на выделенном тексте. Пустой адрес снимает ссылку.
-    func applyLink(_ address: String) {
+    func setLineSpacing(_ multiple: CGFloat) {
+        changeParagraph { $0.lineHeightMultiple = multiple }
+    }
+
+    func resetParagraph() {
+        changeParagraph {
+            $0.alignment = .natural
+            $0.headIndent = 0
+            $0.firstLineHeadIndent = 0
+            $0.lineHeightMultiple = 0
+        }
+    }
+
+    private func changeParagraph(_ transform: (NSMutableParagraphStyle) -> Void) {
         guard let view = textView, let storage = view.textStorage else { return }
-        let range = view.selectedRange()
-        guard range.length > 0 else { return }
-        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        edit(range) {
-            if trimmed.isEmpty {
-                storage.removeAttribute(.link, range: range)
-            } else {
-                // «x.ru» человек напишет чаще, чем «https://x.ru».
-                let url = URL(string: trimmed).flatMap { $0.scheme == nil ? nil : $0 } ?? URL(string: "https://" + trimmed)
-                if let url { storage.addAttribute(.link, value: url, range: range) }
+        let paragraphs = (storage.string as NSString).paragraphRange(for: view.selectedRange())
+        func updated(_ value: Any?) -> NSMutableParagraphStyle {
+            let style = (value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+            transform(style)
+            return style
+        }
+        let typingStyle = updated(view.typingAttributes[.paragraphStyle])
+        if paragraphs.length > 0 {
+            edit(paragraphs) {
+                storage.enumerateAttribute(.paragraphStyle, in: paragraphs) { value, range, _ in
+                    storage.addAttribute(.paragraphStyle, value: updated(value), range: range)
+                }
             }
         }
+        view.typingAttributes[.paragraphStyle] = typingStyle
+        refreshFormat()
+        focus()
+    }
+
+    /// Сброс оформления сохраняет текст, ссылки, вложения и структуру таблиц.
+    func clearFormatting() {
+        guard let view = textView, let storage = view.textStorage else { return }
+        let range = view.selectedRange()
+        func plain(_ attributes: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+            var result: [NSAttributedString.Key: Any] = [.font: Self.bodyFont, .foregroundColor: NSColor.textColor]
+            for key in [NSAttributedString.Key.link, .attachment, .paragraphStyle] {
+                result[key] = attributes[key]
+            }
+            return result
+        }
+        if range.length > 0 {
+            edit(range) {
+                storage.enumerateAttributes(in: range) { attributes, run, _ in
+                    storage.setAttributes(plain(attributes), range: run)
+                }
+            }
+        }
+        view.typingAttributes = plain(view.typingAttributes)
+        refreshFormat()
+        focus()
+    }
+
+    struct LinkTarget {
+        let range: NSRange
+        let address: String
+        let text: String
+    }
+
+    func linkTarget() -> LinkTarget {
+        guard let view = textView, let storage = view.textStorage else {
+            return LinkTarget(range: NSRange(location: 0, length: 0), address: "", text: "")
+        }
+        var range = view.selectedRange()
+        var address = ""
+        if range.location < storage.length {
+            var effective = NSRange()
+            let link = storage.attribute(.link, at: range.location, effectiveRange: &effective)
+            if let link, range.length == 0 || NSMaxRange(range) <= NSMaxRange(effective) {
+                address = (link as? URL)?.absoluteString ?? link as? String ?? ""
+                if range.length == 0 { range = effective }
+            }
+        }
+        return LinkTarget(range: range, address: address, text: (storage.string as NSString).substring(with: range))
+    }
+
+    /// Адрес и отображаемый текст редактируются отдельно. При вставке без
+    /// выделения можно оставить текст пустым — будет показан сам адрес.
+    @discardableResult
+    func applyLink(_ address: String, displayedText: String, target: LinkTarget) -> Bool {
+        guard let view = textView, let storage = view.textStorage, NSMaxRange(target.range) <= storage.length,
+              (storage.string as NSString).substring(with: target.range) == target.text else { return false }
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            guard target.range.length > 0 else { return false }
+            edit(target.range) { storage.removeAttribute(.link, range: target.range) }
+            focus()
+            return true
+        }
+        let raw = URL(string: trimmed).flatMap { $0.scheme == nil ? nil : $0 } ?? URL(string: "https://" + trimmed)
+        guard let url = raw, let scheme = url.scheme?.lowercased(),
+              ["http", "https", "mailto"].contains(scheme),
+              scheme == "mailto" ? !url.path.isEmpty : !(url.host ?? "").isEmpty else { return false }
+        let title = displayedText.isEmpty ? (target.text.isEmpty ? trimmed : target.text) : displayedText
+        if title == target.text, target.range.length > 0 {
+            edit(target.range) { storage.addAttribute(.link, value: url, range: target.range) }
+        } else {
+            var attributes = target.range.length > 0 ? storage.attributes(at: target.range.location, effectiveRange: nil) : view.typingAttributes
+            attributes.removeValue(forKey: .attachment)
+            attributes[.link] = url
+            let text = NSAttributedString(string: title, attributes: attributes)
+            edit(target.range) { storage.replaceCharacters(in: target.range, with: text) }
+            view.setSelectedRange(NSRange(location: target.range.location + text.length, length: 0))
+            view.typingAttributes.removeValue(forKey: .link)
+        }
+        refreshFormat()
+        focus()
+        return true
     }
 
     // MARK: - Заголовок
@@ -430,26 +621,26 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
     /// Строки выделения — заголовком или обратно обычным текстом. Жирный,
     /// а не полужирный: RTF заметки хранит только «жирный», и полужирный
     /// после перезапуска стал бы обычным.
-    func toggleHeading() {
+    func setHeading(size: CGFloat?) {
         guard let view = textView, let storage = view.textStorage else { return }
-        let string = view.string as NSString
-        let paragraphs = string.paragraphRange(for: view.selectedRange())
-        guard paragraphs.length > 0 else {
-            let font = view.typingAttributes[.font] as? NSFont ?? Self.bodyFont
-            view.typingAttributes[.font] = font.pointSize > Self.bodyFont.pointSize ? Self.bodyFont : Self.headingFont
-            return
+        let font = size.map { NSFont.boldSystemFont(ofSize: $0) } ?? Self.bodyFont
+        let paragraphs = (storage.string as NSString).paragraphRange(for: view.selectedRange())
+        if paragraphs.length > 0 {
+            edit(paragraphs) { storage.addAttribute(.font, value: font, range: paragraphs) }
         }
-        let first = storage.attribute(.font, at: paragraphs.location, effectiveRange: nil) as? NSFont ?? Self.bodyFont
-        let makeHeading = first.pointSize <= Self.bodyFont.pointSize
-        edit(paragraphs) {
-            storage.addAttribute(.font, value: makeHeading ? Self.headingFont : Self.bodyFont, range: paragraphs)
-        }
-        view.typingAttributes[.font] = makeHeading ? Self.headingFont : Self.bodyFont
+        view.typingAttributes[.font] = font
+        refreshFormat()
+        focus()
+    }
+
+    func toggleHeading() {
+        refreshFormat()
+        setHeading(size: (format.size ?? Self.bodyFont.pointSize) > Self.bodyFont.pointSize ? nil : 16)
     }
 
     // MARK: - Списки
 
-    enum ListKind {
+    enum ListKind: CaseIterable, Equatable {
         case bullet, numbered, check
     }
 
@@ -461,7 +652,11 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
 
     /// Пункты с галочкой «☐ »/«☑ » — в заметке: дела и напоминания дня.
     /// Галочка ставится щелчком (`NoteTextView`).
-    func toggleList(_ kind: ListKind) {
+    func toggleList(_ kind: ListKind) { changeList(kind) }
+
+    func removeList() { changeList(nil) }
+
+    private func changeList(_ kind: ListKind?) {
         guard let view = textView, let storage = view.textStorage else { return }
         let string = view.string as NSString
         let paragraphs = string.paragraphRange(for: view.selectedRange())
@@ -471,7 +666,9 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
         }
         if lines.isEmpty { lines = [NSRange(location: paragraphs.location, length: 0)] }
 
-        let allMarked = lines.allSatisfy { Self.marker(in: string.substring(with: $0), kind: kind) != nil }
+        let remove = kind.map { requested in
+            lines.allSatisfy { Self.marker(in: string.substring(with: $0), kind: requested) != nil }
+        } ?? true
         edit(paragraphs) {
             // С конца, чтобы вставки не сдвигали ещё не тронутые строки.
             for (index, line) in lines.enumerated().reversed() {
@@ -483,7 +680,7 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
                 if let existing {
                     storage.replaceCharacters(in: NSRange(location: line.location, length: (existing as NSString).length), with: "")
                 }
-                if !allMarked {
+                if !remove, let kind {
                     let marker = switch kind {
                     case .numbered: "\(index + 1). "
                     case .bullet: RichTextHTML.bullet
@@ -563,17 +760,68 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
     }
 
     func textDidChange(_ notification: Notification) {
+        refreshFormat()
         onChange?()
     }
 
+    private struct EditSnapshot {
+        let text: NSAttributedString
+        let selection: NSRange
+        let typing: [NSAttributedString.Key: Any]
+    }
+
+    private func snapshot(_ range: NSRange, view: NSTextView, storage: NSTextStorage) -> EditSnapshot {
+        EditSnapshot(text: storage.attributedSubstring(from: range),
+                     selection: view.selectedRange(), typing: view.typingAttributes)
+    }
+
     private func edit(_ range: NSRange, _ change: () -> Void) {
-        guard let view = textView, let storage = view.textStorage,
-              view.shouldChangeText(in: range, replacementString: nil) else { return }
+        guard let view = textView, let storage = view.textStorage, NSMaxRange(range) <= storage.length else { return }
+        let before = snapshot(range, view: view, storage: storage)
+        let oldLength = storage.length
+        view.breakUndoCoalescing()
+        // shouldChangeText с nil сам не сохраняет прежние атрибуты. Записываем
+        // один шаг с текстом и оформлением независимо от вида команды.
+        undo.disableUndoRegistration()
+        guard view.shouldChangeText(in: range, replacementString: nil) else {
+            undo.enableUndoRegistration()
+            return
+        }
         storage.beginEditing()
         change()
         storage.endEditing()
+        let after = NSRange(location: range.location, length: range.length + storage.length - oldLength)
         view.didChangeText()
+        undo.enableUndoRegistration()
+        if NSMaxRange(after) <= storage.length, !before.text.isEqual(to: storage.attributedSubstring(from: after)) {
+            registerRestore(before, replacing: after, view: view)
+        }
+        refreshFormat()
     }
+
+    private func registerRestore(_ value: EditSnapshot, replacing range: NSRange, view: NSTextView) {
+        // Менеджер удерживает цель до очистки истории. Контроллер ссылается
+        // на поле слабо, а замыкание — слабо на контроллер.
+        undo.registerUndo(withTarget: view) { [weak self] target in
+            self?.restore(value, replacing: range, view: target)
+        }
+        undo.setActionName(String(localized: "Правка текста"))
+    }
+
+    private func restore(_ value: EditSnapshot, replacing range: NSRange, view: NSTextView) {
+        guard view === textView, let storage = view.textStorage, NSMaxRange(range) <= storage.length else { return }
+        let inverse = snapshot(range, view: view, storage: storage)
+        let restored = NSRange(location: range.location, length: value.text.length)
+        undo.disableUndoRegistration()
+        storage.replaceCharacters(in: range, with: value.text)
+        if NSMaxRange(value.selection) <= storage.length { view.setSelectedRange(value.selection) }
+        view.typingAttributes = value.typing
+        view.didChangeText()
+        undo.enableUndoRegistration()
+        registerRestore(inverse, replacing: restored, view: view)
+        refreshFormat()
+    }
+
 }
 
 /// Поле, которое вставляет картинки и файлы по ⌘V
@@ -592,6 +840,7 @@ struct RichTextEditorView: NSViewRepresentable {
     let controller: RichTextController
     /// Белый лист: поле в светлом виде в любой теме — тёмный текст на белом.
     var onWhite = false
+    var autofocus = true
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = PastingTextView.scrollableTextView()
@@ -614,7 +863,7 @@ struct RichTextEditorView: NSViewRepresentable {
         text.selectedTextAttributes = [.backgroundColor: RichTextController.selectionColor]
         text.delegate = controller
         controller.textView = text
-        DispatchQueue.main.async { controller.focus() }
+        if autofocus { DispatchQueue.main.async { controller.focus() } }
         return scroll
     }
 
@@ -625,104 +874,305 @@ struct RichTextEditorView: NSViewRepresentable {
     }
 }
 
-/// Кнопки оформления — общие у ответа и у заметки. У жирного, курсива
-/// и подчёркивания — привычные ⌘B, ⌘I, ⌘U.
-struct RichFormatControls: View {
-    let editor: RichTextController
-    /// Заголовок и дела с галочкой — в заметке; в письме их нет.
-    var noteTools = false
-    /// Картинка из файла — в подписи (логотип).
-    var images = false
+/// Оформление одинаково в письме, заметке и подписи. Частые начертания
+/// видны сразу, остальные команды сгруппированы по назначению.
+struct RichFormatControls<Extras: View>: View {
+    @ObservedObject var editor: RichTextController
+    let noteTools: Bool
+    let images: Bool
+    @ViewBuilder let extras: Extras
+
+    init(editor: RichTextController, noteTools: Bool = false, images: Bool = false,
+         @ViewBuilder extras: () -> Extras) {
+        self.editor = editor
+        self.noteTools = noteTools
+        self.images = images
+        self.extras = extras()
+    }
 
     var body: some View {
-        RichFormatButton(symbol: "bold", help: String(localized: "Жирный (⌘B)"), key: "b") { editor.toggleBold() }
-        RichFormatButton(symbol: "italic", help: String(localized: "Курсив (⌘I)"), key: "i") { editor.toggleItalic() }
-        RichFormatButton(symbol: "underline", help: String(localized: "Подчёркнутый (⌘U)"), key: "u") { editor.toggleUnderline() }
-        if noteTools {
-            RichFormatButton(symbol: "textformat.size", help: String(localized: "Заголовок")) { editor.toggleHeading() }
+        VStack(alignment: .leading, spacing: Space.xs) {
+            CollapsingFlow(expanded: true, spacing: Space.xs, lineSpacing: Space.xs) {
+                fontMenu
+                sizeMenu
+                RichFormatButton(symbol: "bold", help: String(localized: "Жирный (⌘B)"), selected: editor.format.bold, key: "b") {
+                    editor.toggleBold(); editor.focus()
+                }
+                RichFormatButton(symbol: "italic", help: String(localized: "Курсив (⌘I)"), selected: editor.format.italic, key: "i") {
+                    editor.toggleItalic(); editor.focus()
+                }
+                RichFormatButton(symbol: "underline", help: String(localized: "Подчёркнутый (⌘U)"), selected: editor.format.underline, key: "u") {
+                    editor.toggleUnderline(); editor.focus()
+                }
+                RichFormatButton(symbol: "strikethrough", help: String(localized: "Зачёркнутый"), selected: editor.format.strike) {
+                    editor.toggleStrike(); editor.focus()
+                }
+                styleMenu
+            }
+            CollapsingFlow(expanded: true, spacing: Space.xs, lineSpacing: Space.xs) {
+                paragraphMenu
+                listMenu
+                colorMenu
+                markerMenu
+                RichLinkButton(editor: editor)
+                tableMenu
+                if images {
+                    RichFormatButton(symbol: "photo", help: String(localized: "Вставить картинку (логотип) — до 300 точек в ширину"),
+                                     title: String(localized: "Картинка")) {
+                        let panel = NSOpenPanel()
+                        panel.allowedContentTypes = [.image]
+                        panel.allowsMultipleSelection = false
+                        if panel.runModal() == .OK, let url = panel.url, !editor.insertImage(from: url) { NSSound.beep() }
+                        editor.focus()
+                    }
+                }
+                RichFormatButton(symbol: "eraser", help: String(localized: "Сбросить форматирование текста"),
+                                 title: String(localized: "Сброс")) { editor.clearFormatting() }
+                extras
+            }
         }
-        Divider().frame(height: 16).padding(.horizontal, Space.xs)
-        RichFormatButton(symbol: "list.bullet", help: String(localized: "Маркированный список")) { editor.toggleList(.bullet) }
-        RichFormatButton(symbol: "list.number", help: String(localized: "Нумерованный список")) { editor.toggleList(.numbered) }
-        if noteTools {
-            RichFormatButton(symbol: "checklist", help: String(localized: "Список дел с галочками")) { editor.toggleList(.check) }
-        }
-        Divider().frame(height: 16).padding(.horizontal, Space.xs)
-        // Шрифт и размер: шрифты — те, что есть почти у всех получателей.
-        Menu {
-            Button("Обычный") { editor.setFontFamily(nil) }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var fontMenu: some View {
+        let family = editor.format.family
+        let label = family.map { $0.isEmpty ? String(localized: "Системный") : $0 } ?? String(localized: "Шрифт")
+        return RichFormatMenu(title: label, help: String(localized: "Шрифт")) {
+            choice(String(localized: "Системный"), selected: family == "") { editor.setFontFamily(nil) }
             Divider()
             ForEach(RichTextHTML.fontStacks, id: \.family) { font in
-                Button(font.family) { editor.setFontFamily(font.family) }
+                choice(font.family, selected: family == font.family) { editor.setFontFamily(font.family) }
             }
-        } label: {
-            Image(systemName: "textformat").frame(width: 26, height: 22)
         }
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .labelHelp(String(localized: "Шрифт"))
-        Menu {
-            ForEach(TextPalette.fontSizes, id: \.self) { size in
-                Button(size == RichTextHTML.bodySize ? String(localized: "\(Int(size)) — обычный") : "\(Int(size))") {
-                    editor.setFontSize(size)
-                }
+    }
+
+    private var sizeMenu: some View {
+        let size = editor.format.size
+        return RichFormatMenu(title: size.map { String(Int($0.rounded())) } ?? String(localized: "Размер"),
+                              help: String(localized: "Размер шрифта")) {
+            ForEach(TextPalette.fontSizes, id: \.self) { value in
+                choice(String(Int(value)), selected: size == value) { editor.setFontSize(value) }
             }
-        } label: {
-            Image(systemName: "textformat.size.larger").frame(width: 26, height: 22)
         }
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .labelHelp(String(localized: "Размер шрифта"))
-        Divider().frame(height: 16).padding(.horizontal, Space.xs)
-        // Цвет текста, цвет фона (маркер), таблица.
-        Menu {
-            ForEach(TextPalette.text, id: \.name) { choice in
-                Button { editor.setTextColor(choice.color) } label: {
-                    Label { Text(choice.name) } icon: { ColorDot.image(choice.rgb) }
+    }
+
+    private var styleMenu: some View {
+        RichFormatMenu(title: String(localized: "Стиль"), symbol: "textformat.size") {
+            choice(String(localized: "Обычный"), selected: editor.format.size == RichTextHTML.bodySize && !editor.format.bold) {
+                editor.setHeading(size: nil)
+            }
+            choice(String(localized: "Заголовок"), selected: editor.format.size == 20 && editor.format.bold) {
+                editor.setHeading(size: 20)
+            }
+            choice(String(localized: "Подзаголовок"), selected: editor.format.size == 16 && editor.format.bold) {
+                editor.setHeading(size: 16)
+            }
+        }
+    }
+
+    private var paragraphMenu: some View {
+        RichFormatMenu(title: String(localized: "Абзац"), symbol: alignmentSymbol) {
+            choice(String(localized: "По левому краю"), selected: editor.format.alignment == .left || editor.format.alignment == .natural,
+                   symbol: "text.alignleft") { editor.setAlignment(.left) }
+            choice(String(localized: "По центру"), selected: editor.format.alignment == .center,
+                   symbol: "text.aligncenter") { editor.setAlignment(.center) }
+            choice(String(localized: "По правому краю"), selected: editor.format.alignment == .right,
+                   symbol: "text.alignright") { editor.setAlignment(.right) }
+            choice(String(localized: "По ширине"), selected: editor.format.alignment == .justified,
+                   symbol: "text.alignjustify") { editor.setAlignment(.justified) }
+            Divider()
+            choice(String(localized: "Увеличить отступ"), symbol: "increase.indent") { editor.changeIndent(by: 20) }
+            choice(String(localized: "Уменьшить отступ"), symbol: "decrease.indent") { editor.changeIndent(by: -20) }
+            Divider()
+            Section("Межстрочный интервал") {
+                choice(String(localized: "Одинарный"), selected: editor.format.lineSpacing == 1) { editor.setLineSpacing(1) }
+                choice(String(localized: "Полуторный"), selected: editor.format.lineSpacing == 1.5) { editor.setLineSpacing(1.5) }
+                choice(String(localized: "Двойной"), selected: editor.format.lineSpacing == 2) { editor.setLineSpacing(2) }
+            }
+            Divider()
+            choice(String(localized: "Сбросить абзац")) { editor.resetParagraph() }
+        }
+    }
+
+    private var alignmentSymbol: String {
+        switch editor.format.alignment {
+        case .center: "text.aligncenter"
+        case .right: "text.alignright"
+        case .justified: "text.alignjustify"
+        default: "text.alignleft"
+        }
+    }
+
+    private var listMenu: some View {
+        let active = editor.format.list
+        return RichFormatMenu(title: String(localized: "Список"),
+                              symbol: active == .numbered ? "list.number" : active == .check ? "checklist" : "list.bullet") {
+            choice(String(localized: "Маркированный список"), selected: active == .bullet, symbol: "list.bullet") {
+                editor.toggleList(.bullet)
+            }
+            choice(String(localized: "Нумерованный список"), selected: active == .numbered, symbol: "list.number") {
+                editor.toggleList(.numbered)
+            }
+            if noteTools {
+                choice(String(localized: "Список дел с галочками"), selected: active == .check, symbol: "checklist") {
+                    editor.toggleList(.check)
                 }
             }
             Divider()
-            Button("Обычный цвет") { editor.setTextColor(nil) }
-        } label: {
-            Image(systemName: "character.textbox").frame(width: 26, height: 22)
+            choice(String(localized: "Без списка")) { editor.removeList() }
         }
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .labelHelp(String(localized: "Цвет текста"))
-        Menu {
-            ForEach(TextPalette.highlight, id: \.name) { choice in
-                Button { editor.setHighlight(choice.color) } label: {
-                    Label { Text(choice.name) } icon: { ColorDot.image(choice.rgb) }
+    }
+
+    private var colorMenu: some View {
+        RichFormatMenu(title: String(localized: "Цвет текста"), symbol: "character.textbox",
+                       swatch: editor.format.foreground.map { Color(nsColor: $0) }) {
+            ForEach(TextPalette.text, id: \.name) { value in
+                Button { editor.setTextColor(value.color); editor.focus() } label: {
+                    Label { Text(value.name) } icon: {
+                        if editor.format.foreground == value.color { Image(systemName: "checkmark") }
+                        else { ColorDot.image(value.rgb) }
+                    }
                 }
             }
             Divider()
-            Button("Без цвета фона") { editor.setHighlight(nil) }
-        } label: {
-            Image(systemName: "highlighter").frame(width: 26, height: 22)
+            choice(String(localized: "Обычный цвет"), selected: editor.format.foreground == nil && !editor.format.mixedForeground) { editor.setTextColor(nil) }
         }
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .labelHelp(String(localized: "Цвет фона текста (маркер)"))
-        Menu {
+    }
+
+    private var markerMenu: some View {
+        RichFormatMenu(title: String(localized: "Маркер"), symbol: "highlighter",
+                       swatch: editor.format.background.map { Color(nsColor: $0) }) {
+            ForEach(TextPalette.highlight, id: \.name) { value in
+                Button { editor.setHighlight(value.color); editor.focus() } label: {
+                    Label { Text(value.name) } icon: {
+                        if editor.format.background == value.color { Image(systemName: "checkmark") }
+                        else { ColorDot.image(value.rgb) }
+                    }
+                }
+            }
+            Divider()
+            choice(String(localized: "Без цвета фона"), selected: editor.format.background == nil && !editor.format.mixedBackground) { editor.setHighlight(nil) }
+        }
+    }
+
+    private var tableMenu: some View {
+        RichFormatMenu(title: String(localized: "Таблица"), symbol: "tablecells",
+                       help: String(localized: "Вставить таблицу (столбцы × строки)")) {
             ForEach(TextPalette.tableSizes, id: \.self) { size in
-                Button("\(size.columns) × \(size.rows)") { editor.insertTable(rows: size.rows, columns: size.columns) }
-            }
-        } label: {
-            Image(systemName: "tablecells").frame(width: 26, height: 22)
-        }
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .labelHelp(String(localized: "Вставить таблицу (столбцы × строки)"))
-        if images {
-            RichFormatButton(symbol: "photo", help: String(localized: "Вставить картинку (логотип) — до 300 точек в ширину")) {
-                let panel = NSOpenPanel()
-                panel.allowedContentTypes = [.image]
-                panel.allowsMultipleSelection = false
-                if panel.runModal() == .OK, let url = panel.url, !editor.insertImage(from: url) {
-                    NSSound.beep()
+                Button("\(size.columns) × \(size.rows)") {
+                    editor.insertTable(rows: size.rows, columns: size.columns)
+                    editor.focus()
                 }
             }
         }
+    }
+
+    private func choice(_ title: String, selected: Bool = false, symbol: String? = nil,
+                        action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            editor.focus()
+        } label: {
+            if let icon = selected ? "checkmark" : symbol { Label(title, systemImage: icon) }
+            else { Text(title) }
+        }
+    }
+}
+
+extension RichFormatControls where Extras == EmptyView {
+    init(editor: RichTextController, noteTools: Bool = false, images: Bool = false) {
+        self.init(editor: editor, noteTools: noteTools, images: images) { EmptyView() }
+    }
+}
+
+/// Название меню остаётся на панели: о содержимом можно судить до нажатия.
+private struct RichFormatMenu<Content: View>: View {
+    let title: String
+    var symbol: String?
+    var swatch: Color?
+    var help: String?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Menu {
+            content
+        } label: {
+            HStack(spacing: Space.xs) {
+                if let symbol { Image(systemName: symbol) }
+                if let swatch { Circle().fill(swatch).frame(width: Space.lg, height: Space.lg) }
+                Text(title).lineLimit(1)
+            }
+            .font(.callout)
+            .padding(.horizontal, Space.xs)
+            .frame(minHeight: ControlMetrics.fieldHeight)
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .menuStyle(.borderlessButton)
+        .buttonStyle(.borderless)
+        .frame(height: ControlMetrics.fieldHeight)
+        .background(Capsule().fill(Fill.faint))
+        .fixedSize()
+        .labelHelp(help ?? title)
+        .accessibilityValue(Text(help == nil ? "" : title))
+    }
+}
+
+/// Ссылку можно добавить в курсор, изменить у выделенного текста или снять.
+private struct RichLinkButton: View {
+    @ObservedObject var editor: RichTextController
+    @ViewState private var target: RichTextController.LinkTarget?
+    @ViewState private var address = ""
+    @ViewState private var text = ""
+    @ViewState private var shown = false
+    @ViewState private var invalid = false
+    @FocusState private var addressFocused: Bool
+
+    var body: some View {
+        RichFormatButton(symbol: "link", help: String(localized: "Добавить или изменить ссылку"),
+                         title: String(localized: "Ссылка"), selected: editor.format.linked) {
+            let current = editor.linkTarget()
+            target = current
+            address = current.address
+            text = current.text
+            invalid = false
+            shown = true
+        }
+        .sheet(isPresented: $shown, onDismiss: { editor.focus() }) {
+            VStack(alignment: .leading, spacing: Space.md) {
+                Text("Ссылка").font(.headline)
+                TextField("Адрес ссылки", text: $address)
+                    .textFieldStyle(GlassTextFieldStyle())
+                    .focused($addressFocused)
+                    .onSubmit(save)
+                TextField("Отображаемый текст", text: $text)
+                    .textFieldStyle(GlassTextFieldStyle())
+                    .onSubmit(save)
+                if invalid { InlineNotice(String(localized: "Укажите корректный адрес ссылки")) }
+                HStack {
+                    if !(target?.address.isEmpty ?? true) {
+                        Button("Удалить ссылку") {
+                            if let target { editor.applyLink("", displayedText: "", target: target) }
+                            shown = false
+                        }
+                    }
+                    Spacer()
+                    Button("Отмена") { shown = false }.keyboardShortcut(.cancelAction)
+                    Button("Готово", action: save).buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(Space.xxl)
+            .frame(width: 350)
+            .glassControls()
+            .onAppear { addressFocused = true }
+        }
+    }
+
+    private func save() {
+        guard let target, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              editor.applyLink(address, displayedText: text, target: target) else { invalid = true; return }
+        shown = false
+        editor.focus()
     }
 }
 
@@ -753,25 +1203,32 @@ extension ModelPrompts.Rewrite {
 struct RichFormatButton: View {
     let symbol: String
     let help: String
+    var title: String?
+    var selected = false
     var key: KeyEquivalent?
     let action: () -> Void
     @ViewState private var hovered = false
 
     var body: some View {
-        // Без стекла — кнопки лежат на стеклянной панели; под курсором — заливка.
         let button = Button(action: action) {
-            Image(systemName: symbol)
-                .frame(width: 26, height: 22)
-                .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                    .fill(hovered ? Fill.hover : .clear))
-                .contentShape(Rectangle())
+            HStack(spacing: Space.xs) {
+                Image(systemName: symbol)
+                    .frame(width: Space.section)
+                if let title { Text(title).lineLimit(1).fixedSize() }
+            }
+            .font(.callout.weight(selected ? .semibold : .regular))
+            .foregroundStyle(selected ? Color.accentColor : Color.primary)
+            .padding(.horizontal, Space.xs)
+            .frame(minWidth: ControlMetrics.fieldHeight, minHeight: ControlMetrics.fieldHeight)
+            .background(Capsule().fill(selected ? Fill.accentSoft : hovered ? Fill.hover : title == nil ? .clear : Fill.faint))
+            .contentShape(Capsule())
         }
+        .buttonStyle(.plain)
+        .keyboardFocusRing()
         .onHover { hovered = $0 }
         .labelHelp(help)
-        if let key {
-            button.keyboardShortcut(key, modifiers: .command)
-        } else {
-            button
-        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        if let key { button.keyboardShortcut(key, modifiers: .command) }
+        else { button }
     }
 }

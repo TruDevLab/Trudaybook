@@ -87,6 +87,7 @@
 "«Сегодня» — ближайшие встречи, напоминания и погода; «Не разобрано» — сколько писем ждёт разбора. Добавить: правой кнопкой по рабочему столу → «Изменить виджеты…» → Trudaybook. Темы писем на рабочем столе видны всем, кто смотрит на экран." = "“Today” shows upcoming meetings, reminders and weather; “To Handle” shows how many emails are waiting. To add: right-click the desktop → “Edit Widgets…” → Trudaybook. Email subjects on the desktop are visible to anyone looking at your screen.";
 "· ИИ" = "· AI";
 "АТС" = "PBX";
+"Абзац" = "Paragraph";
 "Автоматически" = "Automatic";
 "Автоответ" = "Auto-Reply";
 "Автоответ включён — %@" = "Auto-reply is on — %@";
@@ -97,6 +98,7 @@
 "Автоподключение" = "Auto-join";
 "Адрес" = "Address";
 "Адрес взят из вашей карточки в Контактах — поправьте, если нужен другой" = "The address comes from your card in Contacts — change it if you need another";
+"Адрес ссылки" = "Link address";
 "Адреса серверов и порты даст администратор почты." = "The mail administrator will give you server addresses and ports.";
 "Адресаты получат приглашение и смогут ответить организатору. Организатора Exchange уведомит о пересылке." = "Recipients will get the invitation and can reply to the organizer. Exchange will notify the organizer about the forward.";
 "Адресация" = "Recipients";
@@ -112,10 +114,12 @@
 "Без названия" = "Untitled";
 "Без ответа" = "No reply yet";
 "Без приоритета" = "No priority";
+"Без списка" = "Remove list";
 "Без срока" = "No due date";
 "Без темы" = "No subject";
 "Без условий показываются все письма выбранной папки." = "With no conditions, all emails in the selected folder are shown.";
 "Без цвета фона" = "No Background Color";
+"Белый лист" = "White page";
 "Белый лист включён — показать без него" = "White sheet is on — show without it";
 "Белый лист включён — показать в тёмной теме" = "White sheet is on — show in the dark theme";
 "Бесплатный движок моделей: всё считается на этом Mac, письма в интернет не уходят. Скачается образ с ollama.com и ляжет в «Программы»." = "A free model engine: everything runs on this Mac, and emails never leave it. The disk image is downloaded from ollama.com and placed in Applications.";
@@ -174,6 +178,7 @@
 "Ваш календарь в этот день; снизу — приглашение" = "Your calendar that day; the invitation is below";
 "Ваш ответ" = "Your response";
 "Ведите заметки дня, недели, месяца или свободные записи. Используйте форматирование, таблицы и списки дел. Ассистент может подготовить повестку или итоги." = "Keep daily, weekly, monthly or free-form notes. Use formatting, tables and checklists. The assistant can prepare an agenda or summary.";
+"Ведите заметки дня, недели, месяца или свободные записи. Панель показывает шрифт и размер. Оформляйте абзацы, списки, цвета, ссылки и таблицы. Ассистент может подготовить повестку или итоги." = "Keep daily, weekly, monthly or free-form notes. The toolbar shows the font and size. Format paragraphs, lists, colors, links and tables. The assistant can prepare an agenda or a summary.";
 "Везде" = "Everywhere";
 "Вернувшееся отложенное письмо" = "Snoozed email coming back";
 "Вернулось %lld %@" = "%lld %@ back from snooze";
@@ -212,6 +217,7 @@
 "Все" = "All";
 "Все действия" = "All actions";
 "Все звонки" = "All calls";
+"Все метки" = "All labels";
 "Все непрочитанные" = "All unread";
 "Все непрочитанные (%lld)" = "All unread (%lld)";
 "Все окна — на передний план" = "Bring All to Front";
@@ -340,6 +346,7 @@
 "Дата и время" = "Date and time";
 "Дата: %@" = "Date: %@";
 "Дашборд" = "Dashboard";
+"Двойной" = "Double";
 "Двумя пальцами по трекпаду по строке письма. Короткий свайп показывает кнопку, длинный — сразу выполняет. Повторный свайп приоритета снимает его." = "Two fingers on the trackpad across an email row. A short swipe reveals the button, a long one acts right away. Swiping priority again removes it.";
 "Девять утра сегодня уже прошло — предлагаю завтра. Проверьте карточку и нажмите «Создать»." = "9 AM has already passed today, so I suggest tomorrow. Check the card and click “Create”.";
 "Действия" = "Actions";
@@ -359,6 +366,7 @@
 "До срока отложения" = "Until snoozed time";
 "Добавить" = "Add";
 "Добавить виджет" = "Add widget";
+"Добавить или изменить ссылку" = "Add or edit link";
 "Добавить номер" = "Add number";
 "Добавить скрытую копию: эти получатели не видны остальным" = "Add Bcc: these recipients are hidden from the others";
 "Добавить условие" = "Add condition";
@@ -456,6 +464,7 @@
 "Запускаю Ollama…" = "Starting Ollama…";
 "Запустить Ollama" = "Start Ollama";
 "Затемнение" = "Dimming";
+"Зачёркнутый" = "Strikethrough";
 "Звоните через SIP, смотрите журнал и пропущенные вызовы, сохраняйте контакты. В обучении звонок тестовый. Подключение АТС находится в настройках телефона." = "Make SIP calls, view history and missed calls, and save contacts. Calls in the tour are simulated. Configure your PBX in Phone settings.";
 "Звонить и принимать звонки в Trudaybook" = "Make and receive calls in Trudaybook";
 "Звонит…" = "Ringing…";
@@ -510,6 +519,8 @@
 "Ищу переписку…" = "Finding conversation…";
 "Ищу…" = "Searching…";
 "К встрече" = "To prepare";
+"К заметке" = "Back to note";
+"К календарю" = "Back to calendar";
 "К сводке дня" = "Back to day overview";
 "К сегодняшнему дню (⌘T)" = "Go to today (⌘T)";
 "К сегодняшнему дню · ⌘T" = "Go to today · ⌘T";
@@ -599,8 +610,10 @@
 "Любой приоритет" = "Any priority";
 "Лёгкая" = "Light";
 "Лён" = "Linen";
+"Маркер" = "Highlight";
 "Маркированный список" = "Bulleted list";
 "Масштаб" = "Zoom";
+"Межстрочный интервал" = "Line spacing";
 "Мельче" = "Zoom Out";
 "Мельче (⌘−)" = "Zoom out (⌘−)";
 "Меня нет на месте до … По срочным вопросам — …" = "I'm out of office until … For urgent matters, contact …";
@@ -617,6 +630,7 @@
 "Метка по заголовкам письма. Поменять — правой кнопкой по письму." = "Label from the email's headers. To change it, right-click the email.";
 "Метка: %@" = "Label: %@";
 "Метки задаются вручную, правилами или ИИ, если он включён." = "Labels can be set manually, by rules, or by AI when enabled.";
+"Метки писем" = "Mail labels";
 "Метки показывают адресацию: «Мне», «Только мне» или «Копия»." = "Tags show recipient status: To me, Only me or Cc.";
 "Метку поставила модель. Поменять — правой кнопкой по письму." = "The model set this label. To change it, right-click the email.";
 "Метку поставили вы." = "You set this label.";
@@ -817,6 +831,7 @@
 "Низкий" = "Low";
 "Низкий приоритет" = "Low priority";
 "Ничего" = "Nothing";
+"Ничего не найдено" = "No results found";
 "Ничего не нашлось" = "Nothing found";
 "Новая версия ставится, лишь если подписана тем же сертификатом, что и эта: подпись проверяется после загрузки и ещё раз перед установкой. Доступы к календарю и паролям сохраняются." = "A new version is installed only if it's signed with the same certificate as this one: the signature is checked after the download and again right before installing. Access to calendars and passwords stays granted.";
 "Новая встреча" = "New meeting";
@@ -874,6 +889,7 @@
 "Обычный пароль рабочей учётной записи — тот же, что для Outlook и веб-почты." = "The regular password of your work account — the same as for Outlook and webmail.";
 "Обычный размер" = "Default size";
 "Обычный цвет" = "Default color";
+"Одинарный" = "Single";
 "Окно" = "Window";
 "Окно событий" = "Event pane";
 "Окончание" = "Ends";
@@ -987,11 +1003,13 @@
 "Отметить выполненным" = "Mark as done";
 "Отметка не сохранилась: %@" = "The mark wasn't saved: %@";
 "Отмечать «Мне» и «Копия»" = "Mark “Me” and “Cc”";
+"Отображаемый текст" = "Display text";
 "Отправители" = "Senders";
 "Отправители: %@" = "Senders: %@";
 "Отправить" = "Send";
 "Отправить (↩). Зажмите — говорите, отпустите — отправится; потяните вверх — запись без рук. Речь распознаётся на этом Mac" = "Send (↩). Press and hold to speak, release to send; drag up for hands-free recording. Speech is recognized on this Mac";
 "Отправить · ⌘↩" = "Send · ⌘↩";
+"Отправить без темы" = "Send without a subject";
 "Отправить вопрос" = "Send question";
 "Отправить приглашения" = "Send invitations";
 "Отправка тестовая: письмо никуда не уйдёт" = "Test sending: the email won't go anywhere";
@@ -1012,6 +1030,7 @@
 "Папки" = "Folders";
 "Папки в списке писем" = "Folders in the email list";
 "Папки появятся после первой синхронизации" = "Folders will appear after the first sync";
+"Папки слева, письма по центру, чтение справа. В узком окне папки раскрываются кнопкой. Ищите письма по теме и людям, используйте «Найти связанные» и кнопку «Назад», чтобы вернуться к прежнему списку." = "Folders on the left, messages in the middle, reading on the right. In a narrow window, use the button to show folders. Search by subject or people, use Find related and Back to return to the previous list.";
 "Папки слева, письма по центру, чтение справа. Ищите письма по теме и людям, раскрывайте диалоги и используйте «Найти связанные» для всей переписки." = "Folders on the left, messages in the center, reading on the right. Search by subject or people, expand conversations and use Find Related for the full thread.";
 "Пароль" = "Password";
 "Пароль проверяется на сервере и сохраняется в Связке ключей — письма и отметки остаются. Поле не показывает набранное; ошибка входа — значит, пароль не подошёл." = "The password is verified against the server and saved to the Keychain — mail and marks stay put. The field hides what you type; a sign-in error means the password was not accepted.";
@@ -1122,13 +1141,18 @@
 "Плитки и вопросы" = "Tiles and questions";
 "Плотность списка" = "List density";
 "Плюс справа вверху доступен в каждом разделе. Наведите мышь и выберите письмо, встречу, напоминание, звонок или заметку. Перетащите значок встречи на нужное время календаря." = "The plus at the top right is available in every section. Hover to choose an email, meeting, reminder, call or note. Drag the meeting icon to the desired time on the calendar.";
+"Плюс справа вверху доступен в каждом разделе. Наведите мышь или нажмите ⌃⌘N, затем выберите письмо, встречу, напоминание, звонок или заметку. Перетащите встречу на нужное время календаря." = "The plus at the top right is available in every section. Hover or press ⌃⌘N, then choose a message, meeting, reminder, call or note. Drag a meeting to the desired time in the calendar.";
 "Пн" = "Mo";
 "По" = "To";
 "По будням" = "Every weekday";
 "По календарю (сейчас — %@)" = "By the calendar (now — %@)";
+"По левому краю" = "Align left";
+"По правому краю" = "Align right";
 "По расписанию" = "Scheduled";
 "По умолчанию" = "Defaults";
 "По условию" = "By condition";
+"По центру" = "Center";
+"По ширине" = "Justify";
 "Повестка · %@" = "Agenda · %@";
 "Повестка дня" = "Daily Agenda";
 "Повтор" = "Repeat";
@@ -1150,6 +1174,7 @@
 "Подготовка к встрече" = "Meeting prep";
 "Подготовь меня к приложенной встрече: кто участвует, о чём недавно писали участники и что стоит обсудить." = "Prepare me for the attached meeting: who attends, what the attendees wrote recently and what to discuss.";
 "Подготовь ответ на приложенное письмо: по делу, вежливо и коротко." = "Draft a reply to the attached email: to the point, polite and short.";
+"Подзаголовок" = "Subheading";
 "Подключаемся к АТС…" = "Connecting to the PBX…";
 "Подключаться к ближайшей встрече по %@" = "Join the nearest meeting with %@";
 "Подключение к встречам" = "Joining meetings";
@@ -1199,6 +1224,8 @@
 "Показать папки" = "Show folders";
 "Показать письмо в главном окне" = "Show the message in the main window";
 "Показать превью" = "Show preview";
+"Показать предыдущие дни" = "Show previous days";
+"Показать следующие дни" = "Show next days";
 "Показывать вкладкой; остальные — в меню «Ещё»" = "Show as a tab; the rest go to the “More” menu";
 "Показывать отправителя и тему" = "Show sender and subject";
 "Показывать темы писем" = "Show email subjects";
@@ -1206,6 +1233,7 @@
 "Поле над письмом — вопрос ИИ, который знает ваши встречи, напоминания, письма и заметку дня. Пишите сразу: после ↩ чат раскроется с ответом. Кнопка слева от поля или ⌥⌘A открывает чат и так, в разделах — кнопка внизу панели слева. Всё работает на этом Mac через Ollama — письма в интернет не уходят." = "The field above the email is a question to the AI, which knows your meetings, reminders, emails and day note. Just type: after ↩ the chat opens with the answer. The button to the left of the field or ⌥⌘A opens the chat anyway; in the sections — the button at the bottom of the left bar. Everything runs on this Mac through Ollama — emails don't go to the internet.";
 "Полночь" = "Midnight";
 "Положить трубку" = "Hang up";
+"Полуторный" = "1.5 lines";
 "Получать погоду напрямую, если Trunook её не прислал" = "Get the weather directly when Trunook doesn't provide it";
 "Получаю прогноз…" = "Getting the forecast…";
 "Получилось!" = "Done!";
@@ -1236,6 +1264,7 @@
 "Почта: тестовая" = "Mail: test data";
 "Почтовые ящики" = "Mailboxes";
 "Правка" = "Edit";
+"Правка текста" = "Edit text";
 "Предлагает ассистент — решаете вы" = "The assistant suggests, you decide";
 "Предлагаю новое время: %@" = "New time proposed: %@";
 "Предложить" = "Propose";
@@ -1296,6 +1325,7 @@
 "Продолжить" = "Continue";
 "Продолжить черновик" = "Continue Draft";
 "Пройти обучение" = "Take the Tutorial";
+"Прокрутите неделю вбок" = "Scroll sideways through the week";
 "Прокси" = "Proxy";
 "Пропустить обучение" = "Skip Tutorial";
 "Пропущенные" = "Missed";
@@ -1323,9 +1353,12 @@
 "Разделы" = "Sections";
 "Разделы по датам: Сегодня, Вчера, дни недели, старше 7 и 30 дней" = "Date sections: Today, Yesterday, weekdays, older than 7 and 30 days";
 "Разделы сворачиваются щелчком по заголовку. При поиске список идёт одной лентой." = "Sections collapse by clicking the header. When searching, the list is one feed.";
+"Размер" = "Size";
+"Размер интерфейса" = "Interface size";
 "Размер текста в чате" = "Chat text size";
 "Размер шрифта" = "Font Size";
 "Разметить" = "Label";
+"Разметить письма" = "Label messages";
 "Размечать новые письма сами" = "Label new emails automatically";
 "Разобранные письма скрыты — показать (⇧⌘H)" = "Handled emails are hidden — show them (⇧⌘H)";
 "Разобрано" = "Done";
@@ -1336,6 +1369,7 @@
 "Рассылка" = "Newsletter";
 "Рассылки" = "Newsletters";
 "Регистрация" = "Registration";
+"Режим просмотра" = "View mode";
 "Режим прочтения" = "Read mode";
 "Рекомендуем" = "Recommended";
 "Розовый" = "Pink";
@@ -1345,7 +1379,10 @@
 "С темой и отправителем главного письма" = "With the subject and sender of the top email";
 "Сама открывается только ссылка Zoom, Teams, Google Meet, Телемоста, Webex или Whereby у неотменённой и неотклонённой встречи." = "Only Zoom, Teams, Google Meet, Telemost, Webex or Whereby links open by themselves, for meetings that aren't cancelled or declined.";
 "Сб" = "Sa";
+"Сброс" = "Clear";
 "Сбросить" = "Reset";
+"Сбросить абзац" = "Reset paragraph";
+"Сбросить форматирование текста" = "Clear text formatting";
 "Сброшен" = "Rejected";
 "Свайп влево" = "Swipe left";
 "Свайп вправо" = "Swipe right";
@@ -1428,6 +1465,7 @@
 "Скорую встречу" = "Upcoming meeting";
 "Скрывать разобранные письма" = "Hide Handled Emails";
 "Скрытая" = "Bcc";
+"Скрытая копия" = "Bcc";
 "Скрыть" = "Hide";
 "Скрыть Trudaybook" = "Hide Trudaybook";
 "Скрыть номера недель" = "Hide week numbers";
@@ -1481,6 +1519,7 @@
 "Сохранено файлов: %lld — %@" = "Files saved: %lld — %@";
 "Сохранено: %@/%@" = "Saved: %@/%@";
 "Сохраните или завершите письмо перед сменой главного экрана" = "Save or finish the message before switching the home screen";
+"Сохраните или завершите письмо перед сменой раздела" = "Save or finish the message before switching sections.";
 "Сохранить" = "Save";
 "Сохранить в «Загрузки»" = "Save to Downloads";
 "Сохранить все" = "Save All";
@@ -1503,6 +1542,7 @@
 "Список «%@» не сохранил новое время напоминания" = "The list “%@” didn't save the new reminder time";
 "Список «Не разобрано»" = "“To handle” list";
 "Список дел с галочками" = "Checklist";
+"Список заметок" = "Note list";
 "Список и таймлайн" = "List and timeline";
 "Список писем" = "Email list";
 "Список покупок\n• Хлеб\n• Молоко\n• Кофе" = "Shopping list\n• Bread\n• Milk\n• Coffee";
@@ -1530,8 +1570,10 @@
 "Старше 30 дней" = "Older than 30 days";
 "Старше 7 дней" = "Older than 7 days";
 "Стереть цифру" = "Delete digit";
+"Стиль" = "Style";
 "Строка меню" = "Menu Bar";
 "Сумерки" = "Dusk";
+"Таблица" = "Table";
 "Таймлайн" = "Timeline";
 "Таймлайн в окне" = "Timeline in the window";
 "Таймлайн внизу окна" = "Timeline at the Bottom";
@@ -1551,6 +1593,8 @@
 "Тема" = "Subject";
 "Тема встречи" = "Meeting subject";
 "Тема или отправитель" = "Subject or sender";
+"Тема письма" = "Email subject";
+"Тема письма не указана. Отправить письмо без темы?" = "The subject is empty. Send the message without a subject?";
 "Тема: %@" = "Subject: %@";
 "Тестовая почта" = "Test mail";
 "Тестовый режим" = "Test mode";
@@ -1584,6 +1628,7 @@
 "Уведомления Trudaybook выключены в системе" = "Trudaybook notifications are turned off in the system";
 "Уведомления звук оповещения" = "Notifications sound alerts";
 "Уведомления о новых письмах включаются в разделе «Уведомления»." = "New email notifications are turned on in the Notifications section.";
+"Увеличить отступ" = "Increase indent";
 "Удалить" = "Delete";
 "Удалить встречу «%@»?" = "Delete the meeting “%@”?";
 "Удалить встречу?" = "Delete the meeting?";
@@ -1593,12 +1638,16 @@
 "Удалить напоминание «%@»?" = "Delete the reminder “%@”?";
 "Удалить номер" = "Delete number";
 "Удалить повторяющуюся встречу" = "Delete recurring meeting";
+"Удалить ссылку" = "Remove link";
 "Удалить условие" = "Remove condition";
 "Удалить фильтр" = "Delete filter";
 "Удалить…" = "Delete…";
 "Уже прошло" = "Already past";
+"Укажите корректный адрес ссылки" = "Enter a valid link address";
+"Указать тему" = "Enter a subject";
 "Улучшить написание" = "Improve Writing";
 "Улучшить формат и структуру" = "Improve Format and Structure";
+"Уменьшить отступ" = "Decrease indent";
 "Условие" = "Condition";
 "Условия" = "Conditions";
 "Условия исключают друг друга. Выберите любое условие или измените выбор." = "These conditions are mutually exclusive. Choose any condition or change your selection.";
@@ -1669,6 +1718,7 @@
 "Ширина списка писем" = "Message list width";
 "Шифровать разговор (SRTP)" = "Encrypt the call (SRTP)";
 "Шрифт" = "Font";
+"Шрифт интерфейса и списка увеличивается. Плотность почты настраивается отдельно." = "The interface and list text become larger. Mail density is configured separately.";
 "Шёлк" = "Silk";
 "Щелчок по конверту переключает прочитанность в любом режиме." = "Click the envelope to toggle read status in any mode.";
 "Щелчок — меню: открыть, открыть с помощью, скачать. Двойной щелчок — сразу открыть. Можно вытащить в Finder." = "Click — menu: open, open with, download. Double-click — open right away. You can drag it to Finder.";

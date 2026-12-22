@@ -61,6 +61,7 @@ struct NotesSectionView: View {
     @AppStorage("noteOnWhite") private var paper = false
     @FocusState private var searchFocused: Bool
     @ViewState private var deleting: String?
+    @ViewState private var compactListOpen = false
 
     static let listWidth: CGFloat = 300
 
@@ -72,9 +73,30 @@ struct NotesSectionView: View {
 
     var body: some View {
         SectionPage(.notes, capsule: capsule) {
-            HStack(spacing: MainView.gap) {
-                list.frame(width: Self.listWidth)
-                editor.tourSpot(.note)
+            GeometryReader { geometry in
+                let compact = geometry.size.width < 600
+                if compact {
+                    if compactListOpen {
+                        VStack(spacing: Space.xs) {
+                            HStack {
+                                Text("Заметки").font(.headline)
+                                Spacer()
+                                Button { compactListOpen = false } label: { Label("К заметке", systemImage: "chevron.right") }
+                                    .disabled(state.selectedKey == nil)
+                            }
+                            .padding(.horizontal, Space.lg)
+                            list
+                        }
+                    } else {
+                        editor(compact: true).tourSpot(.note)
+                    }
+                } else {
+                    HStack(spacing: 0) {
+                        list.frame(width: min(Self.listWidth, max(190, geometry.size.width * 0.34)))
+                        Divider()
+                        editor(compact: false).tourSpot(.note)
+                    }
+                }
             }
         }
         .onAppear {
@@ -85,6 +107,7 @@ struct NotesSectionView: View {
             // Курсор — в заметку: иначе окно отдаёт его первому полю, поиску.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { session.editor.focus() }
         }
+        .onChange(of: state.selectedKey) { _, _ in compactListOpen = false }
         .onReceive(NotificationCenter.default.publisher(for: .noteEdited)) { _ in state.reload(model: model) }
         .onChange(of: model.noteRevision) { _, _ in
             state.reload(model: model)
@@ -184,21 +207,7 @@ struct NotesSectionView: View {
 
     private var list: some View {
         VStack(alignment: .leading, spacing: Space.sm) {
-            HStack(spacing: Space.xs) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Поиск в заметках", text: $state.search)
-                    .textFieldStyle(.plain)
-                    .focused($searchFocused)
-                if !state.search.isEmpty {
-                    Button { state.search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .labelHelp(String(localized: "Очистить поиск"))
-                }
-            }
-            .padding(.horizontal, Space.md)
-            .padding(.vertical, Space.xs)
-            .glassFieldSurface()
+            ListSearchField(text: $state.search, focus: $searchFocused, prompt: "Поиск в заметках")
             let rows = rows
             if rows.isEmpty {
                 EmptyState(symbol: state.search.isEmpty ? "note.text" : "magnifyingglass",
@@ -213,6 +222,7 @@ struct NotesSectionView: View {
                                     updated: state.mode == .free ? row.updated : nil, now: model.now,
                                     selected: state.selectedKey == row.key) {
                                 state.open(row.key, model: model)
+                                compactListOpen = false
                             }
                             .contextMenu {
                                 if row.updated != nil {
@@ -272,7 +282,7 @@ struct NotesSectionView: View {
         case .working(let text):
             HStack(spacing: Space.md) {
                 ProgressView().controlSize(.small)
-                Text(text).font(.callout).foregroundStyle(.secondary)
+                Text(text).font(.callout).foregroundStyle(Palette.secondaryText)
                 Spacer()
             }
             .padding(.horizontal, Space.xl)
@@ -304,32 +314,34 @@ struct NotesSectionView: View {
         return NoteKeys.title(of: model.noteContent(key).text) ?? String(localized: "Новая заметка")
     }
 
-    private var editor: some View {
+    private func editor(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: Space.xxs) {
-                Text(editorTitle)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.trailing, Space.md)
-                RichFormatControls(editor: session.editor, noteTools: true)
-                Spacer(minLength: Space.md)
-                // Модель — у заметок по датам; у своей собирать нечего.
-                if let generateTitle {
-                    Button { if !assistant.isWorking { generate() } } label: {
-                        Label(generateTitle, systemImage: "sparkles")
+            VStack(spacing: Space.xs) {
+                HStack(spacing: Space.sm) {
+                    if compact {
+                        BarIconButton(symbol: "sidebar.left", help: String(localized: "Список заметок")) {
+                            compactListOpen = true
+                        }
                     }
-                    .disabled(assistant.isWorking)
-                    .help(generateHelp)
+                    Text(editorTitle)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: Space.xs)
+                    if let generateTitle {
+                        ViewThatFits(in: .horizontal) {
+                            Button { generate() } label: { Label(generateTitle, systemImage: "sparkles").fixedSize() }
+                            Button { generate() } label: { Image(systemName: "sparkles") }
+                        }
+                        .disabled(assistant.isWorking)
+                        .labelHelp(generateHelp)
+                    }
+                    BarIconButton(symbol: paper ? "doc.fill" : "doc",
+                                  tint: paper ? Color.accentColor : nil,
+                                  help: paper ? String(localized: "Белый лист включён — показать без него")
+                                              : String(localized: "Заметка на белом листе и в тёмной теме")) { paper.toggle() }
                 }
-                Button { paper.toggle() } label: {
-                    Image(systemName: paper ? "doc.fill" : "doc")
-                        .foregroundStyle(paper ? Color.accentColor : .secondary)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .labelHelp(paper ? String(localized: "Белый лист включён — показать без него")
-                                 : String(localized: "Заметка на белом листе и в тёмной теме"))
+                RichFormatControls(editor: session.editor, noteTools: true)
             }
             .buttonStyle(.borderless)
             .padding(.horizontal, Space.lg)
@@ -397,10 +409,10 @@ private struct NoteRow: View {
                 HStack(spacing: Space.sm) {
                     if let updated {
                         Text(Format.relative(updated, now: now))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.secondaryText)
                     }
                     Text(detail)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                         .lineLimit(1)
                 }
                 .font(.callout)

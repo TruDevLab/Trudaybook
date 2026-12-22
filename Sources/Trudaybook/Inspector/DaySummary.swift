@@ -32,7 +32,7 @@ struct DaySummary: View {
                     Text(model.isToday ? String(localized: "Сегодня") : Format.dayTitle(model.day))
                         .font(.title2.weight(.semibold))
                     if model.isToday {
-                        Text(Format.dayTitle(model.day)).foregroundStyle(.secondary)
+                        Text(Format.dayTitle(model.day)).foregroundStyle(Palette.secondaryText)
                     }
                 }
                 section(String(localized: "Непрочитанные"), symbol: "envelope.badge", items: mail,
@@ -64,7 +64,7 @@ struct DaySummary: View {
                 }
             }
             if items.isEmpty {
-                Text(empty).foregroundStyle(.secondary)
+                Text(empty).foregroundStyle(Palette.secondaryText)
             } else {
                 ForEach(items.prefix(limit)) { item in
                     SummaryRow(item: item)
@@ -103,7 +103,7 @@ private struct WeekAhead: View {
                         if let weather = model.weather(on: day) {
                             WeatherSymbol(code: weather.code)
                                 .font(.callout)
-                            Text(WeekWeather.degrees(weather.max)).font(.callout).foregroundStyle(.secondary)
+                            Text(WeekWeather.degrees(weather.max)).font(.callout).foregroundStyle(Palette.secondaryText)
                         }
                         Spacer(minLength: 0)
                         if meetings.isEmpty {
@@ -130,13 +130,13 @@ private struct SummaryRow: View {
             HStack(alignment: .firstTextBaseline, spacing: Space.md) {
                 Text(item.isAllDayBand ? String(localized: "весь день") : Format.time(item.time))
                     .font(.callout.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                     .frame(width: 64, alignment: .leading)
                 Circle().fill(item.swiftUIColor).frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(item.title).lineLimit(2)
                     if item.kind == .mail {
-                        Text(item.subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        Text(item.subtitle).font(.callout).foregroundStyle(Palette.secondaryText).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)

@@ -55,7 +55,7 @@ struct AutoReplySettingsView: View {
             } else if loading {
                 HStack(spacing: Space.sm) {
                     ProgressView().controlSize(.small)
-                    Text("Загружаю с сервера…").foregroundStyle(.secondary)
+                    Text("Загружаю с сервера…").foregroundStyle(Palette.secondaryText)
                 }
             } else if let problem, reply == nil {
                 InlineNotice(problem)
@@ -71,7 +71,7 @@ struct AutoReplySettingsView: View {
                 .fixedSize()
                 if reply?.state == .scheduled { periodPickers }
                 VStack(alignment: .leading, spacing: Space.xs) {
-                    Text("Ответ коллегам").foregroundStyle(.secondary)
+                    Text("Ответ коллегам").foregroundStyle(Palette.secondaryText)
                     TextField("Меня нет на месте до … По срочным вопросам — …", text: binding(\.internalMessage), axis: .vertical)
                         .lineLimit(3...8)
                         .textFieldStyle(GlassTextFieldStyle(multiline: true))
@@ -120,7 +120,7 @@ struct AutoReplySettingsView: View {
             if saving { ProgressView().controlSize(.small) }
             if saved {
                 Label("Сохранено", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(Palette.success)
+                    .foregroundStyle(Palette.successText)
             }
             Spacer()
             if box.supported, reply != nil {
@@ -145,11 +145,11 @@ struct AutoReplySettingsView: View {
     @ViewBuilder private var periodPickers: some View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Space.lg, verticalSpacing: Space.md) {
             GridRow {
-                Text("С").foregroundStyle(.secondary)
+                Text("С").foregroundStyle(Palette.secondaryText)
                 GlassDatePicker("", selection: startBinding).labelsHidden()
             }
             GridRow {
-                Text("По").foregroundStyle(.secondary)
+                Text("По").foregroundStyle(Palette.secondaryText)
                 GlassDatePicker("", selection: endBinding).labelsHidden()
             }
         }

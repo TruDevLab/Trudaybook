@@ -33,9 +33,10 @@ struct GlassButtonSurface: ViewModifier {
 
 /// Высота стеклянных капсул панели действий — у всех одна.
 enum GlassBar {
-    static let height: CGFloat = 32
+    static let height: CGFloat = 40
     static let inset: CGFloat = Space.xs
-    static let itemHeight: CGFloat = height - inset * 2
+    static let itemHeight: CGFloat = ControlMetrics.groupItem
+    static func inset(for height: CGFloat) -> CGFloat { height < Self.height ? Space.xxs : inset }
 }
 
 extension View {
@@ -50,7 +51,7 @@ extension View {
     /// в панели инструментов macOS 26. Кнопки внутри — `GlassButtonSurface`.
     @ViewBuilder
     func glassBar(height: CGFloat = GlassBar.height) -> some View {
-        let inset = height < GlassBar.height ? Space.xxs : GlassBar.inset
+        let inset = GlassBar.inset(for: height)
         let padded = padding(.horizontal, inset).frame(height: height)
         padded.background(Capsule().fill(Fill.faint))
     }
@@ -69,10 +70,41 @@ struct GlassFieldSurface: ViewModifier {
         content
             .background(shape.fill(whitePaper ? Color.white : hovered && isEnabled ? Fill.subtle : Fill.faint))
             .overlay {
-                shape.strokeBorder(whitePaper ? Color.black.opacity(Alpha.tint) : SystemLook.contrast ? Fill.stroke : .clear)
+                shape.strokeBorder(whitePaper ? Color.black.opacity(Alpha.tint) : multiline ? Fill.stroke : Palette.controlBorder)
                     .allowsHitTesting(false)
             }
             .onHover { hovered = $0 }
+    }
+}
+
+/// Одинаковый поиск в списках: значок, поле, быстрый сброс и системный фокус.
+struct ListSearchField: View {
+    @Binding var text: String
+    var focus: FocusState<Bool>.Binding
+    var prompt: LocalizedStringKey = "Поиск"
+    var submit: () -> Void = {}
+
+    var body: some View {
+        HStack(spacing: Space.xs) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Palette.secondaryText)
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .focused(focus)
+                .onSubmit(submit)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                    focus.wrappedValue = true
+                } label: { Image(systemName: "xmark.circle.fill") }
+                    .labelHelp(String(localized: "Очистить поиск"))
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Palette.secondaryText)
+            }
+        }
+        .padding(.horizontal, Space.md)
+        .padding(.vertical, Space.xs)
+        .frame(minHeight: ControlMetrics.fieldHeight)
+        .glassFieldSurface()
     }
 }
 
@@ -84,7 +116,8 @@ struct GlassTextFieldStyle: TextFieldStyle {
         configuration
             .textFieldStyle(.plain)
             .padding(.horizontal, Space.md)
-            .padding(.vertical, Space.sm)
+            .padding(.vertical, Space.xs)
+            .frame(minHeight: ControlMetrics.fieldHeight)
             .glassFieldSurface(multiline: multiline)
     }
 }
@@ -102,7 +135,7 @@ struct GlassCheckmark: View {
         let shape = RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
         shape
             .fill(active ? tint.opacity(Alpha.tint) : Fill.subtle)
-            .overlay(shape.strokeBorder(active ? tint : unselectedTint ?? Fill.stroke))
+            .overlay(shape.strokeBorder(active ? tint : unselectedTint ?? Palette.controlBorder))
             .overlay {
                 if active {
                     Image(systemName: mixed ? "minus" : "checkmark")
@@ -123,6 +156,7 @@ struct GlassCheckboxStyle: ToggleStyle {
         HStack(spacing: Space.sm) {
             Button { configuration.isOn = configuration.isMixed || !configuration.isOn } label: {
                 GlassCheckmark(selected: configuration.isOn, mixed: configuration.isMixed)
+                    .frame(minWidth: ControlMetrics.fieldHeight, minHeight: ControlMetrics.fieldHeight)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -184,6 +218,7 @@ extension View {
             .buttonStyle(.borderless)
             .padding(.horizontal, Space.xs)
             .padding(.vertical, Space.xxs)
+            .frame(minHeight: ControlMetrics.fieldHeight)
             .glassFieldSurface()
     }
 
@@ -191,7 +226,8 @@ extension View {
     /// Выпадающие списки используют системное меню с цветными значками,
     /// группами, поиском по клавиатуре и нативным видом выбранного пункта.
     func glassControls() -> some View {
-        buttonBorderShape(.capsule)
+        modifier(InterfaceTypography())
+            .buttonBorderShape(.capsule)
             .textFieldStyle(GlassTextFieldStyle())
             .pickerStyle(.menu)
             .menuStyle(.button)
@@ -248,7 +284,8 @@ struct GlassDatePicker: View {
             NativeDateField(selection: $selection, minimum: minimum, components: displayedComponents, stepper: stepper)
                 .fixedSize()
                 .padding(.horizontal, Space.sm)
-                .padding(.vertical, Space.xs)
+                .padding(.vertical, Space.xxs)
+                .frame(minHeight: ControlMetrics.fieldHeight)
                 .glassFieldSurface()
                 .accessibilityLabel(accessibleTitle)
         }

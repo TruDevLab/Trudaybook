@@ -87,7 +87,7 @@ struct TrunookStatus: View {
             VStack(alignment: .leading, spacing: Space.xs) {
                 InlineNotice(String(localized: "В Trunook выключен приём уведомлений от программ"))
                 Text("Включите: Trunook → Настройки → Уведомления → «Разрешить программам спрашивать через вырез».")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Проверить снова") { accepts = TrunookLink.acceptsNotices }
                     .buttonStyle(.link)
@@ -96,7 +96,7 @@ struct TrunookStatus: View {
         } else {
             Label("Trunook принимает уведомления", systemImage: "checkmark.circle.fill")
                 .font(.caption)
-                .foregroundStyle(Palette.success)
+                .foregroundStyle(Palette.successText)
         }
     }
 }

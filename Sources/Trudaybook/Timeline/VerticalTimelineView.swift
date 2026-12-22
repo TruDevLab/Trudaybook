@@ -12,7 +12,6 @@ struct VerticalTimelineView: View {
     /// Колонка писем. В разделе «Календарь» её нет: там только встречи.
     var showsMail = true
     /// Час, при котором сутки ровно во всю высоту.
-    @ViewState private var fillHour: Double = 0
 
     static let hoursWidth: CGFloat = 44
     static let rowHeight: CGFloat = 22
@@ -35,7 +34,7 @@ struct VerticalTimelineView: View {
     }
 
     private var scale: TimelineScale {
-        TimelineScale(dayStart: model.day, hourWidth: max(Self.hourHeight(model.hourWidth), fillHour))
+        TimelineScale(dayStart: model.day, hourWidth: Self.hourHeight(model.hourWidth))
     }
 
     /// Колонки дня: письма, встречи, погода (если хватает ширины).
@@ -162,11 +161,8 @@ struct VerticalTimelineView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             // Масштаб — под высоту: видно столько часов, сколько в настройках.
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                // Сутки во всю высоту — меньше не отдалить (`hourWidthFloor`).
-                fillHour = max(Double(height - Space.xl * 2) / 24, 0)
-                model.setHourWidthFloor(fillHour * 2)
-                model.fitTimeline(height: Double(height - Space.xl * 2))
+            .onGeometryChange(for: CGFloat.self) { ($0.size.height / 8).rounded() * 8 } action: { height in
+                model.updateTimelineViewport(height: Double(height - Space.xl * 2))
             }
             .simultaneousGesture(
                 MagnifyGesture()
@@ -200,7 +196,7 @@ private struct ColumnHeader: View {
         }
         .frame(height: 24)
         .font(.caption.weight(.semibold))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Palette.secondaryText)
     }
 }
 
@@ -234,7 +230,7 @@ struct VerticalHourGrid: View {
             ForEach(0..<24, id: \.self) { hour in
                 Text(String(format: "%02d:00", hour))
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                     .fixedSize()
                     .offset(x: 2, y: CGFloat(Double(hour) * scale.hourWidth) - 7)
             }
@@ -380,7 +376,7 @@ private struct VerticalMailRow: View {
                 .font(.app(.label, weight: unread ? .bold : .semibold))
             Text(item.title)
                 .font(.app(.small))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
             Spacer(minLength: 0)
         }
         .lineLimit(1)
@@ -410,13 +406,13 @@ struct VerticalMailCluster: View {
         HStack(spacing: Space.sm) {
             // Разобрана вся пачка — зелёная галочка, как у письма.
             if open == 0 {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.success)
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.successText)
             } else {
                 Image(systemName: "envelope.stack")
             }
             Text(Self.title(items.count)).font(.app(.label, weight: .bold))
             if open > 0, open < items.count {
-                Text("✓\(items.count - open)").font(.app(.small).monospacedDigit()).foregroundStyle(.secondary)
+                Text("✓\(items.count - open)").font(.app(.small).monospacedDigit()).foregroundStyle(Palette.secondaryText)
             }
             Spacer(minLength: 0)
         }

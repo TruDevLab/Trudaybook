@@ -76,7 +76,7 @@ enum EventEditorWindow {
             return
         }
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 550 + titlebarHeight),
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 640 + titlebarHeight),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.title = title(request)
@@ -131,10 +131,15 @@ enum EventEditorWindow {
     static func fit(height: CGFloat, model: AppModel) {
         guard let window = entries[ObjectIdentifier(model)]?.window else { return }
         var frame = window.frame
-        let target = height + titlebarHeight
-        guard abs(frame.height - target) > 0.5 else { return }
+        let visible = window.screen?.visibleFrame ?? window.parent?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
+        let target = min(height + titlebarHeight, visible?.height ?? height + titlebarHeight)
         frame.origin.y += frame.height - target
         frame.size.height = target
+        if let visible {
+            frame.origin.y = min(max(frame.origin.y, visible.minY), max(visible.minY, visible.maxY - target))
+            frame.origin.x = min(max(frame.origin.x, visible.minX), max(visible.minX, visible.maxX - frame.width))
+        }
+        guard frame != window.frame else { return }
         window.setFrame(frame, display: true, animate: window.isVisible)
     }
 }

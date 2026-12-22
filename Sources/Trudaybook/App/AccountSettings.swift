@@ -4,8 +4,7 @@ import Contacts
 import TrudaybookCore
 import TrudaybookMail
 
-/// Окно настроек — как в Trunook: слева разделы с цветными плитками,
-/// справа карточки на тёмном «сиянии». Одно на приложение, открывается ⌘,
+/// Окно настроек: слева разделы, справа настройки выбранного раздела. Одно на приложение, открывается ⌘,
 /// кнопкой «Подключить почту» или кнопкой календарей.
 @MainActor
 enum SettingsWindow {
@@ -41,19 +40,7 @@ enum SettingsWindow {
             }
         }
 
-        var tint: Color {
-            switch self {
-            case .mail: Palette.blue
-            case .autoReply: Palette.amber
-            case .calendars: Palette.rose
-            case .notifications: Palette.amber
-            case .phone: Palette.success
-            case .ai: Palette.violet
-            case .trunook: Palette.mint
-            case .appearance: Palette.violet
-            case .updates: Palette.cyan
-            }
-        }
+
     }
 
     /// Окно не растёт под содержимое, как раньше, а прокручивает его: разделы
@@ -70,19 +57,19 @@ enum SettingsWindow {
         let hosting = NSHostingController(rootView: SettingsView(initialTab: tab).environmentObject(model).glassControls())
         if let window {
             window.contentViewController = hosting
-            window.setContentSize(size)
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
             return
         }
         let window = NSWindow(contentViewController: hosting)
-        window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.title = String(localized: "Настройки")
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         // Светлое или тёмное — как главное окно, по фону (`WindowAppearanceSetter`).
         window.isReleasedWhenClosed = false
         window.setContentSize(size)
+        window.contentMinSize = NSScreen.main.map { NSSize(width: min(size.width, $0.visibleFrame.width), height: min(560, $0.visibleFrame.height)) } ?? NSSize(width: size.width, height: 560)
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
@@ -94,6 +81,7 @@ struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @ViewState private var tab: SettingsWindow.Tab
     @ViewState private var settingsSearch = ""
+    @FocusState private var settingsSearchFocused: Bool
     @ViewState private var settingsAnchor: String?
 
     init(initialTab: SettingsWindow.Tab) {
@@ -150,7 +138,7 @@ struct SettingsView: View {
             }
             }
         }
-        .frame(width: SettingsWindow.size.width, height: SettingsWindow.size.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Тот же фон, что у главного окна, и карточки-стекло на нём.
         .background {
             AppBackgroundView()
@@ -198,52 +186,52 @@ struct SettingsView: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: Space.xxs) {
-            TextField("Поиск настроек", text: $settingsSearch)
-                .textFieldStyle(GlassTextFieldStyle())
-                .padding(.bottom, Space.sm)
-            if !settingsSearch.isEmpty {
-                ForEach(matchingCards.prefix(5), id: \.title) { match in
-                    Button {
-                        tab = match.tab
-                        settingsAnchor = match.anchor
-                        settingsSearch = ""
-                    } label: {
-                        VStack(alignment: .leading, spacing: Space.xxs) {
-                            Text(match.title).font(.callout.weight(.medium)).lineLimit(2)
-                            Text(match.tab.title).font(.caption).foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(Space.xs)
-                    }.buttonStyle(.plain)
-                }
-                if matchingCards.isEmpty && !SettingsWindow.Tab.allCases.contains(where: { matchesSettings($0) }) {
-                    Text("Ничего не нашлось").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            ForEach(SettingsWindow.Tab.allCases.filter { matchesSettings($0) }) { item in
-                Button { tab = item; settingsSearch = "" } label: {
-                    HStack(spacing: Space.md) {
-                        RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                            .fill(item.tint)
-                            .frame(width: 20, height: 20)
-                            .overlay(Image(systemName: item.icon)
-                                .font(.app(.small, weight: .semibold))
-                                .foregroundStyle(.black.opacity(0.85)))
-                        Text(item.title).font(.app(.body, weight: tab == item ? .semibold : .regular))
-                        Spacer(minLength: 0)
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                ListSearchField(text: $settingsSearch, focus: $settingsSearchFocused, prompt: "Поиск настроек")
+                    .padding(.bottom, Space.sm)
+                if !settingsSearch.isEmpty {
+                    ForEach(matchingCards.prefix(5), id: \.title) { match in
+                        Button {
+                            tab = match.tab
+                            settingsAnchor = match.anchor
+                            settingsSearch = ""
+                        } label: {
+                            VStack(alignment: .leading, spacing: Space.xxs) {
+                                Text(match.title).font(.callout.weight(.medium)).lineLimit(2)
+                                Text(match.tab.title).font(.caption).foregroundStyle(Palette.secondaryText)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(Space.xs)
+                        }.buttonStyle(.plain)
                     }
-                    .padding(.horizontal, Space.md)
-                    .padding(.vertical, Space.xs)
-                    .background(Capsule().fill(tab == item ? Fill.accentSoft : .clear))
-                    .contentShape(Capsule())
+                    if matchingCards.isEmpty && !SettingsWindow.Tab.allCases.contains(where: { matchesSettings($0) }) {
+                        Text("Ничего не нашлось").font(.caption).foregroundStyle(Palette.secondaryText)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(tab == item ? .isSelected : [])
+                ForEach(SettingsWindow.Tab.allCases.filter { matchesSettings($0) }) { item in
+                    Button { tab = item; settingsSearch = "" } label: {
+                        HStack(spacing: Space.md) {
+                            Image(systemName: item.icon)
+                                .font(.app(.label, weight: .medium))
+                                .foregroundStyle(tab == item ? Color.accentColor : Palette.secondaryText)
+                                .frame(width: Space.section, height: Space.section)
+                            Text(item.title).font(.app(.body, weight: tab == item ? .semibold : .regular))
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, Space.md)
+                        .padding(.vertical, Space.xs)
+                        .background(Capsule().fill(tab == item ? Fill.accentSoft : .clear))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(tab == item ? .isSelected : [])
+                }
+                Spacer()
             }
-            Spacer()
+            .padding(.horizontal, Space.lg)
         }
-        .padding(.horizontal, Space.lg)
+        .scrollIndicators(.visible)
         // Сверху система уже оставила место под кнопки окна.
         .padding(.top, Space.xl)
         .frame(width: Self.sidebarWidth)
@@ -435,7 +423,7 @@ private struct FolderOrderCard: View {
         SettingsCard(title: String(localized: "Папки в списке писем"), icon: "folder") {
             let folders = model.orderedFolders
             if folders.isEmpty {
-                Text("Папки появятся после первой синхронизации").foregroundStyle(.secondary).font(.callout)
+                Text("Папки появятся после первой синхронизации").foregroundStyle(Palette.secondaryText).font(.callout)
             } else {
                 List {
                     ForEach(folders) { folder in
@@ -446,11 +434,11 @@ private struct FolderOrderCard: View {
                             }
                             .toggleStyle(GlassCheckboxStyle())
                             .help("Показывать вкладкой; остальные — в меню «Ещё»")
-                            Image(systemName: icon(folder.role)).foregroundStyle(.secondary).frame(width: 16)
+                            Image(systemName: icon(folder.role)).foregroundStyle(Palette.secondaryText).frame(width: 16)
                             Text(folder.path).lineLimit(1)
                             Spacer()
                             if let box = folder.accountName {
-                                Text(box).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Text(box).font(.caption).foregroundStyle(Palette.secondaryText).lineLimit(1)
                             }
                         }
                         .padding(.vertical, Space.xxs)
@@ -577,14 +565,14 @@ struct CalendarCheckboxes: View {
     var body: some View {
         let groups = grouped(kind)
         if groups.isEmpty {
-            Text("Нет доступных").foregroundStyle(.secondary).font(.callout)
+            Text("Нет доступных").foregroundStyle(Palette.secondaryText).font(.callout)
         }
         ForEach(Array(groups.enumerated()), id: \.element.group) { index, group in
             if index > 0 { Divider() }
             VStack(alignment: .leading, spacing: Space.xs) {
                 Label(group.items.first?.displayGroup ?? group.group, systemImage: group.items.first?.groupSymbol ?? "calendar")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                 ForEach(group.items) { source in
                     Toggle(isOn: Binding(
                         get: { !model.hiddenCalendars.contains(source.id) },
@@ -622,6 +610,7 @@ struct CalendarCheckboxes: View {
 /// кнопки панели. Таймлайн и строка меню — во вкладке «Календари».
 struct AppearanceSettingsView: View {
     @EnvironmentObject private var model: AppModel
+    @AppStorage("interfaceTextSize") private var interfaceSize: InterfaceTextSize = .standard
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xxl) {
@@ -656,6 +645,10 @@ struct AppearanceSettingsView: View {
                 }
             }
             SettingsSectionTitle(String(localized: "Вид"))
+            SettingsCard(title: String(localized: "Размер интерфейса"), icon: "textformat.size") {
+                CapsulePicker("Размер интерфейса", selection: $interfaceSize, values: InterfaceTextSize.allCases) { Text($0.title) }
+                SettingsHint(String(localized: "Шрифт интерфейса и списка увеличивается. Плотность почты настраивается отдельно."))
+            }
             SettingsCard(title: String(localized: "Главный экран"), icon: "house") {
                 CapsulePicker("", selection: $model.dashboardHome, values: [true, false]) { value in
                     switch value {
@@ -788,7 +781,7 @@ struct AppearanceSettingsView: View {
                     if custom, let image = model.backgroundImage {
                         Image(nsImage: image).resizable().scaledToFill()
                     } else {
-                        Image(systemName: "photo").foregroundStyle(.secondary)
+                        Image(systemName: "photo").foregroundStyle(Palette.secondaryText)
                     }
                 }
                 .frame(width: 120, height: 72)
@@ -862,12 +855,12 @@ private struct AccountRow: View {
             }
             Text(account.serverSummary)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
                 .lineLimit(1)
                 .truncationMode(.middle)
             SyncStatusText(status: model.syncStatuses[account.id])
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             if changingPassword { passwordForm }
             SignatureEditor(accountID: account.id)
@@ -1008,7 +1001,7 @@ private struct ConnectAccountForm: View {
             if onDone == nil {
                 Text("Пока ящик не подключён, на таймлайне тестовые письма.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
             }
 
             CapsulePicker("Сервис", selection: $preset, values: MailPreset.allCases) { Text($0.title) }
@@ -1016,26 +1009,26 @@ private struct ConnectAccountForm: View {
 
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Space.lg, verticalSpacing: Space.md) {
                 GridRow {
-                    Text("Адрес").foregroundStyle(.secondary)
+                    Text("Адрес").foregroundStyle(Palette.secondaryText)
                     TextField("name@icloud.com", text: $email)
                         .onSubmit { if preset == .custom { preset = MailPreset.guess(for: email) } }
                 }
                 GridRow {
-                    Text("Имя").foregroundStyle(.secondary)
+                    Text("Имя").foregroundStyle(Palette.secondaryText)
                     TextField("как подписывать письма", text: $name)
                 }
                 if preset == .exchange {
                     GridRow {
-                        Text("Сервер").foregroundStyle(.secondary)
+                        Text("Сервер").foregroundStyle(Palette.secondaryText)
                         TextField("post.company.ru", text: $exchangeServer)
                     }
                     GridRow {
-                        Text("Логин").foregroundStyle(.secondary)
+                        Text("Логин").foregroundStyle(Palette.secondaryText)
                         TextField("как адрес или ДОМЕН\\имя", text: $exchangeLogin)
                     }
                 }
                 GridRow {
-                    Text("Пароль").foregroundStyle(.secondary)
+                    Text("Пароль").foregroundStyle(Palette.secondaryText)
                     SecureField(preset == .exchange ? String(localized: "пароль учётной записи") : String(localized: "пароль приложения"), text: $password)
                 }
             }
@@ -1044,14 +1037,14 @@ private struct ConnectAccountForm: View {
             if let autofillNote {
                 Label(autofillNote, systemImage: "person.crop.circle.badge.checkmark")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
             }
 
             HStack(alignment: .top, spacing: Space.sm) {
-                Image(systemName: "key.fill").foregroundStyle(.secondary)
+                Image(systemName: "key.fill").foregroundStyle(Palette.secondaryText)
                 Text(preset.passwordHint)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                 if let page = preset.appPasswordPage {
                     Button("Создать пароль приложения") { NSWorkspace.shared.open(page) }
@@ -1069,7 +1062,7 @@ private struct ConnectAccountForm: View {
             if preset == .exchange {
                 Text("Сервер — тот же, что в адресе веб-почты (Outlook Web). Логин можно не заполнять: подойдёт адрес. Если сервер его не примет — «ДОМЕН\\имя», как при входе в рабочий компьютер.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -1105,7 +1098,7 @@ private struct ConnectAccountForm: View {
             HStack {
                 if checking {
                     ProgressView().controlSize(.small)
-                    Text("Проверяю вход…").font(.callout).foregroundStyle(.secondary)
+                    Text("Проверяю вход…").font(.callout).foregroundStyle(Palette.secondaryText)
                     Button("Отмена", action: cancel)
                 }
                 Spacer()
@@ -1125,21 +1118,21 @@ private struct ConnectAccountForm: View {
         DisclosureGroup("Серверы вручную", isExpanded: $manual) {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Space.md, verticalSpacing: Space.sm) {
                     GridRow {
-                        Text("IMAP").foregroundStyle(.secondary)
+                        Text("IMAP").foregroundStyle(Palette.secondaryText)
                         TextField("сервер", text: $imapHost)
                         TextField("порт", text: $imapPort).frame(width: 60)
                     }
                     GridRow {
-                        Text("Вход").foregroundStyle(.secondary)
+                        Text("Вход").foregroundStyle(Palette.secondaryText)
                         TextField("имя входа", text: $imapUser).gridCellColumns(2)
                     }
                     GridRow {
-                        Text("SMTP").foregroundStyle(.secondary)
+                        Text("SMTP").foregroundStyle(Palette.secondaryText)
                         TextField("сервер", text: $smtpHost)
                         TextField("порт", text: $smtpPort).frame(width: 60)
                     }
                     GridRow {
-                        Text("Вход").foregroundStyle(.secondary)
+                        Text("Вход").foregroundStyle(Palette.secondaryText)
                         TextField("имя входа", text: $smtpUser)
                         Toggle("TLS сразу", isOn: $smtpTLS).toggleStyle(GlassCheckboxStyle())
                     }
@@ -1302,11 +1295,11 @@ struct NotificationSettingsView: View {
         case .authorized, .provisional:
             Label("Разрешено", systemImage: "checkmark.circle.fill")
                 .font(.caption)
-                .foregroundStyle(Palette.success)
+                .foregroundStyle(Palette.successText)
         default:
             Text("macOS спросит разрешение при включении")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
         }
     }
 }
@@ -1327,7 +1320,7 @@ private struct SignatureEditor: View {
             } label: {
                 HStack(spacing: Space.xs) {
                     Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption2)
-                    Text("Подпись:").foregroundStyle(.secondary)
+                    Text("Подпись:").foregroundStyle(Palette.secondaryText)
                     Text(current.isEmpty ? String(localized: "нет") : current.replacingOccurrences(of: "\n", with: " · "))
                         .lineLimit(1)
                         .foregroundStyle(current.isEmpty ? .tertiary : .primary)
@@ -1337,10 +1330,7 @@ private struct SignatureEditor: View {
             .buttonStyle(.plain)
             .font(.callout)
             if open {
-                HStack(spacing: Space.xxs) {
-                    RichFormatControls(editor: editor, images: true)
-                    Spacer(minLength: 0)
-                }
+                RichFormatControls(editor: editor, images: true)
                 .buttonStyle(.borderless)
                 RichTextEditorView(controller: editor)
                     .frame(height: 140)
@@ -1348,7 +1338,7 @@ private struct SignatureEditor: View {
                     .onAppear(perform: loadEditor)
                 Text("Вставляется в конец нового письма (и ответа, если включено ниже). Меняется ящик «от» — меняется и подпись. Картинка уходит в письме вместе с текстом.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1409,7 +1399,7 @@ private struct OwnMeetingLinksCard: View {
                     Image(systemName: "video.fill").foregroundStyle(Color.accentColor)
                     Text(link.provider.rawValue).fontWeight(.medium)
                     Text(link.url.absoluteString)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer(minLength: Space.md)
@@ -1552,7 +1542,7 @@ struct WeatherPlacePicker: View {
                     } label: {
                         HStack {
                             Text(place.title)
-                            if let country = place.country { Text(country).foregroundStyle(.secondary) }
+                            if let country = place.country { Text(country).foregroundStyle(Palette.secondaryText) }
                             Spacer()
                         }
                         .contentShape(Rectangle())
@@ -1569,10 +1559,10 @@ struct WeatherPlacePicker: View {
         case .off, .waiting:
             EmptyView()
         case .loading:
-            Label("Получаю прогноз…", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.secondary)
+            Label("Получаю прогноз…", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(Palette.secondaryText)
         case .ready(let date):
             Label(String(localized: "Прогноз получен в \(Format.time(date))"), systemImage: "checkmark.circle")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
         case .failed(let message):
             InlineNotice(message)
         }

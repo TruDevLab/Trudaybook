@@ -91,10 +91,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Стрелки — к соседнему письму (см. `KeyNavigation`). Монитор зовётся
         // на главном потоке; событие дальше него не уходит.
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
             nonisolated(unsafe) let incoming = event
             let handled = MainActor.assumeIsolated { () -> Bool in
-                guard let self, let model = self.model else { return false }
+                KeyboardInteraction.shared.observe(incoming)
+                guard incoming.type == .keyDown, let self, let model = self.model else { return false }
                 // В окне обучения — его тестовые данные.
                 if let tour = TourWindow.active, incoming.window === tour.window {
                     return KeyNavigation.handle(incoming, window: tour.window, model: tour.model)
@@ -132,6 +133,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if model.options.incomingCall { model.phone.simulateIncoming() }
             if model.options.missed > 0 { model.phone.simulateMissed(model.options.missed) }
             if let question = model.options.ask { model.assistant.send(question) }
+            if model.options.demo, model.options.resizeProbe {
+                model.applyDebugSelection()
+                await ResizeProbe.run(window)
+                NSApp.terminate(nil)
+                return
+            }
+            if model.options.demo, model.options.mailSwitchProbe {
+                await ResizeProbe.switchMail(window, model: model)
+                NSApp.terminate(nil)
+                return
+            }
             if let path = model.options.snapshotPath {
                 model.applyDebugSelection()
                 if model.options.demo, model.options.dashboardPreview == "related", let item = model.selectedItem {
@@ -295,9 +307,12 @@ enum MainMenu {
         ]))
 
         main.addItem(submenu(String(localized: "Создать"), [
-            ClosureItem(String(localized: "Новое письмо"), key: "n") { model.startNewMail() },
-            ClosureItem(String(localized: "Новая встреча"), key: "n", modifiers: [.command, .shift]) { model.startNewEvent() },
-            ClosureItem(String(localized: "Новое напоминание"), key: "n", modifiers: [.command, .option]) { model.startNewReminder() },
+            ClosureItem(String(localized: "Показать варианты создания"), key: "n", modifiers: [.command, .control]) { model.createFocusRequest += 1 },
+            ClosureItem(String(localized: "Новое письмо"), key: "n") { model.create(.mail) },
+            ClosureItem(String(localized: "Новая встреча"), key: "n", modifiers: [.command, .shift]) { model.create(.event) },
+            ClosureItem(String(localized: "Новое напоминание"), key: "n", modifiers: [.command, .option]) { model.create(.reminder) },
+            ClosureItem(String(localized: "Новый звонок"), key: "") { model.create(.phone) },
+            ClosureItem(String(localized: "Новая заметка"), key: "") { model.create(.note) },
             .separator(),
             ClosureItem(String(localized: "Открыть файл…"), key: "o", modifiers: [.command, .shift]) { LetterWindow.chooseFile(model: model) },
         ]))
@@ -533,9 +548,15 @@ final class UndoMenuTarget: NSObject, NSMenuItemValidation {
     @objc func redo(_ sender: Any?) { run(redo: true, sender) }
 
     private func run(redo: Bool, _ sender: Any?) {
-        // Поле — своим путём: `NSTextView` сам закрывает набор и группу.
-        if let text {
-            NSApp.sendAction(redo ? Selector(("redo:")) : Selector(("undo:")), to: text, from: sender)
+        // Богатые редакторы хранят собственные шаги изменения атрибутов.
+        // Закрываем коалесцирование набора и обращаемся к их менеджеру напрямую.
+        if let view = text as? NSTextView, view is PastingTextView || view is NoteTextView {
+            view.breakUndoCoalescing()
+            if let manager = view.undoManager { Self.perform(redo: redo, on: manager) }
+            return
+        }
+        // У системных полей сначала их собственная команда.
+        if let text, NSApp.sendAction(redo ? Selector(("redo:")) : Selector(("undo:")), to: text, from: sender) {
             return
         }
         guard let manager else { return }

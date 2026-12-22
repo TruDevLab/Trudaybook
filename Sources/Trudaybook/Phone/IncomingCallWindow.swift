@@ -70,14 +70,14 @@ private struct IncomingCallView: View {
             VStack(alignment: .leading, spacing: Space.xxs) {
                 Text("Входящий звонок")
                     .font(.app(.label))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                 Text(name)
                     .font(.app(.large, weight: .semibold))
                     .lineLimit(1)
                 if name != number {
                     Text(number)
                         .font(.app(.text))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                         .monospacedDigit()
                         .lineLimit(1)
                 }

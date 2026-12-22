@@ -91,10 +91,7 @@ struct NoteWindowView: View {
                 if case let .failed(message, offline) = assistant.state {
                     failure(message, offline: offline)
                 }
-                HStack(spacing: Space.xxs) {
-                    RichFormatControls(editor: session.editor, noteTools: true)
-                    Spacer()
-                }
+                RichFormatControls(editor: session.editor, noteTools: true)
                 .buttonStyle(.borderless)
                 .padding(.horizontal, Space.lg)
                 .padding(.vertical, Space.sm)
@@ -171,7 +168,7 @@ struct NoteWindowView: View {
         if case .working(let text) = assistant.state {
             HStack(spacing: Space.md) {
                 ProgressView().controlSize(.small)
-                Text(text).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                Text(text).font(.callout).foregroundStyle(Palette.secondaryText).lineLimit(1)
             }
             .glassCapsule()
         } else {
@@ -185,7 +182,7 @@ struct NoteWindowView: View {
 
     private func failure(_ message: String, offline: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.md) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warning)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warningText)
             Text(message).font(.callout).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if offline {

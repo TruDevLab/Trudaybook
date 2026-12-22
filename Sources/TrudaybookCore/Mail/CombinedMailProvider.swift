@@ -67,6 +67,15 @@ public final class CombinedMailProvider: MailProvider {
         try await gather(boxes) { try await $0.provider.messages(from: from, to: to) }
     }
 
+    public func dashboardMessages(from: Date, to: Date) async throws -> [TimelineItem] {
+        var items: [TimelineItem] = []
+        for box in boxes {
+            try Task.checkCancellation()
+            items += try await box.provider.dashboardMessages(from: from, to: to)
+        }
+        return items.sorted { $0.time > $1.time }
+    }
+
     public func body(of itemID: String) async throws -> MailBody {
         try await box(ofItem: itemID).provider.body(of: itemID)
     }

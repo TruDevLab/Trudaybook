@@ -58,6 +58,9 @@ enum KeyProbe {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                     let window = NSApp.keyWindow
                     let responder = window?.firstResponder.map { String(describing: type(of: $0)) } ?? "—"
+                    if let text = window?.firstResponder as? NSTextView, let history = text.undoManager {
+                        DebugLog.write("проба истории поля: \(history.canUndo), повтор \(history.canRedo), группа \(history.groupingLevel)")
+                    }
                     DebugLog.write("проба клавиш: «\(step)» — окно «\(window?.title ?? "—")», фокус \(responder), выбрано \(model.selectedItem.map { "\($0.kind) «\($0.title.prefix(24))»" } ?? "ничего"), не разобрано \(model.unresolved.count), плашка «\(model.undoNotice?.text ?? "—")», ответ \(model.draft == nil ? "закрыт" : "открыт"), поиск «\(model.searchText)», главное окно \(NSApp.windows.first { $0 is MainWindow }?.isVisible == true ? "видно" : "спрятано"), лист \(window?.attachedSheet.map { String(describing: type(of: $0)) } ?? "—"), встреча \(model.eventEditor == nil ? "—" : "открыта"), чат \(model.assistantOpen ? "открыт" : "свёрнут"), вопросов \(model.assistant.dialogs.reduce(0) { $0 + $1.entries.filter { $0.role == .user }.count }), разговоров \(model.assistant.dialogs.filter { !$0.entries.isEmpty }.count), текст \((window?.firstResponder as? NSTextView).map { "\($0.string.count)" } ?? "—"), отменить: \(model.undo.canUndo ? model.undo.undoMenuItemTitle : "—"), повторить: \(model.undo.canRedo ? model.undo.redoMenuItemTitle : "—")")
                 }
             }

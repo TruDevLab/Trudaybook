@@ -37,7 +37,7 @@ enum KeyNavigation {
         guard event.type == .keyDown, arrow || priority != nil || erase || escape || open,
               let window, event.window === window, window.attachedSheet == nil,
               modifiers.isEmpty || extend || (erase && modifiers == .command),
-              model.draft == nil,
+              model.draft == nil, !model.createKeyboardFocused,
               // Список и таймлайн, по которым ходят стрелки, — на домашней
               // и в почте; в календаре Esc закрывает встречу справа.
               model.section == .home || model.section == .mail || (escape && model.section == .calendar)
@@ -48,7 +48,7 @@ enum KeyNavigation {
             if model.selectedID != nil || !model.multiSelection.isEmpty {
                 model.showDayOverview()
             } else if model.relatedTarget != nil {
-                model.clearRelated()
+                model.exitRelated()
             } else if model.showsDashboard, !model.dashboardSearch.isEmpty {
                 model.dashboardSearch = ""
             } else if model.showsDashboard, model.dashboardListOpen {

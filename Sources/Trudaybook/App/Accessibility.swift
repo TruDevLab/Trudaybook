@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // Доступность: VoiceOver и управление с клавиатуры.
@@ -45,4 +46,45 @@ private struct ActsAsButton: ViewModifier {
             element
         }
     }
+}
+
+/// Кольцо появляется после перехода к управлению с клавиатуры, а не при
+/// автоматическом назначении первого фокуса AppKit при открытии окна.
+@MainActor
+final class KeyboardInteraction: ObservableObject {
+    static let shared = KeyboardInteraction()
+    @Published private(set) var showsFocus = false
+
+    func observe(_ event: NSEvent) {
+        let next: Bool
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown: next = false
+        case .keyDown where event.keyCode == 48: next = true
+        default: return
+        }
+        if next != showsFocus { showsFocus = next }
+    }
+}
+
+/// Пунктирная рамка фокуса отличается от непрерывной заливки выбранного режима.
+struct KeyboardFocusRing: ViewModifier {
+    @FocusState private var focused: Bool
+    @ObservedObject private var interaction = KeyboardInteraction.shared
+    @Environment(\.controlActiveState) private var active
+    func body(content: Content) -> some View {
+        content
+            .focused($focused)
+            .focusEffectDisabled()
+            .overlay {
+                if focused && active == .key && interaction.showsFocus {
+                    RoundedRectangle(cornerRadius: Radius.sm)
+                        .strokeBorder(Palette.controlBorder, style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
+extension View {
+    func keyboardFocusRing() -> some View { modifier(KeyboardFocusRing()) }
 }

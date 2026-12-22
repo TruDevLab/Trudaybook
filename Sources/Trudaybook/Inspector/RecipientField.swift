@@ -35,13 +35,13 @@ struct SuggestionList: View {
             ForEach(Array(people.prefix(6).enumerated()), id: \.offset) { index, person in
                 Button { pick(person) } label: {
                     HStack(spacing: Space.sm) {
-                        Image(systemName: "person.crop.circle").foregroundStyle(.secondary)
+                        Image(systemName: "person.crop.circle").foregroundStyle(Palette.secondaryText)
                         Text(person.name ?? person.address ?? "")
                         if person.name != nil, let address = person.address {
-                            Text(address).foregroundStyle(.secondary).font(.caption)
+                            Text(address).foregroundStyle(Palette.secondaryText).font(.caption)
                         }
                         Spacer()
-                        if index == highlighted { Text("⏎").font(.caption).foregroundStyle(.secondary) }
+                        if index == highlighted { Text("⏎").font(.caption).foregroundStyle(Palette.secondaryText) }
                     }
                     .padding(.horizontal, Space.md)
                     .padding(.vertical, Space.xs)

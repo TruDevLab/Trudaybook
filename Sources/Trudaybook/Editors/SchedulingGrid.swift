@@ -89,7 +89,7 @@ struct SchedulingGrid: View {
                 if hour < lastHour {
                     Text("\(hour)")
                         .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                         .offset(x: position + 3, y: 1)
                 }
             }
@@ -107,7 +107,7 @@ struct SchedulingGrid: View {
         if let problem = row.availability?.problem {
             Text(problem)
                 .font(.caption.italic())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
                 .frame(width: width, height: Self.rowHeight)
                 .background(Fill.faint)
         } else if let busy = row.availability?.busy {

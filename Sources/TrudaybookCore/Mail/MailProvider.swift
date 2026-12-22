@@ -150,6 +150,8 @@ public protocol MailProvider: AnyObject, Sendable {
 
     /// Письма Входящих, полученные в промежутке `[from, to)`.
     func messages(from: Date, to: Date) async throws -> [TimelineItem]
+    /// Выборка истории для карточек без расширения постоянной синхронизации ящика.
+    func dashboardMessages(from: Date, to: Date) async throws -> [TimelineItem]
     /// Тело открытого письма. Открытие — отметка «прочитано» на сервере.
     func body(of itemID: String) async throws -> MailBody
     /// Тело для предпросмотра (плашка о новом письме, поиск приглашений) —
@@ -199,6 +201,10 @@ public protocol MailProvider: AnyObject, Sendable {
 }
 
 public extension MailProvider {
+    func dashboardMessages(from: Date, to: Date) async throws -> [TimelineItem] {
+        try await messages(from: from, to: to)
+    }
+
     func conversationCandidates(subject: String, inFolder folderID: String) async throws -> [TimelineItem] {
         try await search(subject, inFolder: folderID, fullText: true)
     }

@@ -35,7 +35,7 @@ struct GlassSlider<ID: Hashable, Content: View>: View {
             .environment(\.sliderSpace, space)
             .background(alignment: .topLeading) { lens }
             .coordinateSpace(.named(space))
-            .onPreferenceChange(SliderFrames.self) { frames = $0 }
+            .onPreferenceChange(SliderFrames.self) { if frames != $0 { frames = $0 } }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 6, coordinateSpace: .named(space))
                     .onChanged { value in
@@ -83,7 +83,8 @@ struct GlassSlider<ID: Hashable, Content: View>: View {
             SliderLens(dragging: drag != nil)
                 .frame(width: rect.width, height: rect.height)
                 .offset(x: rect.minX, y: rect.minY)
-                .animation(drag == nil ? Motion.slide : Motion.follow, value: rect)
+                .animation(Motion.slide, value: selection)
+                .animation(Motion.follow, value: drag)
                 .allowsHitTesting(false)
         }
     }
@@ -217,7 +218,7 @@ struct CapsulePicker<ID: Hashable, Content: View>: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .focusEffectDisabled()
+            .keyboardFocusRing()
             .sliderItem(value)
             .accessibilityAddTraits(selection == value ? .isSelected : [])
         }

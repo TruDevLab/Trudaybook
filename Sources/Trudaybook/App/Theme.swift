@@ -244,7 +244,7 @@ struct SettingsCard<Content: View>: View {
                 }
                 Text(title).font(.app(.text, weight: .semibold))
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Palette.secondaryText)
             .padding(.leading, Space.xs)
             VStack(alignment: .leading, spacing: Space.lg) {
                 content
@@ -274,16 +274,16 @@ struct CollapsibleSettingsCard<Content: View>: View {
             } label: {
                 HStack(spacing: Space.md) {
                     if let icon {
-                        Image(systemName: icon).foregroundStyle(.secondary)
+                        Image(systemName: icon).foregroundStyle(Palette.secondaryText)
                     }
                     Text(title).font(.app(.body, weight: .semibold))
                     if let summary, !expanded {
-                        Text(summary).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        Text(summary).font(.callout).foregroundStyle(Palette.secondaryText).lineLimit(1)
                     }
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.right")
                         .font(.app(.label, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
                 .contentShape(Rectangle())
@@ -308,7 +308,7 @@ struct SettingsHint: View {
     var body: some View {
         Text(text)
             .font(.app(.label))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Palette.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -21,7 +21,7 @@ struct UpdateSettingsView: View {
                     Spacer()
                     Text(verbatim: updates.versionText)
                         .textSelection(.enabled)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                 }
                 statusRow
             }
@@ -40,7 +40,7 @@ struct UpdateSettingsView: View {
         VStack(alignment: .leading, spacing: Space.xs) {
             HStack(spacing: Space.lg) {
                 if updates.state.isBusy { ProgressView().controlSize(.small) }
-                Text(verbatim: line.text).foregroundStyle(.secondary)
+                Text(verbatim: line.text).foregroundStyle(Palette.secondaryText)
                 Button("Что нового") {
                     NSWorkspace.shared.open(updates.state.readyRelease?.pageURL ?? UpdateService.releasesPage)
                 }
@@ -87,7 +87,7 @@ struct UpdateCapsule: View {
         } else if updates.state == .installing {
             HStack(spacing: Space.sm) {
                 ProgressView().controlSize(.small)
-                Text("Обновляем…").font(.callout).foregroundStyle(.secondary)
+                Text("Обновляем…").font(.callout).foregroundStyle(Palette.secondaryText)
             }
             .fixedSize()
             .glassCapsule()

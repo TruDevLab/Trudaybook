@@ -19,7 +19,7 @@ struct InvitationCard: View {
                     .font(.headline)
                 Spacer()
                 if invitation.isRecurring {
-                    Label("Повторяется", systemImage: "repeat").font(.caption).foregroundStyle(.secondary)
+                    Label("Повторяется", systemImage: "repeat").font(.caption).foregroundStyle(Palette.secondaryText)
                 }
             }
             Text(invitation.summary)
@@ -62,16 +62,16 @@ struct InvitationCard: View {
     @ViewBuilder
     private func availability(_ conflicts: [TimelineItem]) -> some View {
         if invitation.isAllDay {
-            Label("Встреча на весь день", systemImage: "sun.max").font(.callout).foregroundStyle(.secondary)
+            Label("Встреча на весь день", systemImage: "sun.max").font(.callout).foregroundStyle(Palette.secondaryText)
         } else if conflicts.isEmpty {
             Label("Время свободно", systemImage: "checkmark.circle.fill")
                 .font(.callout.weight(.medium))
-                .foregroundStyle(Palette.success)
+                .foregroundStyle(Palette.successText)
         } else {
             Label(String(localized: "Пересекается: ") + conflicts.map { "\($0.title) (\(Format.range($0.time, $0.end)))" }.joined(separator: ", "),
                   systemImage: "exclamationmark.triangle.fill")
                 .font(.callout.weight(.medium))
-                .foregroundStyle(Palette.warning)
+                .foregroundStyle(Palette.warningText)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -90,13 +90,13 @@ struct InvitationCard: View {
                 Label("Ответ уйдёт организатору \(organizer) — это не отправитель письма",
                       systemImage: "exclamationmark.shield")
                     .font(.caption)
-                    .foregroundStyle(Palette.warning)
+                    .foregroundStyle(Palette.warningText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             TextField("Комментарий организатору — необязательно", text: $comment, axis: .vertical)
                 .lineLimit(1...4)
                 .textFieldStyle(GlassTextFieldStyle(multiline: true))
-            HStack(spacing: Space.md) {
+            CollapsingFlow(expanded: true, spacing: Space.sm, lineSpacing: Space.sm) {
                 ForEach(InvitationResponse.allCases) { response in
                     Button {
                         model.respond(response, comment: comment, to: item.id)
@@ -156,7 +156,7 @@ private struct InvitationDayStrip: View {
                         .offset(x: x(Double(hour)))
                     Text(String(format: "%02d", hour % 24))
                         .font(.app(.small).monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                         // Последний час — подписью влево, чтобы не вылезал за край.
                         .offset(x: x(Double(hour)) + (Double(hour) == to ? -14 : 2), y: 54)
                 }
@@ -211,16 +211,16 @@ private struct CancellationActions: View {
                 Label(String(localized: "В календаре: \(target.title), \(Format.dayTitle(target.time)) \(Format.range(target.time, target.end))"),
                       systemImage: "calendar")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                 if invitation.isSeriesCancellation, target.event?.isRecurring == true {
                     Label("Отменена вся серия — удалятся все её встречи", systemImage: "repeat")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(Palette.secondaryText)
                 }
                 button(String(localized: "Удалить из календаря"), systemImage: "trash")
             } else {
                 Label("В календаре этой встречи уже нет", systemImage: "checkmark.circle")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(Palette.secondaryText)
                 button(String(localized: "В архив"), systemImage: "archivebox")
             }
         }
@@ -245,7 +245,7 @@ private struct CancellationActions: View {
             .buttonStyle(.borderedProminent)
             .tint(Palette.danger)
             .disabled(model.removingCancelled != nil)
-            Text("Письмо уйдёт в архив").font(.caption).foregroundStyle(.secondary)
+            Text("Письмо уйдёт в архив").font(.caption).foregroundStyle(Palette.secondaryText)
         }
     }
 }

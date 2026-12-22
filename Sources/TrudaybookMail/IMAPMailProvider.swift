@@ -37,6 +37,7 @@ public actor IMAPMailProvider: MailProvider {
     private var mailboxesListedAt = Date.distantPast
     /// С какого дня письма лежат в кэше. Раньше — дозагружаются по запросу.
     private var syncedSince: Date
+    private var dashboardHistorySync: (from: Date, at: Date)?
     /// `Message-ID` писем, на которые есть ответ в «Отправленных».
     private var repliedMessageIDs: Set<String> = []
     private var headers: [String: ParsedMessage] = [:]
@@ -271,6 +272,18 @@ public actor IMAPMailProvider: MailProvider {
             // Листнули в прошлое дальше кэша — дозагружаем с этого дня.
             syncedSince = Calendar.current.startOfDay(for: from)
             try? await perform { try await syncMailbox("INBOX", since: syncedSince) }
+        }
+        return cache.messages(mailbox: "INBOX", account: account.id, from: from, to: to).map(item)
+    }
+
+    public func dashboardMessages(from: Date, to: Date) async throws -> [TimelineItem] {
+        if from < syncedSince {
+            let start = Calendar.current.startOfDay(for: from)
+            if dashboardHistorySync.map({ $0.from <= start && Date().timeIntervalSince($0.at) < 300 }) != true {
+                try Task.checkCancellation()
+                try await perform { try await syncMailbox("INBOX", since: start) }
+                dashboardHistorySync = (start, Date())
+            }
         }
         return cache.messages(mailbox: "INBOX", account: account.id, from: from, to: to).map(item)
     }

@@ -196,6 +196,43 @@ struct RichTextColorTests {
         #expect(!html.contains("Обычный</span>"))
     }
 
+    @Test func paragraphStylesAndStrikethroughSurviveMailExport() {
+        let centered = NSMutableParagraphStyle()
+        centered.alignment = .center
+        centered.lineHeightMultiple = 1.5
+        let indented = NSMutableParagraphStyle()
+        indented.alignment = .right
+        indented.headIndent = 20
+        indented.firstLineHeadIndent = 20
+        let text = NSMutableAttributedString(string: "Заголовок\n", attributes: [.paragraphStyle: centered, .strikethroughStyle: 1])
+        text.append(NSAttributedString(string: "• Пункт\n", attributes: [.paragraphStyle: indented]))
+        text.append(NSAttributedString(string: "Обычный"))
+        let html = RichTextHTML.html(from: text)
+        #expect(html.contains("<div style=\"text-align:center;line-height:1.5\"><s>Заголовок</s></div>"))
+        #expect(html.contains("<ul><li style=\"text-align:right;margin-left:20px\">Пункт</li></ul>"))
+        #expect(html.hasSuffix("<div>Обычный</div>"))
+    }
+
+    @Test func paragraphStylesAndStrikethroughSurviveRTF() throws {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.headIndent = 20
+        style.firstLineHeadIndent = 20
+        style.lineHeightMultiple = 1.5
+        let text = NSAttributedString(string: "Пункт", attributes: [
+            .font: NSFont.systemFont(ofSize: 13), .paragraphStyle: style, .strikethroughStyle: 1
+        ])
+        let data = try text.data(from: NSRange(location: 0, length: text.length),
+                                 documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
+        let restored = try NSAttributedString(data: data, options: [.documentType: NSAttributedString.DocumentType.rtf],
+                                             documentAttributes: nil)
+        let paragraph = try #require(restored.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+        #expect(paragraph.alignment == .center)
+        #expect(abs(paragraph.headIndent - 20) < 1)
+        #expect(abs(paragraph.lineHeightMultiple - 1.5) < 0.1)
+        #expect((restored.attribute(.strikethroughStyle, at: 0, effectiveRange: nil) as? Int ?? 0) != 0)
+    }
+
     @Test func inlineImageTravelsAsRelatedPart() throws {
         // Картинка подписи: в HTML — cid, в письме — часть multipart/related;
         // разбор того же письма ставит её обратно в HTML.

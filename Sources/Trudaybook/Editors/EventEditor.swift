@@ -92,7 +92,8 @@ struct EventEditorSheet: View {
             }
             footer
         }
-        .frame(width: 720, height: sheetHeight)
+        .frame(width: 720)
+        .frame(maxHeight: .infinity)
         .animation(Motion.move, value: showsPlanner)
         // Фон — тот же, что у главного окна; поля — стеклянными карточками.
         // Под прозрачным заголовком окна — тоже фон: за него окно и тянут.
@@ -133,8 +134,8 @@ struct EventEditorSheet: View {
     }
 
     private var sheetHeight: CGFloat {
-        if state.kind == .reminder { return 370 }
-        return showsPlanner && plannerExpanded ? 820 : 550
+        if state.kind == .reminder { return 410 }
+        return showsPlanner && plannerExpanded ? 820 : 640
     }
 
     // MARK: - Части
@@ -177,6 +178,7 @@ struct EventEditorSheet: View {
                 VStack(alignment: .leading, spacing: Space.sm) {
                     HStack(spacing: Space.sm) {
                         TextField("переговорная или ссылка на созвон", text: $state.draft.location)
+                            .accessibilityLabel(Text("Место"))
                             .textFieldStyle(GlassTextFieldStyle())
                             .focused($locationFocused)
                         Button {
@@ -230,7 +232,7 @@ struct EventEditorSheet: View {
                     } else {
                         Text("Файлы прикрепляются только ко встречам календаря Exchange.")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.secondaryText)
                     }
                 }
             }
@@ -245,11 +247,11 @@ struct EventEditorSheet: View {
                 HStack(spacing: Space.lg) {
                     Toggle("есть", isOn: $state.hasDue).toggleStyle(GlassCheckboxStyle())
                     if state.hasDue {
-                        GlassDatePicker("", selection: dayBinding, displayedComponents: .date)
+                        GlassDatePicker("Дата", selection: dayBinding, displayedComponents: .date)
                             .labelsHidden()
                             .fixedSize()
                         if state.dueHasTime {
-                            GlassDatePicker("", selection: startBinding, displayedComponents: .hourAndMinute)
+                            GlassDatePicker("Начало", selection: startBinding, displayedComponents: .hourAndMinute)
                                 .labelsHidden()
                                 .fixedSize()
                         }
@@ -264,6 +266,7 @@ struct EventEditorSheet: View {
     private func notesRow(_ title: String) -> some View {
         labeled(title, systemImage: "text.alignleft") {
             TextEditor(text: $state.draft.notes)
+                .accessibilityLabel(Text(title))
                 .font(.body)
                 .scrollContentBackground(.hidden)
                 .frame(height: 70)
@@ -280,7 +283,7 @@ struct EventEditorSheet: View {
                 Image(systemName: systemImage).frame(width: 20)
                 Text(title)
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Palette.secondaryText)
             .frame(width: 112, alignment: .leading)
             content()
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -309,7 +312,7 @@ struct EventEditorSheet: View {
                     }
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
             }
         }
         .onAppear {
@@ -321,15 +324,15 @@ struct EventEditorSheet: View {
     private var timeRow: some View {
         labeled(String(localized: "Когда"), systemImage: "clock") {
             HStack(spacing: Space.md) {
-                GlassDatePicker("", selection: dayBinding, displayedComponents: .date)
+                GlassDatePicker("Дата", selection: dayBinding, displayedComponents: .date)
                     .labelsHidden()
                     .fixedSize()
                 if !state.draft.isAllDay {
-                    GlassDatePicker("", selection: startBinding, displayedComponents: .hourAndMinute)
+                    GlassDatePicker("Начало", selection: startBinding, displayedComponents: .hourAndMinute)
                         .labelsHidden()
                         .fixedSize()
                     Text("–")
-                    GlassDatePicker("", selection: endBinding, displayedComponents: .hourAndMinute)
+                    GlassDatePicker("Окончание", selection: endBinding, displayedComponents: .hourAndMinute)
                         .labelsHidden()
                         .fixedSize()
                     Menu(durationTitle) {
@@ -423,7 +426,7 @@ struct EventEditorSheet: View {
         labeled(String(localized: "Участники"), systemImage: "person.2") {
             VStack(alignment: .leading, spacing: Space.sm) {
                 if canInvite || model.options.demo {
-                    PeopleField(people: $state.draft.attendees, text: $state.attendeeText)
+                    PeopleField(people: $state.draft.attendees, text: $state.attendeeText, fieldLabel: String(localized: "Участники"))
                 } else if hasGuests {
                     PersonChips(people: $state.draft.attendees)
                     InlineNotice(String(localized: "Участников можно пригласить только во встречу календаря Exchange — выберите его у темы"))
@@ -431,7 +434,7 @@ struct EventEditorSheet: View {
                 } else {
                     Text("Приглашения рассылает календарь Exchange — выберите его у темы.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                 }
             }
         }
@@ -486,13 +489,13 @@ struct EventEditorSheet: View {
                     ProgressView().controlSize(.small)
                     Text("Загружаю занятость…")
                 } else if grid.busyPeople.isEmpty, !grid.hasUnknown {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.success)
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.successText)
                     Text("\(Format.range(state.draft.start, state.draft.end)) — все свободны")
                 } else if grid.busyPeople.isEmpty {
-                    Image(systemName: "questionmark.circle.fill").foregroundStyle(Palette.warning)
+                    Image(systemName: "questionmark.circle.fill").foregroundStyle(Palette.warningText)
                     Text("\(Format.range(state.draft.start, state.draft.end)) — занятость известна не у всех")
                 } else {
-                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.danger)
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.dangerText)
                     Text("\(Format.range(state.draft.start, state.draft.end)) заняты: \(grid.busyPeople.joined(separator: ", "))")
                         .lineLimit(2)
                 }
@@ -634,7 +637,7 @@ struct PersonChips: View {
                     Button {
                         people.remove(at: index)
                     } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.secondaryText)
                     }
                     .buttonStyle(.plain)
                     .labelHelp(String(localized: "Убрать"))
@@ -660,6 +663,8 @@ struct PeopleField: View {
     /// всем семь плашек копии занимали треть панели над текстом письма.
     var collapseAfter: Int?
     var preferredSuggestions: [Person] = []
+    var inputFocus: FocusState<Bool>.Binding? = nil
+    var fieldLabel: String? = nil
     @ViewState private var expanded = false
 
     var body: some View {
@@ -669,7 +674,7 @@ struct PeopleField: View {
                     Text(Self.summary(people, shown: 2))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    Image(systemName: "chevron.down").font(.app(.small, weight: .semibold)).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.down").font(.app(.small, weight: .semibold)).foregroundStyle(Palette.secondaryText)
                 }
                 .padding(.horizontal, Space.sm)
                 .padding(.vertical, Space.xxs)
@@ -684,7 +689,7 @@ struct PeopleField: View {
                 if !people.isEmpty {
                     PersonChips(people: $people)
                 }
-                AttendeeSearch(placeholder: placeholder, text: $text, exclude: people, preferredSuggestions: preferredSuggestions) { person in
+                AttendeeSearch(placeholder: placeholder, text: $text, exclude: people, preferredSuggestions: preferredSuggestions, inputFocus: inputFocus, fieldLabel: fieldLabel) { person in
                     Self.add(person, to: &people)
                 }
             }
@@ -723,6 +728,9 @@ struct AttendeeSearch: View {
     /// Уже выбранные — в подсказках не нужны.
     var exclude: [Person] = []
     var preferredSuggestions: [Person] = []
+    var inputFocus: FocusState<Bool>.Binding? = nil
+    var fieldLabel: String? = nil
+    @FocusState private var localFocus: Bool
     let add: (Person) -> Void
     @ViewState private var suggestions: [Person] = []
     @ViewState private var highlighted = 0
@@ -731,6 +739,8 @@ struct AttendeeSearch: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xxs) {
             TextField(placeholder, text: $text)
+                .accessibilityLabel(Text(fieldLabel ?? placeholder))
+                .focused(inputFocus ?? $localFocus)
                 .textFieldStyle(GlassTextFieldStyle())
                 .onSubmit(submit)
                 .onChange(of: text) { _, _ in

@@ -128,7 +128,7 @@ struct AssistantTilesView: View {
                 VStack(alignment: .leading, spacing: Space.sm) {
                     Text(group.title)
                         .font(.chat(size, -3, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: Space.sm)], spacing: Space.sm) {
                         ForEach(AssistantTile.all.filter { tile in tile.group == group && !featured.contains(where: { $0.id == tile.id }) }) { tile in
                             TileButton(tile: tile, detail: detail(tile), disabled: disabled) { run(tile) }
@@ -176,7 +176,7 @@ private struct TileButton: View {
                 // Две строки у всех — плитки в ряду одной высоты.
                 Text(detail)
                     .font(.chat(size, -3))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                     .lineLimit(2, reservesSpace: true)
                     .multilineTextAlignment(.leading)
             }

@@ -89,9 +89,9 @@ struct StatusBadge: View {
     var body: some View {
         switch status {
         case .done:
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.success)
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.successText)
         case .snoozed:
-            Image(systemName: "clock.fill").foregroundStyle(Palette.warning)
+            Image(systemName: "clock.fill").foregroundStyle(Palette.warningText)
         case .open, .upcoming:
             EmptyView()
         }

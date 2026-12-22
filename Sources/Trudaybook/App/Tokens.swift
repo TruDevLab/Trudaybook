@@ -27,6 +27,13 @@ enum Space {
     static let page: CGFloat = 24
 }
 
+/// Размеры интерактивных элементов: поле, кнопка в группе и главное действие.
+enum ControlMetrics {
+    static let fieldHeight: CGFloat = 28
+    static let groupItem: CGFloat = 32
+    static let primaryAction: CGFloat = 36
+}
+
 /// Скругления. `lg` — панели (`Panel.radius`), `md` — кнопки и карточки
 /// внутри панелей, `sm` — поля и плашки-прямоугольники, `xs` — мелочь
 /// (полоски, ячейки сетки), `xl` — плавающие окошки поверх окна.
@@ -98,12 +105,12 @@ enum Alpha {
 /// на одном экране выглядели как ошибка, а не как иерархия.
 /// Всё, что можно, — системными стилями (`.caption`, `.callout`…).
 enum AppFont: CGFloat {
-    case micro = 8
-    case tiny = 9
-    case small = 10
-    case label = 11
-    case text = 12
-    case body = 13
+    case micro = 9
+    case tiny = 10
+    case small = 11
+    case label = 12
+    case text = 13
+    case body = 14
     case large = 16
     case heading = 18
     case title = 20
@@ -138,9 +145,59 @@ enum ChatTextSize {
     }
 }
 
+/// Размер текста интерфейса. Плотность списка писем остаётся отдельной настройкой.
+enum InterfaceTextSize: String, CaseIterable {
+    case standard, large
+    var title: String {
+        switch self {
+        case .standard: String(localized: "Обычный")
+        case .large: String(localized: "Крупный")
+        }
+    }
+    var extra: CGFloat { self == .large ? 2 : 0 }
+}
+
+private struct InterfaceTextSizeKey: EnvironmentKey {
+    static let defaultValue = InterfaceTextSize.standard
+}
+
+extension EnvironmentValues {
+    var interfaceTextSize: InterfaceTextSize {
+        get { self[InterfaceTextSizeKey.self] }
+        set { self[InterfaceTextSizeKey.self] = newValue }
+    }
+}
+
+struct InterfaceTypography: ViewModifier {
+    @AppStorage("interfaceTextSize") private var size: InterfaceTextSize = .standard
+    @Environment(\.dynamicTypeSize) private var systemSize
+    func body(content: Content) -> some View {
+        content
+            .environment(\.interfaceTextSize, size)
+            .dynamicTypeSize(size == .large ? max(systemSize, .xLarge) : systemSize)
+            .font(size == .large ? .system(size: 15) : nil)
+    }
+}
+
 /// Смысловые цвета. Равны системным — тёмная тема и «Увеличить контраст»
 /// работают сами; в коде видно не «оранжевый», а «внимание».
 extension Palette {
+    private static func readable(_ light: NSColor, _ dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+        })
+    }
+
+    static let secondaryText = readable(NSColor(srgbRed: 0.34, green: 0.37, blue: 0.40, alpha: 1),
+                                        NSColor(srgbRed: 0.73, green: 0.75, blue: 0.77, alpha: 1))
+    static let controlBorder = readable(NSColor(srgbRed: 0.46, green: 0.46, blue: 0.48, alpha: 1),
+                                        NSColor(srgbRed: 0.61, green: 0.62, blue: 0.65, alpha: 1))
+    static let successText = readable(NSColor(srgbRed: 0.08, green: 0.43, blue: 0.19, alpha: 1),
+                                      NSColor(srgbRed: 0.52, green: 0.87, blue: 0.64, alpha: 1))
+    static let warningText = readable(NSColor(srgbRed: 0.52, green: 0.25, blue: 0, alpha: 1),
+                                      NSColor(srgbRed: 1, green: 0.72, blue: 0.43, alpha: 1))
+    static let dangerText = readable(NSColor(srgbRed: 0.66, green: 0.12, blue: 0.18, alpha: 1),
+                                     NSColor(srgbRed: 1, green: 0.59, blue: 0.61, alpha: 1))
     /// Сделано, свободно, получилось.
     static let success = Color.green
     /// Предупреждение, ждёт действия, отложено.

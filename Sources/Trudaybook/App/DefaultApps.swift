@@ -82,7 +82,7 @@ struct DefaultAppRow: View {
             HStack {
                 if DefaultApps.isTrudaybook(current) {
                     Label("Trudaybook", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(Palette.success)
+                        .foregroundStyle(Palette.successText)
                 } else {
                     Button(role == .mail ? String(localized: "Сделать почтой по умолчанию")
                                          : String(localized: "Сделать календарём по умолчанию")) {
@@ -92,7 +92,7 @@ struct DefaultAppRow: View {
                 }
             }
             if let failure {
-                Text(failure).font(.caption).foregroundStyle(Palette.warning)
+                Text(failure).font(.caption).foregroundStyle(Palette.warningText)
             }
             SettingsHint(role == .mail
                 ? String(localized: "Ссылки «написать письмо» на сайтах и в документах откроют новое письмо в Trudaybook. Скрытую копию из ссылки добавьте сами — её нет в окне письма.")

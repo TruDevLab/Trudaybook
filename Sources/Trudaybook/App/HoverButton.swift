@@ -33,7 +33,7 @@ struct HoverLabel: View {
         }
         .font(.body.weight(.medium))
         .padding(.horizontal, Space.lg)
-        .frame(height: 28)
+        .frame(height: ControlMetrics.fieldHeight)
         .frame(minWidth: 40)
         .clipped()
         // Свёрнутая кнопка — один значок; VoiceOver читает подпись всегда.
@@ -42,24 +42,8 @@ struct HoverLabel: View {
     }
 }
 
-/// Подложка кнопки: чуть светлее под курсором.
-struct HoverChrome: View {
-    var hovered: Bool
-    var dashed = false
-    var targeted = false
-
-    var body: some View {
-        Capsule()
-            .fill(targeted ? Fill.accent : Color.primary.opacity(hovered ? 0.1 : 0.05))
-            .overlay(
-                Capsule()
-                    .strokeBorder(targeted ? Color.accentColor : Fill.stroke,
-                                  style: StrokeStyle(lineWidth: targeted ? 2 : 1, dash: dashed && !targeted ? [4, 3] : []))
-            )
-    }
-}
-
-/// Обычная кнопка-значок с подписью при наведении.
+/// Компактное действие в области чтения: фиксированный размер позволяет
+/// безопасно навести курсор даже на самом узком краю панели.
 struct HoverIconButton: View {
     let title: String
     let symbol: String
@@ -71,14 +55,19 @@ struct HoverIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            HoverLabel(title: title, symbol: symbol, expanded: hovered && isEnabled, tint: tint)
-                .background(HoverChrome(hovered: hovered && isEnabled))
-                .contentShape(Rectangle())
+            Image(systemName: symbol)
+                .font(.body.weight(.medium))
+                .foregroundStyle(tint ?? Color.primary)
+                .frame(width: ControlMetrics.groupItem, height: ControlMetrics.groupItem)
+                .background(Capsule().fill(hovered && isEnabled ? Fill.hover : Fill.subtle))
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .keyboardFocusRing()
         .opacity(isEnabled ? 1 : Alpha.disabled)
-        .onHover { inside in withAnimation(HoverMotion.animation) { hovered = inside } }
+        .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
         .help(help ?? title)
+        .accessibilityLabel(Text(title))
     }
 }
 
@@ -97,7 +86,7 @@ struct HeaderIcon: View {
             // `Color.primary`, а не `.primary`: у `.borderless` иерархическое
             // `.primary` — вторичное, значок казался выключенным.
             .foregroundStyle(tint ?? Color.primary)
-            .frame(width: 28, height: 28)
+            .frame(width: ControlMetrics.fieldHeight, height: ControlMetrics.fieldHeight)
             .background(Capsule()
                 .fill(hovered ? Fill.hover : .clear))
             .contentShape(Rectangle())

@@ -39,7 +39,8 @@ and resize them. Configure mail and SIP call counters by conditions, folders,
 senders and date range. Basic conditions work without AI. The next meeting,
 day calendar, reminders and other widgets sit on the left. The right pane
 shows the daily overview, selected filter results or selected item. Switch
-to the classic timeline at the top.
+to the classic timeline at the top. Extra history for long-range filters
+is loaded separately while Home is open.
 
 The universal **+** at the top right creates an email, meeting, reminder,
 call or note. Hover to choose.
@@ -53,9 +54,13 @@ call or note. Hover to choose.
 - iCloud, Gmail, Yandex, Mail.ru and any IMAP/SMTP server; corporate
   Exchange directly over EWS. Several mailboxes at once.
 - Folder tree with automatic server updates and adjustable column widths.
-- Conversation previews, Find Related for the complete thread including sent replies, and configurable read marking.
+- Conversation previews, Find Related for the complete thread including sent replies,
+  and configurable read marking. Unread messages and threads containing unread
+  mail are highlighted.
 - Search by subject and people, and on the server — by message text.
 - Replies with formatting, attachments and a signature; drafts save themselves.
+  The formatting toolbar shows font and size, text styles, headings, paragraphs,
+  lists, colors, links and tables. Sending a message without a subject requires confirmation.
   Attachments are large tiles above the text; paste a screenshot with ⌘V
   right into the message.
 - An email from the archive or another folder can be moved to the Inbox.

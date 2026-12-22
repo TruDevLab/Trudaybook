@@ -9,7 +9,6 @@ struct WeekView: View {
     @ViewState private var pinchBase: Double?
     /// Час, при котором сутки ровно во всю высоту: мельче сетка кончилась бы
     /// раньше окна.
-    @ViewState private var fillHour: Double = 0
     @ViewState private var horizontalOffset: CGFloat = 0
 
     static let hoursWidth: CGFloat = 44
@@ -19,7 +18,7 @@ struct WeekView: View {
     /// сетки (`AppModel.fitTimeline`), видно «Видно на шкале дня» часов.
     /// Раньше неделя брала треть масштаба и с запуска показывала почти сутки —
     /// мелко.
-    private var hourHeight: Double { max(VerticalTimelineView.hourHeight(model.hourWidth), fillHour) }
+    private var hourHeight: Double { VerticalTimelineView.hourHeight(model.hourWidth) }
 
     var body: some View {
         let days = model.weekDays
@@ -29,12 +28,35 @@ struct WeekView: View {
             VStack(spacing: 0) {
                 WeekToolbar().padding(.horizontal, Self.inset + 4).padding(.top, Space.md)
                 if needed > geometry.size.width + 1 {
-                    ScrollView(.horizontal) {
-                        weekContent(days: days, columnWidth: columnWidth).frame(width: needed)
+                    ScrollViewReader { reader in
+                        HStack(spacing: Space.xs) {
+                            Button {
+                                let index = max(0, Int(horizontalOffset / columnWidth) - 1)
+                                if index == 0 { withAnimation(Motion.quick) { reader.scrollTo("weekStart", anchor: .leading) } }
+                                else if days.indices.contains(index) { withAnimation(Motion.quick) { reader.scrollTo(days[index], anchor: .leading) } }
+                            } label: { Image(systemName: "chevron.left").frame(width: 32, height: 32) }
+                            .disabled(horizontalOffset < 1)
+                            .labelHelp(String(localized: "Показать предыдущие дни"))
+                            Spacer()
+                            Text("Прокрутите неделю вбок").font(.caption).foregroundStyle(Palette.secondaryText)
+                            Spacer()
+                            Button {
+                                let index = min(days.count - 1, Int(horizontalOffset / columnWidth) + 1)
+                                if days.indices.contains(index) { withAnimation(Motion.quick) { reader.scrollTo(days[index], anchor: .leading) } }
+                            } label: { Image(systemName: "chevron.right").frame(width: 32, height: 32) }
+                            .disabled(horizontalOffset >= needed - geometry.size.width - 2)
+                            .labelHelp(String(localized: "Показать следующие дни"))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, Space.lg)
+                        ScrollView(.horizontal) {
+                            weekContent(days: days, columnWidth: columnWidth).frame(width: needed)
+                        }
+                        .scrollIndicators(.visible)
+                        .defaultScrollAnchor(.leading)
+                        .onScrollGeometryChange(for: CGFloat.self) { max(0, $0.contentOffset.x + $0.contentInsets.leading) } action: { _, offset in horizontalOffset = offset }
+                        .clipped()
                     }
-                    .defaultScrollAnchor(.leading)
-                    .onScrollGeometryChange(for: CGFloat.self) { max(0, $0.contentOffset.x + $0.contentInsets.leading) } action: { _, offset in horizontalOffset = offset }
-                    .clipped()
                 } else {
                     weekContent(days: days, columnWidth: columnWidth).modifier(DaySwipe())
                         .onAppear { horizontalOffset = 0 }
@@ -49,7 +71,7 @@ struct WeekView: View {
     private func weekContent(days: [Date], columnWidth: CGFloat) -> some View {
         VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 0) {
-                Color.clear.frame(width: Self.inset + Self.hoursWidth, height: 1)
+                Color.clear.frame(width: Self.inset + Self.hoursWidth, height: 1).id("weekStart")
                 ForEach(days, id: \.self) { day in
                     WeekDayHeader(day: day).frame(width: columnWidth)
                         .modifier(AllDayDropTarget(day: day, occupied: true))
@@ -104,7 +126,7 @@ struct WeekView: View {
                         VStack(spacing: 0) {
                             ForEach(0..<24, id: \.self) { hour in
                                 Text(String(format: "%02d:00", hour))
-                                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                    .font(.caption.monospacedDigit()).foregroundStyle(Palette.secondaryText)
                                     .frame(width: Self.hoursWidth, height: CGFloat(hourHeight), alignment: .topLeading)
                             }
                         }
@@ -122,10 +144,8 @@ struct WeekView: View {
                 .padding(.vertical, Space.md)
                 .padding(.horizontal, Self.inset)
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visible in
-                fillHour = max(Double(visible - Space.md * 2) / 24, 0)
-                model.setHourWidthFloor(fillHour * 2)
-                model.fitTimeline(height: Double(visible - Space.md * 2))
+            .onGeometryChange(for: CGFloat.self) { ($0.size.height / 8).rounded() * 8 } action: { visible in
+                model.updateTimelineViewport(height: Double(visible - Space.md * 2))
             }
             .simultaneousGesture(
                 MagnifyGesture()
@@ -184,7 +204,7 @@ private struct WeekDayHeader: View {
                         VStack(alignment: .leading, spacing: Space.xxs) {
                             Text("Не разобрано · \(Format.dayTitle(day))")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Palette.secondaryText)
                                 .padding(.horizontal, Space.md)
                                 .padding(.bottom, Space.xs)
                             ScrollView {
@@ -216,7 +236,7 @@ private struct WeekDayHeader: View {
                 .timelineItem(item, model: model)
             }
             if allDay.count > 2 {
-                Text("ещё \(allDay.count - 2)").font(.app(.small)).foregroundStyle(.secondary)
+                Text("ещё \(allDay.count - 2)").font(.app(.small)).foregroundStyle(Palette.secondaryText)
             }
         }
         .padding(.leading, Space.xs)
@@ -319,7 +339,7 @@ private struct WeekHourGrid: View {
             ForEach(0..<24, id: \.self) { hour in
                 Text(String(format: "%02d:00", hour))
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                     .fixedSize()
                     .offset(x: 2, y: CGFloat(Double(hour) * hourHeight) - 7)
             }
@@ -374,7 +394,7 @@ struct WeatherChip: View {
                 }
             }
             .font(.app(style == .wide ? .text : .label, weight: .medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Palette.secondaryText)
             .fixedSize()
             .help(Self.help(weather, place: model.weekWeather?.place))
         }

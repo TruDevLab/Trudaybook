@@ -143,7 +143,7 @@ private struct SectionButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .focusEffectDisabled()
+        .keyboardFocusRing()
         .sliderItem(section)
         // Счётчик — внутри кнопки: на краю капсулы он обрезался бы её стеклом.
         .overlay(alignment: .topTrailing) { badge.offset(x: -Space.xxs, y: Space.xxs) }
@@ -162,7 +162,7 @@ private struct SectionButton: View {
                 .monospacedDigit()
                 .foregroundStyle(.white)
                 .padding(.horizontal, Space.xs)
-                .background(Capsule().fill(Color.accentColor))
+                .background(Capsule().fill(Color.accentColor.mix(with: .black, by: 0.18)))
                 .help(String(localized: "Непрочитанные во Входящих: \(unread)"))
         }
         if section == .phone {
@@ -255,7 +255,7 @@ struct ProfileButton: View {
         } else {
             Image(systemName: "person.fill")
                 .font(.title3)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
         }
     }
 
@@ -405,11 +405,11 @@ extension NowCapsule {
                 VStack(spacing: Space.xxs) {
                     Image(systemName: "phone.arrow.down.left")
                         .font(.title3)
-                        .foregroundStyle(Palette.danger)
+                        .foregroundStyle(Palette.dangerText)
                     Text(verbatim: "\(count)")
                         .font(.app(.small, weight: .semibold))
                         .monospacedDigit()
-                        .foregroundStyle(Palette.danger)
+                        .foregroundStyle(Palette.dangerText)
                 }
             }
             .accessibilityLabel(Text("Новых пропущенных звонков: \(count)"))
@@ -432,10 +432,10 @@ private struct ConnectionCapsule: View {
 
         var color: Color {
             switch self {
-            case .ok: Palette.success
-            case .busy: Palette.warning
-            case .problem: Palette.danger
-            case .off: Color.secondary
+            case .ok: Palette.successText
+            case .busy: Palette.warningText
+            case .problem: Palette.dangerText
+            case .off: Palette.secondaryText
             }
         }
 
@@ -547,7 +547,7 @@ private struct ConnectionIcon: View {
                 .foregroundStyle(health == .problem ? Palette.danger : .secondary)
             Text(word ?? health.word)
                 .font(.app(.small, weight: .semibold))
-                .foregroundStyle(word == nil ? health.color : Palette.warning)
+                .foregroundStyle(word == nil ? health.color : Palette.warningText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
@@ -679,7 +679,6 @@ struct SectionPage<Content: View, Trailing: View>: View {
     static var assistantWidth: CGFloat { 420 }
 
     var body: some View {
-        let inset = capsule == nil ? 0 : SectionCapsule.height + Space.lg * 2
         VStack(spacing: MainView.gap) {
             HStack(spacing: Space.lg) {
                 Text(section.title)
@@ -696,31 +695,36 @@ struct SectionPage<Content: View, Trailing: View>: View {
             .background(Color.clear.windowDragArea())
             .padding(.bottom, CreateButton.labelInset(model.createActionsExpanded))
             .zIndex(2)
-            HStack(spacing: MainView.gap) {
-                content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentMargins(.bottom, inset, for: .scrollContent)
-                    .environment(\.capsuleInset, inset)
-                    // Посередине раздела, а не окна: чат справа капсула не накрывает.
-                    .overlay(alignment: .bottom) {
+            GeometryReader { area in
+                let sidePanelOpen = model.assistantOpen || model.dayCalendarOpen
+                let narrow = area.size.width < 950
+                let width = narrow ? min(340, area.size.width * 0.43) : Self.assistantWidth
+                HStack(spacing: MainView.gap) {
+                    VStack(spacing: Space.sm) {
+                        content
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .environment(\.capsuleInset, 0)
                         if let capsule {
-                            capsule.padding(.bottom, Space.lg)
+                            capsule.padding(.vertical, Space.xs)
                         }
                     }
-                if model.assistantOpen {
-                    AssistantChatView(session: model.assistant, ai: model.ai)
-                        .background(Panel())
-                        .clipShape(RoundedRectangle(cornerRadius: Panel.radius, style: .continuous))
-                        .frame(width: Self.assistantWidth)
-                        .tourSpot(.assistant)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                }
-                if model.dayCalendarOpen {
-                    DayCalendarPanel()
-                        .background(Panel())
-                        .clipShape(RoundedRectangle(cornerRadius: Panel.radius, style: .continuous))
-                        .frame(width: Self.assistantWidth)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    if sidePanelOpen {
+                        if model.assistantOpen {
+                            AssistantChatView(session: model.assistant, ai: model.ai)
+                                .background(Panel())
+                                .clipShape(RoundedRectangle(cornerRadius: Panel.radius, style: .continuous))
+                                .frame(width: width)
+                                .tourSpot(.assistant)
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
+                        if model.dayCalendarOpen {
+                            DayCalendarPanel()
+                                .background(Panel())
+                                .clipShape(RoundedRectangle(cornerRadius: Panel.radius, style: .continuous))
+                                .frame(width: width)
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
+                    }
                 }
             }
             .animation(Motion.move, value: model.assistantOpen)
@@ -753,30 +757,49 @@ struct SectionCapsule: View {
     static let height: CGFloat = 44
     /// Кнопка капсулы и «+»: по 4 от края капсулы сверху, снизу и с боков —
     /// скругления кнопок и капсулы концентричны.
-    static let button: CGFloat = 36
+    static let button: CGFloat = ControlMetrics.primaryAction
     static var inset: CGFloat { (height - button) / 2 }
 
     private var items: [CapsuleItem] { leading + trailing }
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            bar(compact: false)
+            bar(compact: true)
+            Menu {
+                ForEach(items) { item in
+                    Button(action: item.action) {
+                        Label(item.title, systemImage: item.selected ? "checkmark" : item.symbol ?? "circle")
+                    }
+                }
+            } label: {
+                Label(items.first { $0.segment && $0.selected }?.title ?? String(localized: "Режим просмотра"),
+                      systemImage: "slider.horizontal.3")
+                    .lineLimit(1)
+            }
+            .glassMenuField()
+        }
+    }
+
+    private func bar(compact: Bool) -> some View {
         GlassSlider(axis: .horizontal,
                     selection: items.first { $0.segment && $0.selected }?.id,
                     select: { id in items.first { $0.id == id }?.action() }) {
             HStack(spacing: Space.xxs) {
-                ForEach(leading) { CapsuleButton(item: $0) }
-                ForEach(trailing) { CapsuleButton(item: $0) }
+                ForEach(items) { CapsuleButton(item: $0, compact: compact) }
             }
         }
-        // `glassBar` даёт по 2 с боков — добрать до отступа сверху и снизу.
         .glassBar(height: Self.height)
         .fixedSize()
     }
+
 }
 
 /// Выбранный вид — жирным на ползунке; включённый переключатель — своей
 /// подложкой; текст обычного цвета (как фильтр «Все / Уведомления»).
 private struct CapsuleButton: View {
     let item: CapsuleItem
+    var compact = false
     @ViewState private var hovered = false
 
     var body: some View {
@@ -786,18 +809,19 @@ private struct CapsuleButton: View {
                 if let symbol = item.symbol {
                     Image(systemName: symbol)
                 }
-                Text(item.title).lineLimit(1).fixedSize()
+                if !compact || item.symbol == nil { Text(item.title).lineLimit(1).fixedSize() }
             }
             .font(.body.weight(item.selected ? .semibold : .regular))
-            .padding(.horizontal, Space.xl)
-            .frame(height: SectionCapsule.button)
+            .padding(.horizontal, compact ? Space.sm : Space.xl)
+            .frame(minWidth: SectionCapsule.button, minHeight: SectionCapsule.button)
             .background(Capsule().fill(own ? Fill.accentSoft : hovered && !item.selected ? Fill.hover : .clear))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .sliderItem(item.segment ? AnyHashable(item.id) : nil)
         .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
-        .help(item.help ?? item.title)
+        .labelHelp(item.help ?? item.title)
+        .keyboardFocusRing()
         .accessibilityAddTraits(item.selected ? .isSelected : [])
     }
 }

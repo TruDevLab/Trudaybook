@@ -116,7 +116,7 @@ struct ToolbarExtraButton: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .focusEffectDisabled()
+            .keyboardFocusRing()
             .onHover { inside in withAnimation(HoverMotion.animation) { isHovered = inside } }
             .opacity(problem == nil ? 1 : 0.45)
             .help(problem ?? help)
@@ -201,12 +201,15 @@ struct ToolbarExtraButton: View {
 /// Общая кнопка создания во всех разделах. Наведение раскрывает действия в шапке.
 struct CreateButton: View {
     @EnvironmentObject private var model: AppModel
-    private static let actionSize = SectionCapsule.button - Space.md
+    private static let actionSize: CGFloat = ControlMetrics.groupItem
     static func labelInset(_ expanded: Bool) -> CGFloat { expanded ? Space.page : 0 }
     private static let actionOrder: [Kind] = [.note, .phone, .reminder, .event, .mail]
     private var expanded: Bool { model.createActionsExpanded }
     @ViewState private var hoveredKind: Kind?
     @ViewState private var closeTask: Task<Void, Never>?
+    @FocusState private var keyboardFocused: Bool
+    @Environment(\.controlActiveState) private var controlActiveState
+    @ViewState private var keyboardKind: Kind?
 
     enum Kind: String, CaseIterable {
         case mail, event, reminder, phone, note
@@ -251,13 +254,14 @@ struct CreateButton: View {
             }
             .glassBar(height: SectionCapsule.button)
             .fixedSize()
-            .frame(width: expanded ? Self.actionSize * 5 + Space.xxs * 4 + GlassBar.inset * 2 : 0, alignment: .trailing)
+            .frame(width: expanded ? Self.actionSize * CGFloat(Self.actionOrder.count) + Space.xxs * CGFloat(Self.actionOrder.count - 1) + GlassBar.inset(for: SectionCapsule.button) * 2 : 0, alignment: .trailing)
             .opacity(expanded ? 1 : 0)
             .clipped()
             .allowsHitTesting(expanded)
             .accessibilityHidden(!expanded)
+            .disabled(!expanded)
             .overlay(alignment: .bottom) {
-                if expanded, let kind = hoveredKind {
+                if expanded, let kind = keyboardKind ?? hoveredKind {
                     Text(kind.title).font(.caption).fixedSize()
                         .padding(.horizontal, Space.lg).padding(.vertical, Space.xs)
                         .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: Radius.sm))
@@ -266,17 +270,41 @@ struct CreateButton: View {
                 }
             }
             .animation(Motion.move, value: expanded)
-            PlusButton(help: String(localized: "Создать — наведите для выбора"), draggable: true) {
+            PlusButton(help: String(localized: "Создать — наведите для выбора") + " (⌃⌘N)", draggable: true) {
                 perform(defaultKind)
             }
         }
         .fixedSize()
         .onHover(perform: hover)
         .focusable()
+        .focused($keyboardFocused)
         .focusEffectDisabled()
-        .onKeyPress(.return) { perform(defaultKind); return .handled }
-        .onKeyPress(.downArrow) { model.createActionsExpanded = true; return .handled }
-        .onKeyPress(.escape) { model.createActionsExpanded = false; return .handled }
+        .overlay(alignment: .trailing) {
+            if keyboardFocused && keyboardKind == nil && controlActiveState == .key {
+                RoundedRectangle(cornerRadius: Radius.sm)
+                    .strokeBorder(Palette.controlBorder, style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
+                    .frame(width: SectionCapsule.button, height: SectionCapsule.button)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onKeyPress(.return) { perform(keyboardKind ?? defaultKind); return .handled }
+        .onKeyPress(.space) { if expanded { perform(keyboardKind ?? defaultKind) } else { openKeyboardChoices() }; return .handled }
+        .onKeyPress(.downArrow) { openKeyboardChoices(); return .handled }
+        .onKeyPress(.leftArrow) { moveKeyboardChoice(-1); return .handled }
+        .onKeyPress(.rightArrow) { moveKeyboardChoice(1); return .handled }
+        .onKeyPress(.escape) { keyboardKind = nil; model.createActionsExpanded = false; return .handled }
+        .onChange(of: keyboardFocused) { _, focused in
+            model.createKeyboardFocused = focused
+            if !focused { keyboardKind = nil }
+        }
+        .onChange(of: model.createFocusRequest) { _, _ in
+            keyboardFocused = true
+            model.createKeyboardFocused = true
+            openKeyboardChoices()
+        }
+        .onChange(of: model.selectedID) { _, _ in
+            keyboardFocused = false
+        }
         .onAppear {
             if model.options.demo, let preview = model.options.hoverAction, preview.hasPrefix("create") {
                 DispatchQueue.main.async {
@@ -292,15 +320,15 @@ struct CreateButton: View {
         }
         .accessibilityAction(named: Text("Показать варианты создания")) { model.createActionsExpanded.toggle() }
         .zIndex(10)
-        .disabled(model.draft != nil)
-        .onDisappear { closeTask?.cancel(); model.createActionsExpanded = false }
+        .onDisappear { closeTask?.cancel(); model.createKeyboardFocused = false; model.createActionsExpanded = false }
     }
 
     @ViewBuilder private func action(_ kind: Kind) -> some View {
         let icon = Image(systemName: kind.symbol)
             .font(.body.weight(.medium))
             .frame(width: Self.actionSize, height: Self.actionSize)
-            .modifier(GlassButtonSurface(hovered: hoveredKind == kind))
+            .modifier(GlassButtonSurface(hovered: hoveredKind == kind || keyboardKind == kind))
+            .overlay { if keyboardKind == kind { RoundedRectangle(cornerRadius: Radius.sm).strokeBorder(Palette.controlBorder, style: StrokeStyle(lineWidth: 2, dash: [3, 2])) } }
             .contentShape(Capsule())
             .onHover { inside in
                 withAnimation(Motion.quick) {
@@ -313,8 +341,9 @@ struct CreateButton: View {
                 .actsAsButton(kind.title) { perform(kind) }
                 .draggable(kind.dragURL) { NewItemDragPreview(title: kind.title, symbol: kind.symbol) }
                 .focusable()
-                .focusEffectDisabled()
+                .keyboardFocusRing()
                 .onKeyPress(.return) { perform(kind); return .handled }
+                .onKeyPress(.space) { perform(kind); return .handled }
                 .help(kind.title)
         } else {
             Button { perform(kind) } label: { icon }
@@ -330,38 +359,30 @@ struct CreateButton: View {
         } else {
             closeTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(350))
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, keyboardKind == nil else { return }
                 withAnimation(Motion.move) { model.createActionsExpanded = false }
             }
         }
     }
 
+    private func openKeyboardChoices() {
+        closeTask?.cancel()
+        model.createActionsExpanded = true
+        keyboardKind = defaultKind
+    }
+
+    private func moveKeyboardChoice(_ step: Int) {
+        if !expanded { openKeyboardChoices() }
+        guard let current = keyboardKind, let index = Self.actionOrder.firstIndex(of: current) else { return }
+        keyboardKind = Self.actionOrder[min(max(index + step, 0), Self.actionOrder.count - 1)]
+    }
+
     private func perform(_ kind: Kind) {
+        keyboardKind = nil
+        keyboardFocused = false
+        model.createKeyboardFocused = false
         model.createActionsExpanded = false
-        guard model.draft == nil else { return }
-        switch kind {
-        case .mail:
-            model.assistantOpen = false
-            model.phoneOpen = false
-            model.dayCalendarOpen = false
-            if !model.composeInWindow && model.section != .home && model.section != .mail { model.show(.mail) }
-            model.startNewMail()
-        case .event:
-            if model.showsDashboard || (model.section != .home && model.section != .calendar) { model.showToday() }
-            let start: Date? = model.section == .calendar && (model.calendarSpan == .month || model.calendarSpan == .year) && !model.isToday
-                ? model.calendar.date(bySettingHour: model.workHours.lowerBound, minute: 0, second: 0, of: model.day) : nil
-            model.startNewEvent(at: start)
-        case .reminder:
-            if model.showsDashboard || (model.section != .home && model.section != .calendar) { model.showToday() }
-            model.startNewReminder()
-        case .phone:
-            if model.section == .home { model.phoneOpen = true; model.assistantOpen = false; model.dayCalendarOpen = false }
-            else { model.show(.phone) }
-            model.phone.dialFocusRequest += 1
-        case .note:
-            model.show(.notes)
-            model.notesSectionState.newNote(model: model)
-        }
+        model.create(kind)
     }
 }
 
@@ -383,7 +404,7 @@ struct ToolbarSettingsCard: View {
                             EmptyView()
                         }
                         .toggleStyle(GlassCheckboxStyle())
-                        Image(systemName: button.symbol).foregroundStyle(.secondary).frame(width: 18)
+                        Image(systemName: button.symbol).foregroundStyle(Palette.secondaryText).frame(width: 18)
                         Text(button.title)
                         Spacer()
                         if button.action != nil {

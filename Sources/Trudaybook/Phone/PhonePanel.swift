@@ -15,6 +15,7 @@ struct PhonePanel: View {
     @ViewState private var topHeight: CGFloat = 420
     @ViewState private var keypadInCall = false
     @FocusState private var numberFocused: Bool
+    @FocusState private var contactSearchFocused: Bool
     /// Раздел «Телефон»: списки слева, набор справа, без кнопки «закрыть».
     var wide = false
     var standalone = false
@@ -34,24 +35,27 @@ struct PhonePanel: View {
             } else if wide {
                 // Раздел: журнал слева, набор со звуком посередине, номера
                 // справа — всё сразу, без переключения списков.
-                HStack(spacing: MainView.gap) {
-                    column(String(localized: "Журнал звонков")) {
-                        recents
-                    }
-                    // Звук и сводка — сразу под набором: какие устройства
-                    // у звонка, видно, не открывая меню.
-                    VStack(spacing: 0) {
-                        top
-                        PhoneSoundCard(phone: phone)
-                            .padding(.top, Space.lg)
-                        PhoneTodayLine(phone: phone, now: model.now)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Panel())
-                    column(String(localized: "Номера")) {
-                        contactSearch
-                        contacts
+                GeometryReader { geometry in
+                    let sideWidth = min(Self.listsWidth, max(240, geometry.size.width * 0.28))
+                    HStack(spacing: MainView.gap) {
+                        column(String(localized: "Журнал звонков"), width: sideWidth) {
+                            recents
+                        }
+                        // Звук и сводка — сразу под набором: какие устройства
+                        // у звонка, видно, не открывая меню.
+                        VStack(spacing: 0) {
+                            top
+                            PhoneSoundCard(phone: phone)
+                                .padding(.top, Space.lg)
+                            PhoneTodayLine(phone: phone, now: model.now)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Panel())
+                        column(String(localized: "Номера"), width: sideWidth) {
+                            contactSearch
+                            contacts
+                        }
                     }
                 }
             } else if standalone {
@@ -95,7 +99,7 @@ struct PhonePanel: View {
 
     /// Колонка раздела: заголовок и прокрутка, обрезанная по панели
     /// (прокрутка на macOS 26 рисует за своей рамкой).
-    private func column(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+    private func column(_ title: String, width: CGFloat, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(title).font(.headline)
@@ -111,7 +115,7 @@ struct PhonePanel: View {
             }
             .scrollContentBackground(.hidden)
         }
-        .frame(width: Self.listsWidth)
+        .frame(width: width)
         .frame(maxHeight: .infinity)
         .background(Panel())
         .clipShape(RoundedRectangle(cornerRadius: Panel.radius, style: .continuous))
@@ -119,20 +123,7 @@ struct PhonePanel: View {
 
     /// Поиск по сохранённым номерам — по имени и цифрам.
     private var contactSearch: some View {
-        HStack(spacing: Space.xs) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Имя или номер", text: $choice.query)
-                .textFieldStyle(.plain)
-            if !choice.query.isEmpty {
-                Button { choice.query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
-                    .labelHelp(String(localized: "Очистить поиск"))
-            }
-        }
-        .padding(.horizontal, Space.md)
-        .padding(.vertical, Space.xs)
-        .glassFieldSurface()
+        ListSearchField(text: $choice.query, focus: $contactSearchFocused, prompt: "Имя или номер")
         .padding(.bottom, Space.md)
     }
 
@@ -181,13 +172,11 @@ struct PhonePanel: View {
                     .padding(.vertical, Space.xl)
                     .transition(.opacity)
             }
-            if !wide, phone.enabled, phone.account.isComplete {
-                // Пропущенные — из капсулы раздела; здесь они под «Недавними».
+            if !wide, !standalone, phone.enabled, phone.account.isComplete {
+                // В боковой панели нет нижней капсулы раздела.
                 CapsulePicker("", selection: Binding(get: { choice.tab == .missed ? .recents : choice.tab == .favorites ? .contacts : choice.tab },
                                               set: { tab in
                                                   choice.tab = tab
-                                                  if standalone, tab == .recents { choice.missedOnly = false }
-                                                  if standalone, tab == .contacts { choice.favoritesOnly = false }
                                               }), values: [Tab.recents, Tab.contacts]) { value in
                     switch value {
                     case Tab.recents: Text("Недавние")
@@ -204,7 +193,7 @@ struct PhonePanel: View {
 
     private var header: some View {
         HStack(spacing: Space.md) {
-            Image(systemName: "phone.fill").foregroundStyle(Palette.success)
+            Image(systemName: "phone.fill").foregroundStyle(Palette.successText)
             Text("Телефон").font(.app(.body, weight: .semibold))
             RegistrationBadge(state: phone.registration, enabled: phone.enabled, user: phone.account.username)
             Spacer(minLength: Space.sm)
@@ -282,10 +271,10 @@ struct PhonePanel: View {
         Group {
             if number.isEmpty {
                 Text(phone.isRegistered ? String(localized: "Наберите номер или выберите из списка") : registrationHint)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
             } else if let contact = phone.book.contact(for: number), !contact.name.isEmpty {
                 Label(contact.name, systemImage: contact.favorite ? "star.fill" : "person.fill")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
             } else {
                 Button("Сохранить номер…") { choice.editing = ContactDraft(number: number, name: "") }
                     .buttonStyle(.link)
@@ -426,7 +415,7 @@ private struct CallCard: View {
                     .font(.app(.heading, weight: .semibold))
                     .lineLimit(1)
                 if name != call.remoteUser {
-                    Text(call.remoteUser).foregroundStyle(.secondary).monospacedDigit()
+                    Text(call.remoteUser).foregroundStyle(Palette.secondaryText).monospacedDigit()
                 }
                 status.font(.callout).monospacedDigit()
             }
@@ -444,13 +433,13 @@ private struct CallCard: View {
 
     @ViewBuilder private var status: some View {
         switch call.state {
-        case .calling: Text("Вызов…").foregroundStyle(.secondary)
-        case .ringing: Text("Звонит…").foregroundStyle(.secondary)
-        case .incoming: Text("Входящий звонок").foregroundStyle(Palette.success)
+        case .calling: Text("Вызов…").foregroundStyle(Palette.secondaryText)
+        case .ringing: Text("Звонит…").foregroundStyle(Palette.secondaryText)
+        case .incoming: Text("Входящий звонок").foregroundStyle(Palette.successText)
         case .active:
             SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { context in
                 Text(PhoneFormat.duration(context.date.timeIntervalSince(call.answered ?? call.started)))
-                    .foregroundStyle(Palette.success)
+                    .foregroundStyle(Palette.successText)
             }
         case let .ended(reason):
             Text(PhoneFormat.ending(reason)).foregroundStyle(PhoneFormat.isTrouble(reason) ? Palette.danger : .secondary)
@@ -508,7 +497,7 @@ struct RoundCallButton: View {
                     .background(Circle().fill(filled ? tint : Fill.subtle))
                 Text(title)
                     .font(.app(.label))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                     .lineLimit(1)
                     .fixedSize()
             }
@@ -587,7 +576,7 @@ private struct KeypadKey: View {
                 Text(String(digit)).font(.app(.title, weight: .medium))
                 Text(letters.isEmpty ? " " : letters)
                     .font(.app(.micro, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 44)
@@ -629,13 +618,13 @@ private struct RecentRow: View {
                     .lineLimit(1)
                 Text(detail)
                     .font(.app(.label))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                     .lineLimit(1)
             }
             Spacer(minLength: Space.sm)
             Text(PhoneFormat.when(record.start, now: now))
                 .font(.app(.label))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
             CallRowButton(visible: hovering, enabled: canCall, action: call)
         }
         .padding(.horizontal, Space.md)
@@ -698,7 +687,7 @@ private struct ContactRow: View {
                 if !contact.name.isEmpty {
                     Text(contact.number)
                         .font(.app(.label))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                         .monospacedDigit()
                         .lineLimit(1)
                 }
@@ -736,7 +725,7 @@ private struct CallRowButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "phone.fill")
-                .foregroundStyle(Palette.success)
+                .foregroundStyle(Palette.successText)
                 .frame(width: 24, height: 24)
                 .contentShape(Rectangle())
         }
@@ -773,11 +762,11 @@ private struct ContactEditor: View {
             Text("Имя номера").font(.app(.large, weight: .semibold))
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Space.lg, verticalSpacing: Space.md) {
                 GridRow {
-                    Text("Имя").foregroundStyle(.secondary)
+                    Text("Имя").foregroundStyle(Palette.secondaryText)
                     TextField("как показывать", text: $name)
                 }
                 GridRow {
-                    Text("Номер").foregroundStyle(.secondary)
+                    Text("Номер").foregroundStyle(Palette.secondaryText)
                     TextField("+7 900 000-00-00 или 101", text: $number)
                 }
             }
@@ -810,7 +799,7 @@ struct RegistrationBadge: View {
     var body: some View {
         HStack(spacing: Space.xs) {
             Circle().fill(tint).frame(width: 7, height: 7)
-            Text(text).font(.app(.label)).foregroundStyle(.secondary).lineLimit(1)
+            Text(text).font(.app(.label)).foregroundStyle(Palette.secondaryText).lineLimit(1)
         }
         .help(text)
     }
@@ -991,13 +980,13 @@ struct PhoneSoundCard: View {
             Grid(alignment: .leading, horizontalSpacing: Space.lg, verticalSpacing: Space.md) {
                 GridRow {
                     Label("Микрофон", systemImage: "mic")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                     GlassPicker("", selection: $phone.inputDevice) { AudioDeviceOptions(phone: phone, input: true) }
                         .labelsHidden()
                 }
                 GridRow {
                     Label("Динамик", systemImage: "headphones")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                     GlassPicker("", selection: $phone.outputDevice) { AudioDeviceOptions(phone: phone, input: false) }
                         .labelsHidden()
                 }
@@ -1021,7 +1010,7 @@ struct PhoneTodayLine: View {
         Text(today.isEmpty ? String(localized: "Сегодня звонков не было")
              : String(localized: "Сегодня: звонков \(today.count), пропущенных \(missed), разговора \(talk) мин"))
             .font(.callout)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Palette.secondaryText)
             .padding(Space.lg)
     }
 }

@@ -32,6 +32,7 @@ struct Tag: View {
     var size: Size = .regular
     /// Жирнее обычного — когда плашка должна бросаться в глаза.
     var emphasized = false
+    @Environment(\.interfaceTextSize) private var interfaceSize
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -63,9 +64,9 @@ struct Tag: View {
 
     private var font: Font {
         switch size {
-        case .compact: .app(.small, weight: emphasized ? .semibold : .medium)
-        case .regular: .caption.weight(emphasized ? .bold : .semibold)
-        case .large: .callout.weight(.medium)
+        case .compact: .system(size: 11 + interfaceSize.extra, weight: emphasized ? .semibold : .medium)
+        case .regular: .system(size: 12 + interfaceSize.extra, weight: emphasized ? .bold : .semibold)
+        case .large: .system(size: 13 + interfaceSize.extra, weight: .medium)
         }
     }
 
@@ -81,8 +82,8 @@ struct Tag: View {
         switch style {
         // Светлее в тёмном окне, темнее в светлом — так цвет читается
         // на своей подложке и не теряет смысла.
-        case .tinted: onDark ? tint.mix(with: .white, by: 0.45) : tint.mix(with: .black, by: 0.15)
-        case .neutral: .secondary
+        case .tinted: onDark ? tint.mix(with: .white, by: 0.55) : tint.mix(with: .black, by: 0.42)
+        case .neutral: Palette.secondaryText
         case .badge: .primary
         }
     }
@@ -142,7 +143,7 @@ struct EmptyState: View {
                     .foregroundStyle(tint)
             }
             Text(text)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
                 .multilineTextAlignment(.center)
         }
         .padding()

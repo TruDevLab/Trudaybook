@@ -21,7 +21,7 @@ struct EventResponseBlock: View {
             TextField("Комментарий организатору — необязательно", text: $comment, axis: .vertical)
                 .lineLimit(1...4)
                 .textFieldStyle(GlassTextFieldStyle(multiline: true))
-            HStack(spacing: Space.md) {
+            CollapsingFlow(expanded: true, spacing: Space.sm, lineSpacing: Space.sm) {
                 ForEach(InvitationResponse.allCases) { response in
                     let chosen = Self.attendeeResponse(response) == current
                     let button = Button {
@@ -57,7 +57,7 @@ struct EventResponseBlock: View {
             if !Self.viaExchange(info) {
                 Text("Ответ уйдёт организатору письмом из вашего ящика.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
             }
         }
         .sheet(isPresented: $proposing) {
@@ -130,7 +130,7 @@ private struct ProposeTimeSheet: View {
         VStack(alignment: .leading, spacing: Space.xl) {
             Text("Предложить новое время").font(.title3.weight(.semibold))
             Text("«\(item.title)» · сейчас \(Format.when(item))")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
             Form {
                 GlassDatePicker("Начало", selection: $start)
                     .onChange(of: start) { old, new in
@@ -145,7 +145,7 @@ private struct ProposeTimeSheet: View {
             .formStyle(.columns)
             Text("Организатор получит предложение и решит, переносить ли встречу. До его ответа встреча остаётся в прежнее время, а ваш ответ — «под вопросом».")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
@@ -181,9 +181,9 @@ struct ForwardEventSheet: View {
         VStack(alignment: .leading, spacing: Space.xl) {
             Text("Переслать встречу").font(.title3.weight(.semibold))
             Text("«\(item.title)» · \(Format.when(item))")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
             VStack(alignment: .leading, spacing: Space.sm) {
-                Text("Кому").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text("Кому").font(.caption.weight(.semibold)).foregroundStyle(Palette.secondaryText)
                 PeopleField(people: $people, text: $typed)
             }
             TextField("Комментарий — необязательно", text: $note, axis: .vertical)
@@ -193,7 +193,7 @@ struct ForwardEventSheet: View {
                  ? "Адресаты получат приглашение и смогут ответить организатору. Организатора Exchange уведомит о пересылке."
                  : "Приглашение уйдёт письмом из вашего ящика. Адресаты смогут принять его и ответить организатору.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 if sending { ProgressView().controlSize(.small) }

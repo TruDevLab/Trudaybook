@@ -60,7 +60,7 @@ private struct InspectorHeader<Accessories: View>: View {
                     Spacer(minLength: Space.xs)
                     let ids = model.dashboardReaderIDs
                     if let index = ids.firstIndex(of: item.id) {
-                        Text("\(index + 1) из \(ids.count)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        Text("\(index + 1) из \(ids.count)").font(.caption).monospacedDigit().foregroundStyle(Palette.secondaryText)
                         Button { model.stepDashboardReader(-1) } label: { Image(systemName: "chevron.up") }
                             .labelHelp(String(localized: "Предыдущее письмо")).disabled(index == 0)
                         Button { model.stepDashboardReader(1) } label: { Image(systemName: "chevron.down") }
@@ -69,12 +69,13 @@ private struct InspectorHeader<Accessories: View>: View {
                 }
             }
             HStack(spacing: Space.md) {
-            if model.showsDashboard {
+            if model.showsDashboard || model.section == .calendar {
                 Button { model.showDayOverview() } label: {
                     Image(systemName: "chevron.left")
                 }
                 .buttonStyle(.borderless)
-                .labelHelp(model.dashboardListOpen ? String(localized: "К списку писем") : String(localized: "К сводке дня"))
+                .labelHelp(model.section == .calendar ? String(localized: "К календарю")
+                           : model.dashboardListOpen ? String(localized: "К списку писем") : String(localized: "К сводке дня"))
             }
             // Письмо в панели открыто — и значок открытого конверта.
             ViewThatFits(in: .horizontal) {
@@ -82,7 +83,7 @@ private struct InspectorHeader<Accessories: View>: View {
                 Image(systemName: item.kind == .mail ? "envelope.open" : item.symbol).labelHelp(kindTitle)
             }
             .font(.callout.weight(.medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Palette.secondaryText)
             StatusTag(status: status)
             Spacer()
             // Письмо переносится во Входящие из любой папки; у встречи и напоминания
@@ -132,7 +133,7 @@ private struct Field<Content: View>: View {
         VStack(alignment: .leading, spacing: Space.xxs) {
             Text(title)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -147,7 +148,7 @@ private struct ActionButtons: View {
     var hidden: Set<ItemAction> = []
 
     var body: some View {
-        // Значки в одну строку, как в панели действий: подпись — под курсором.
+        // Компактные значки с подсказкой; родитель может переносить их на новую строку.
         ForEach(ItemAction.allCases.filter { $0.applies(to: item.kind) && !hidden.contains($0) }) { action in
             let availability = model.availability(of: action, for: item)
             let title = titles[action] ?? action.title
@@ -172,18 +173,22 @@ private struct ActionButtons: View {
 
 private struct MailDetail: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.colorScheme) private var colorScheme
     let item: TimelineItem
-    @ViewState private var showRemote = false
+    @ViewState private var remoteAllowedFor: String?
     /// Письмо «на бумаге» (свои цвета) или тёмным; `nil` — само.
-    @ViewState private var paper: Bool?
+    @ViewState private var paperChoice: (id: String, value: Bool?)?
 
     var body: some View {
+        let showRemote = remoteAllowedFor == item.id
+        let paper = Binding<Bool?>(get: { paperChoice?.id == item.id ? paperChoice?.value : nil },
+                                   set: { paperChoice = (item.id, $0) })
         let exposure = MailReadExposure(id: item.id, ready: model.body != nil, mode: model.mailReadMode, seconds: model.readDelaySeconds)
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: Space.lg) {
                 InspectorHeader(item: item) {
                     HStack(spacing: Space.xs) {
-                        PaperToggle(letter: model.body, paper: $paper)
+                        PaperToggle(letter: model.body, paper: paper)
                         PriorityMenu(item: item)
                         if let body = model.body {
                             LetterFileButton(item: item, letter: body)
@@ -229,7 +234,7 @@ private struct MailDetail: View {
                 ViewThatFits(in: .horizontal) {
                     primaryMailActions(includeReplyAll: true).fixedSize(horizontal: true, vertical: false)
                     primaryMailActions(includeReplyAll: false).fixedSize(horizontal: true, vertical: false)
-                    HStack(spacing: Space.xs) {
+                    CollapsingFlow(expanded: true, spacing: Space.xs, lineSpacing: Space.xs) {
                         ActionButtons(item: item, titles: [.reschedule: String(localized: "Отложить"), .replyAll: String(localized: "Ответить всем")])
                         HoverIconButton(title: String(localized: "Встреча"), symbol: "calendar.badge.plus",
                                         help: String(localized: "Назначить встречу с участниками письма")) { model.startMeeting(with: item) }
@@ -237,7 +242,7 @@ private struct MailDetail: View {
                 }
 
                 if let body = model.body, !showRemote {
-                    RemoteImagesNotice(letter: body) { showRemote = true }
+                    RemoteImagesNotice(letter: body) { remoteAllowedFor = item.id }
                 }
 
                 // Пересказ — когда ИИ включён; почему модель не ответит, скажет сама плашка.
@@ -247,16 +252,21 @@ private struct MailDetail: View {
                 }
             }
             .padding(Space.xxl)
+            .id(item.id)
 
             Divider()
 
-            if let body = model.body {
-                LetterBodyPane(letter: body, allowRemote: showRemote, paper: $paper)
-            } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            MailBodyView(body: model.body, allowRemote: showRemote,
+                         paper: PaperToggle.isOn(paper.wrappedValue, letter: model.body, model: model, dark: colorScheme == .dark),
+                         messageID: item.id)
+                // Разрешённые сетевые картинки используют отдельное хранилище WebKit.
+                .id(showRemote)
+                .overlay { if model.body == nil { ProgressView() } }
         }
-        .id(item.id)
+        .onChange(of: item.id) { _, _ in
+            remoteAllowedFor = nil
+            paperChoice = nil
+        }
         .task(id: exposure) { await model.readAfterExposure(item, key: exposure) }
     }
 
@@ -289,12 +299,12 @@ private struct ReplyDraftPlaque: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.md) {
-            Image(systemName: "square.and.pencil").foregroundStyle(Palette.warning)
+            Image(systemName: "square.and.pencil").foregroundStyle(Palette.warningText)
             VStack(alignment: .leading, spacing: Space.xxs) {
                 Text("Черновик ответа · \(Format.relative(draft.time, now: model.now))")
                     .font(.callout.weight(.semibold))
                 if let snippet = draft.mail?.snippet, !snippet.isEmpty {
-                    Text(snippet).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(snippet).font(.caption).foregroundStyle(Palette.secondaryText).lineLimit(2)
                 }
             }
             Spacer(minLength: Space.sm)
@@ -316,6 +326,7 @@ struct PaperToggle: View {
     @Environment(\.colorScheme) private var colorScheme
     var letter: MailBody?
     @Binding var paper: Bool?
+    var showTitle = false
 
     /// На листе ли письмо: свой выбор, иначе общий; в тёмной теме письмо
     /// со своими цветами — на листе само.
@@ -330,7 +341,15 @@ struct PaperToggle: View {
             paper = !current
             model.letterOnWhite = !current
         } label: {
-            HeaderIcon(symbol: current ? "doc.fill" : "doc")
+            if showTitle {
+                Label("Белый лист", systemImage: current ? "doc.fill" : "doc")
+                    .font(.callout.weight(current ? .semibold : .regular))
+                    .padding(.horizontal, Space.xs)
+                    .frame(minHeight: ControlMetrics.fieldHeight)
+                    .background(Capsule().fill(current ? Fill.accentSoft : .clear))
+            } else {
+                HeaderIcon(symbol: current ? "doc.fill" : "doc")
+            }
         }
         .buttonStyle(.plain)
         .labelHelp(current
@@ -374,14 +393,14 @@ private struct SelectionSummary: View {
             }
             Image(systemName: "envelope.stack")
                 .font(.app(.hero))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
             Text(Self.title(items.count, letters: letters.count))
                 .font(.title3.weight(.semibold))
             VStack(alignment: .leading, spacing: Space.xs) {
                 ForEach(items.prefix(6)) { item in
                     Text("\(item.subtitle) — \(item.title)")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -435,31 +454,31 @@ struct LetterFields: View {
         let info = item.mail!
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Space.lg, verticalSpacing: Space.xs) {
             GridRow {
-                Text("От").foregroundStyle(.secondary)
+                Text("От").foregroundStyle(Palette.secondaryText)
                 PeopleLine(people: [info.from])
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !info.to.isEmpty {
                 GridRow {
-                    Text("Кому").foregroundStyle(.secondary)
+                    Text("Кому").foregroundStyle(Palette.secondaryText)
                     PeopleLine(people: info.to)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             if !info.cc.isEmpty {
                 GridRow {
-                    Text("Копия").foregroundStyle(.secondary)
+                    Text("Копия").foregroundStyle(Palette.secondaryText)
                     PeopleLine(people: info.cc)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             GridRow {
-                Text("Время").foregroundStyle(.secondary)
+                Text("Время").foregroundStyle(Palette.secondaryText)
                 Text("\(Format.dayTitle(item.time)), \(Format.time(item.time))")
             }
             if let account {
                 GridRow {
-                    Text(accountTitle).foregroundStyle(.secondary)
+                    Text(accountTitle).foregroundStyle(Palette.secondaryText)
                     Text(account)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -512,12 +531,13 @@ struct LetterBodyPane: View {
 /// Тело письма в WebKit: без JavaScript, внешние загрузки заблокированы,
 /// ссылки открываются в браузере.
 struct MailBodyView: NSViewRepresentable {
-    let body: MailBody
+    let body: MailBody?
     let allowRemote: Bool
     /// Показать письмо «на бумаге» — в его собственных цветах на белом листе,
     /// в любой теме. `nil` — решить самим: в тёмной теме лист у письма со
     /// своими цветами (`hasOwnColors`).
     var paper: Bool?
+    var messageID: String?
     /// Высота документа после загрузки — где просмотр стоит внутри прокрутки
     /// (описание встречи) и своей высоты ему не дано.
     var onHeight: ((CGFloat) -> Void)?
@@ -525,15 +545,21 @@ struct MailBodyView: NSViewRepresentable {
     /// и отступ письма сдвигал бы его вправо.
     var textMargin = 16
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.interfaceTextSize) private var interfaceSize
     @EnvironmentObject private var model: AppModel
 
     /// В письме свои цвета: цветной текст, выделение, заливка ячеек таблиц.
     /// Тёмный стиль стёр бы их — такое письмо показываем как есть, на листе.
-    static func hasOwnColors(_ html: String?) -> Bool {
+    @MainActor private static var lastColorCheck: (html: String, hasColors: Bool)?
+
+    @MainActor static func hasOwnColors(_ html: String?) -> Bool {
         guard let html else { return false }
+        if let cached = lastColorCheck, cached.html == html { return cached.hasColors }
         let patterns = [#"(?i)[^-]color\s*:\s*(?!inherit|currentcolor)"#, #"(?i)<font[^>]+color\s*="#,
                         #"(?i)bgcolor\s*="#, #"(?i)background(-color)?\s*:\s*(?!transparent|none|inherit)"#]
-        return patterns.contains { html.range(of: $0, options: .regularExpression) != nil }
+        let result = patterns.contains { html.range(of: $0, options: .regularExpression) != nil }
+        lastColorCheck = (html, result)
+        return result
     }
 
     /// Лист бумаги: свои цвета письма, светлый фон, скруглённые края.
@@ -594,6 +620,8 @@ struct MailBodyView: NSViewRepresentable {
 
     func updateNSView(_ view: MailWebView, context: Context) {
         context.coordinator.onHeight = onHeight
+        let zoom = interfaceSize == .large ? 1.15 : 1.0
+        if view.pageZoom != zoom { view.pageZoom = zoom }
         // Пересказ выделенного — только когда ИИ включён: иначе пункта в меню нет.
         view.summarize = model.aiEnabled ? { [weak model] text in
             await model?.summarizeSelection(text) ?? .failure(.init(code: "disabled", message: ""))
@@ -602,30 +630,65 @@ struct MailBodyView: NSViewRepresentable {
         // своей прокрутки у него нет, колёсико и трекпад — панели.
         view.forwardsScroll = onHeight != nil
         view.onWidthChange = onHeight == nil ? nil : { [weak view, coordinator = context.coordinator] in
-            if let view { coordinator.measure(view) }
+            if let view { coordinator.scheduleMeasure(view) }
         }
         let dark = colorScheme == .dark
+        let coordinator = context.coordinator
+        guard let body else {
+            if coordinator.loadedInput != nil {
+                coordinator.loadedInput = nil
+                coordinator.generation += 1
+                coordinator.navigation = nil
+                view.resetForNewDocument()
+            }
+            view.isHidden = true
+            return
+        }
+        let input = ContentInput(messageID: messageID, html: body.html, text: body.text, allowRemote: allowRemote,
+                                 dark: dark, paper: paper, margin: textMargin)
+        guard coordinator.loadedInput != input else { return }
+        coordinator.loadedInput = input
+        coordinator.generation += 1
+        let generation = coordinator.generation
+        coordinator.navigation = nil
+        view.resetForNewDocument()
+        view.isHidden = true
         let onPaper = paper ?? (dark && Self.hasOwnColors(body.html))
-        let html = document() + Self.linkStyle + (onPaper ? Self.paperStyle : dark ? Self.darkStyle : "")
-        let key = "\(allowRemote)|\(dark)|\(html.hashValue)"
-        guard context.coordinator.loadedKey != key else { return }
-        context.coordinator.loadedKey = key
+        let html = (body.html ?? plainDocument(body.text ?? "")) + Self.linkStyle + (onPaper ? Self.paperStyle : dark ? Self.darkStyle : "")
 
         let controller = view.configuration.userContentController
-        controller.removeAllContentRuleLists()
         if allowRemote {
-            view.loadHTMLString(html, baseURL: nil)
+            controller.removeAllContentRuleLists()
+            coordinator.navigation = view.loadHTMLString(html, baseURL: nil)
         } else {
             RemoteBlocker.list { list in
-                if let list { controller.add(list) }
-                view.loadHTMLString(html, baseURL: nil)
+                // Пока правило компилировалось, окно могло показать другое письмо.
+                guard coordinator.generation == generation else { return }
+                controller.removeAllContentRuleLists()
+                if let list {
+                    controller.add(list)
+                    coordinator.navigation = view.loadHTMLString(html, baseURL: nil)
+                } else {
+                    // Если WebKit не скомпилировал правило, остаётся безопасный простой текст.
+                    let plain = body.text ?? MailModel.plainText(body)
+                    coordinator.navigation = view.loadHTMLString(plainDocument(plain), baseURL: nil)
+                }
             }
         }
     }
 
-    private func document() -> String {
-        if let html = body.html { return html }
-        let escaped = (body.text ?? "")
+    struct ContentInput: Equatable {
+        let messageID: String?
+        let html: String?
+        let text: String?
+        let allowRemote: Bool
+        let dark: Bool
+        let paper: Bool?
+        let margin: Int
+    }
+
+    private func plainDocument(_ text: String) -> String {
+        let escaped = text
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
@@ -639,8 +702,20 @@ struct MailBodyView: NSViewRepresentable {
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-        var loadedKey: String?
+        var loadedInput: ContentInput?
+        var generation = 0
+        var navigation: WKNavigation?
         var onHeight: ((CGFloat) -> Void)?
+        private var measureTask: Task<Void, Never>?
+
+        func scheduleMeasure(_ view: MailWebView) {
+            measureTask?.cancel()
+            measureTask = Task { [weak self, weak view] in
+                do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
+                if let self, let view { self.measure(view) }
+            }
+        }
+
         /// Картинка, по которой щёлкнули правой кнопкой, — для пунктов меню.
         var menuImage: MailBody.Attachment?
         /// Что было выделено, когда щёлкнули правой кнопкой.
@@ -649,6 +724,8 @@ struct MailBodyView: NSViewRepresentable {
         /// Скрипты письма выключены; высоту спрашивает само приложение — в своём
         /// мире (`defaultClient`), письму этот вызов не виден.
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard let navigation, navigation === self.navigation else { return }
+            webView.isHidden = false
             measure(webView)
         }
 
@@ -767,6 +844,14 @@ final class MailWebView: WKWebView, NSSearchFieldDelegate {
         }()
         placeFindField()
         window?.makeFirstResponder(field)
+    }
+
+    func resetForNewDocument() {
+        stopLoading()
+        if findField != nil { hideFindField() }
+        summaryPopover?.close()
+        images?.menuImage = nil
+        images?.menuSelection = ""
     }
 
     private func hideFindField() {
@@ -954,10 +1039,10 @@ private struct EventDetail: View {
     /// (письмо об отмене, если оно есть, уйдёт в архив).
     private var cancelledBanner: some View {
         HStack(spacing: Space.lg) {
-            Image(systemName: "calendar.badge.minus").foregroundStyle(Palette.danger)
+            Image(systemName: "calendar.badge.minus").foregroundStyle(Palette.dangerText)
             VStack(alignment: .leading, spacing: Space.xxs) {
                 Text("Встреча отменена").font(.callout.weight(.semibold))
-                Text("Организатор её отменил — в календаре она осталась.").font(.caption).foregroundStyle(.secondary)
+                Text("Организатор её отменил — в календаре она осталась.").font(.caption).foregroundStyle(Palette.secondaryText)
             }
             Spacer(minLength: 8)
             Button {
@@ -1003,7 +1088,7 @@ private struct EventDetail: View {
                         Text(Format.when(item))
                         if info.isRecurring {
                             Label(info.recurrenceSummary ?? String(localized: "Повторяющаяся встреча"), systemImage: "repeat")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(Palette.secondaryText)
                         }
                         // Календарь и цвет — одной кнопкой «● Работа ⌄»: раньше
                         // название было цветным текстом (на тёмном фоне не
@@ -1047,7 +1132,7 @@ private struct EventDetail: View {
 
                 Field(title: String(localized: "Участники")) {
                     if info.attendees.isEmpty {
-                        Text("Только вы").foregroundStyle(.secondary)
+                        Text("Только вы").foregroundStyle(Palette.secondaryText)
                     } else {
                         VStack(alignment: .leading, spacing: Space.xs) {
                             ForEach(info.attendees, id: \.self) { attendee in
@@ -1059,7 +1144,7 @@ private struct EventDetail: View {
                                     Text(attendee.isMe ? String(localized: "Вы") : attendee.person.display)
                                         .help(attendee.person.address ?? "")
                                     if attendee.person == info.organizer {
-                                        Text("организатор").font(.caption).foregroundStyle(.secondary)
+                                        Text("организатор").font(.caption).foregroundStyle(Palette.secondaryText)
                                     }
                                 }
                             }
@@ -1075,7 +1160,7 @@ private struct EventDetail: View {
                     }
                 }
 
-                HStack(spacing: Space.sm) {
+                CollapsingFlow(expanded: true, spacing: Space.sm, lineSpacing: Space.sm) {
                     ActionButtons(item: item, titles: [.archive: String(localized: "Разобрано"), .reply: String(localized: "Организатору"),
                                                        .replyAll: String(localized: "Всем участникам"),
                                                        .decline: info.canEdit ? String(localized: "Отменить") : String(localized: "Отклонить")],
@@ -1117,7 +1202,7 @@ private struct EventDetail: View {
                     Label("Встречу назначил другой человек — перенести её может только организатор.",
                           systemImage: "lock")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                 }
 
                 if let rich = model.eventBody {
@@ -1240,6 +1325,9 @@ struct ComposerView: View {
     @StateObject private var keeper = DraftKeeper()
     /// «Отмена» с правками — спросить, оставить ли черновик.
     @ViewState private var askKeep = false
+    @ViewState private var askEmptySubject = false
+    @FocusState private var recipientFocused: Bool
+    @FocusState private var subjectFocused: Bool
     @ViewState private var composerHeaderHeight: CGFloat = 0
     @ViewState private var to: [Person] = []
     @ViewState private var cc: [Person] = []
@@ -1252,10 +1340,8 @@ struct ComposerView: View {
     @ViewState private var bccText = ""
     @ViewState private var subject = ""
     @ViewState private var includeQuote = true
-    @ViewState private var linkAddress = ""
     /// Подпись, которая сейчас стоит в тексте, — чтобы заменить её при смене ящика.
     @ViewState private var appliedSignature: String?
-    @ViewState private var showLink = false
     /// Шаблон ответа от Trunook: готовится, не вышел или ещё не просили.
     @ViewState private var assist: ReplyAssist = .idle
     /// Правка выделенного моделью: идёт, не вышла или нет.
@@ -1308,6 +1394,12 @@ struct ComposerView: View {
         .onChange(of: isSending) { _, sending in if !sending { keeper.sendFailed() } }
         // Выбрали другое письмо, закрыли окно — письмо остаётся в «Черновиках».
         .onDisappear { keeper.left() }
+        .alert("Письмо без темы", isPresented: $askEmptySubject) {
+            Button("Указать тему", role: .cancel) { subjectFocused = true }
+            Button("Отправить без темы") { sendConfirmed() }
+        } message: {
+            Text("Тема письма не указана. Отправить письмо без темы?")
+        }
         .confirmationDialog(String(localized: "Сохранить письмо в «Черновиках»?"), isPresented: $askKeep) {
             Button("Сохранить") {
                 keeper.saveAndFinish()
@@ -1326,31 +1418,26 @@ struct ComposerView: View {
 
     private var composerHeader: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Label(item == nil ? String(localized: "Новое письмо") : item?.kind == .mail ? String(localized: "Ответ") : String(localized: "Письмо участникам"),
-                      systemImage: item == nil ? "square.and.pencil" : "arrowshape.turn.up.left")
-                    .font(.headline)
-                draftStatus
-                Spacer()
-                if model.accounts.count > 1 {
-                    Text("от").font(.caption).foregroundStyle(.secondary)
-                    GlassPicker("От", selection: sender) {
-                        ForEach(model.accounts) { Text($0.email).tag(Optional($0.id)) }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                    .help("С какого ящика отправить")
-                } else {
-                    Text(model.accounts.first.map { String(localized: "от \($0.email)") } ?? model.mailName)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Space.sm) {
+                    composerTitle
+                    draftStatus.fixedSize()
+                    Spacer(minLength: Space.xs)
+                    senderControl.fixedSize(horizontal: true, vertical: false)
+                    sendButtons
                 }
-                // Кнопки — наверху, у заголовка: внизу их съедала цитата,
-                // а в узком окне приходилось листать до них.
-                sendButtons
-                    .padding(.leading, Space.sm)
+                VStack(alignment: .leading, spacing: Space.sm) {
+                    HStack(spacing: Space.xs) {
+                        composerTitle
+                        Spacer(minLength: 0)
+                        sendButtons
+                    }
+                    HStack(spacing: Space.sm) {
+                        senderControl
+                        Spacer(minLength: 0)
+                        draftStatus
+                    }
+                }
             }
             .padding([.horizontal, .top], Space.xxl)
             .padding(.bottom, Space.lg)
@@ -1358,7 +1445,7 @@ struct ComposerView: View {
             if model.accounts.isEmpty || model.options.demo {
                 Text("Отправка тестовая: письмо никуда не уйдёт")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                     .padding(.horizontal, Space.xxl)
                     .padding(.bottom, Space.md)
             }
@@ -1366,13 +1453,13 @@ struct ComposerView: View {
             // Получатели — плашками с поиском, как участники встречи.
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Space.md, verticalSpacing: Space.md) {
                 GridRow {
-                    Text("Кому").foregroundStyle(.secondary)
-                    PeopleField(people: $to, text: $toText, placeholder: String(localized: "имя или адрес"))
+                    Text("Кому").foregroundStyle(Palette.secondaryText)
+                    PeopleField(people: $to, text: $toText, placeholder: String(localized: "имя или адрес"), inputFocus: $recipientFocused, fieldLabel: String(localized: "Кому"))
                 }
                 GridRow {
-                    Text("Копия").foregroundStyle(.secondary)
+                    Text("Копия").foregroundStyle(Palette.secondaryText)
                     HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-                        PeopleField(people: $cc, text: $ccText, placeholder: String(localized: "имя или адрес"), collapseAfter: 3)
+                        PeopleField(people: $cc, text: $ccText, placeholder: String(localized: "имя или адрес"), collapseAfter: 3, fieldLabel: String(localized: "Копия"))
                         if !showBcc {
                             Button("Скрытая") { withAnimation(HoverMotion.animation) { showBcc = true } }
                                 .buttonStyle(.link)
@@ -1383,13 +1470,15 @@ struct ComposerView: View {
                 }
                 if showBcc {
                     GridRow {
-                        Text("Скрытая").foregroundStyle(.secondary)
-                        PeopleField(people: $bcc, text: $bccText, placeholder: String(localized: "имя или адрес — другим не видно"))
+                        Text("Скрытая").foregroundStyle(Palette.secondaryText)
+                        PeopleField(people: $bcc, text: $bccText, placeholder: String(localized: "имя или адрес — другим не видно"), fieldLabel: String(localized: "Скрытая копия"))
                     }
                 }
                 GridRow {
-                    Text("Тема").foregroundStyle(.secondary)
+                    Text("Тема").foregroundStyle(Palette.secondaryText)
                     TextField("", text: $subject)
+                        .accessibilityLabel(Text("Тема письма"))
+                        .focused($subjectFocused)
                         .textFieldStyle(GlassTextFieldStyle())
                 }
             }
@@ -1401,12 +1490,37 @@ struct ComposerView: View {
                 .padding(.horizontal, Space.xxl)
                 .padding(.top, Space.lg)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                formatBar.fixedSize(horizontal: true, vertical: true)
-                    .padding(.horizontal, Space.xxl)
+            formatBar
+                .padding(.horizontal, Space.xxl)
+                .padding(.top, Space.lg)
+
+        }
+    }
+
+    private var composerTitle: some View {
+        Label(item == nil ? String(localized: "Новое письмо") : item?.kind == .mail ? String(localized: "Ответ") : String(localized: "Письмо участникам"),
+              systemImage: item == nil ? "square.and.pencil" : "arrowshape.turn.up.left")
+            .font(.headline)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    @ViewBuilder private var senderControl: some View {
+        if model.accounts.count > 1 {
+            HStack(spacing: Space.xs) {
+                Text("от").font(.caption).foregroundStyle(Palette.secondaryText)
+                GlassPicker("От", selection: sender) {
+                    ForEach(model.accounts) { Text($0.email).tag(Optional($0.id)) }
+                }
+                .labelsHidden()
+                .help("С какого ящика отправить")
             }
-            .frame(height: 32)
-            .padding(.top, Space.lg)
+        } else {
+            Text(model.accounts.first.map { String(localized: "от \($0.email)") } ?? model.mailName)
+                .font(.caption)
+                .foregroundStyle(Palette.secondaryText)
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
     }
 
@@ -1414,7 +1528,7 @@ struct ComposerView: View {
         GeometryReader { geometry in
             VStack(alignment: .leading, spacing: 0) {
                     // Белый лист — поле письма белое и светлое в любой теме.
-                    RichTextEditorView(controller: editor, onWhite: model.letterOnWhite)
+                    RichTextEditorView(controller: editor, onWhite: model.letterOnWhite, autofocus: item != nil || draft?.draftHandle != nil)
                         .frame(minHeight: Self.minEditorHeight, maxHeight: .infinity)
                         .glassFieldSurface(multiline: true, whitePaper: model.letterOnWhite)
                         .padding(.horizontal, Space.xxl)
@@ -1440,12 +1554,12 @@ struct ComposerView: View {
     private var draftStatus: some View {
         switch keeper.status {
         case .saving:
-            Text("Сохраняется…").font(.caption).foregroundStyle(.secondary)
+            Text("Сохраняется…").font(.caption).foregroundStyle(Palette.secondaryText)
         case .saved(let time):
-            Text("Черновик · \(Format.time(time))").font(.caption).foregroundStyle(.secondary)
+            Text("Черновик · \(Format.time(time))").font(.caption).foregroundStyle(Palette.secondaryText)
                 .help("Письмо сохранено в «Черновики» ящика — его можно продолжить оттуда")
         case .failed(let message):
-            Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(Palette.warning)
+            Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(Palette.warningText)
                 .help(message)
         case .idle:
             EmptyView()
@@ -1495,9 +1609,8 @@ struct ComposerView: View {
             Button("Отмена") { cancel() }
                 .keyboardShortcut(.cancelAction)
             Button {
-                commit()
-                keeper.sendStarted()
-                onSend()
+                if subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { askEmptySubject = true }
+                else { sendConfirmed() }
             } label: {
                 if isSending { ProgressView().controlSize(.small) } else { Text("Отправить") }
             }
@@ -1508,6 +1621,13 @@ struct ComposerView: View {
             .help("Отправить · ⌘↩")
         }
         .fixedSize()
+    }
+
+    private func sendConfirmed() {
+        guard !isSending, let updated = snapshot() else { return }
+        draft = updated
+        keeper.sendStarted()
+        onSend()
     }
 
     /// Полю ввода всегда остаётся столько — даже если цитату вытянули вверх.
@@ -1535,7 +1655,7 @@ struct ComposerView: View {
                 Text(quote.attribution)
                     .lineLimit(2)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                 HStack(spacing: 0) {
                     Rectangle().fill(Fill.strong).frame(width: 2)
                     MailBodyView(body: MailBody(html: quote.html, text: quote.text), allowRemote: false,
@@ -1550,33 +1670,14 @@ struct ComposerView: View {
 
     /// Кнопки оформления, вложения и ссылка.
     private var formatBar: some View {
-        HStack(spacing: Space.xxs) {
-            RichFormatControls(editor: editor)
-            Divider().frame(height: 16).padding(.horizontal, Space.xs)
-            RichFormatButton(symbol: "paperclip", help: String(localized: "Прикрепить файлы (или перетащите их сюда)")) {
+        RichFormatControls(editor: editor) {
+            RichFormatButton(symbol: "paperclip", help: String(localized: "Прикрепить файлы (или перетащите их сюда)"),
+                             title: String(localized: "Вложения")) {
                 addAttachments(AttachmentFiles.choose())
+                editor.focus()
             }
-            Divider().frame(height: 16).padding(.horizontal, Space.xs)
-            RichFormatButton(symbol: "link", help: String(localized: "Ссылка на выделенном тексте")) {
-                linkAddress = ""
-                showLink = true
-            }
-            .popover(isPresented: $showLink, arrowEdge: .bottom) {
-                HStack {
-                    TextField("https://…", text: $linkAddress)
-                        .textFieldStyle(GlassTextFieldStyle())
-                        .frame(width: 240)
-                        .onSubmit(applyLink)
-                    Button("Готово", action: applyLink)
-                }
-                .padding(Space.lg)
-            }
-            if model.aiEnabled {
-                Divider().frame(height: 16).padding(.horizontal, Space.xs)
-                rewriteMenu
-            }
-            Spacer()
-            PaperToggle(paper: composerPaper)
+            if model.aiEnabled { rewriteMenu }
+            PaperToggle(paper: composerPaper, showTitle: true)
         }
         .buttonStyle(.borderless)
     }
@@ -1607,9 +1708,11 @@ struct ComposerView: View {
                 }
             }
         } label: {
-            Image(systemName: "sparkles").frame(width: 26, height: 22)
+            Label("ИИ", systemImage: "sparkles")
+                .frame(minHeight: ControlMetrics.fieldHeight)
         }
-        .menuIndicator(.hidden)
+        .menuStyle(.borderlessButton)
+        .frame(height: ControlMetrics.fieldHeight)
         .fixedSize()
         .disabled(rewriting == .loading || assist == .loading)
         .labelHelp(canTemplate
@@ -1620,10 +1723,10 @@ struct ComposerView: View {
         switch assist {
         case .loading:
             ProgressView().controlSize(.small).padding(.leading, Space.xs)
-            Text("Модель читает переписку…").font(.caption).foregroundStyle(.secondary)
+            Text("Модель читает переписку…").font(.caption).foregroundStyle(Palette.secondaryText)
         case let .failed(code, message):
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warning).padding(.leading, Space.xs)
-            Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warningText).padding(.leading, Space.xs)
+            Text(message).font(.caption).foregroundStyle(Palette.secondaryText).lineLimit(1)
                 .help(SummaryPlaque.advice(code) ?? message)
         case .idle:
             EmptyView()
@@ -1631,10 +1734,10 @@ struct ComposerView: View {
         switch rewriting {
         case .loading:
             ProgressView().controlSize(.small).padding(.leading, Space.xs)
-            Text("Модель правит текст…").font(.caption).foregroundStyle(.secondary)
+            Text("Модель правит текст…").font(.caption).foregroundStyle(Palette.secondaryText)
         case let .failed(code, message):
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warning).padding(.leading, Space.xs)
-            Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warningText).padding(.leading, Space.xs)
+            Text(message).font(.caption).foregroundStyle(Palette.secondaryText).lineLimit(1)
                 .help(SummaryPlaque.advice(code) ?? message)
         case .idle:
             EmptyView()
@@ -1670,12 +1773,6 @@ struct ComposerView: View {
         }
     }
 
-    private func applyLink() {
-        showLink = false
-        editor.applyLink(linkAddress)
-        editor.focus()
-    }
-
     private func load() {
         guard let draft else { return }
         to = draft.to
@@ -1696,6 +1793,7 @@ struct ComposerView: View {
                 appliedSignature = model.richSignatureForDraft(accountID: draft.accountID, isReply: item != nil).string
             }
             if let start = snapshot() { keeper.start(start, snapshot: snapshot) }
+            if item == nil, draft.draftHandle == nil { recipientFocused = true }
         }
     }
 
@@ -1717,10 +1815,6 @@ struct ComposerView: View {
         return updated
     }
 
-    private func commit() {
-        guard let updated = snapshot() else { return }
-        draft = updated
-    }
 }
 
 /// Приоритет выбранного: значок уровня и меню уровней.
@@ -1783,7 +1877,7 @@ enum TextPalette {
     ]
 
     /// Размеры шрифта; 13 — обычный (`RichTextHTML.bodySize`).
-    static let fontSizes: [CGFloat] = [10, 11, 12, 13, 14, 16, 18, 20, 24, 32]
+    static let fontSizes: [CGFloat] = [8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72]
 
     static let tableSizes: [TableSize] = [
         TableSize(columns: 2, rows: 2), TableSize(columns: 3, rows: 2), TableSize(columns: 3, rows: 3),

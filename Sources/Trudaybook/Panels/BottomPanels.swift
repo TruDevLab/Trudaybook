@@ -16,27 +16,33 @@ enum MailListDensity: String, CaseIterable {
     var textSize: CGFloat { switch self { case .compact: 12; case .normal: 13; case .large: 15 } }
     var metaSize: CGFloat { textSize - 1 }
     var inset: CGFloat { switch self { case .compact: Space.xxs; case .normal: Space.xs; case .large: Space.sm } }
+    func rowHeight(member: Bool, extra: CGFloat = 0) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: textSize + extra)
+        let line = ceil(font.ascender - font.descender + font.leading)
+        return line * (member ? 3 : 4) + inset * 2 + Space.xs
+    }
 }
 
 /// Строка элемента — в «Не разобрано» и в раскрытой пачке писем.
 struct ItemRow: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.interfaceTextSize) private var interfaceSize
     let item: TimelineItem
     /// Диалог, у которого это первое письмо; `nil` — обычная строка.
     var thread: MailThread?
     /// Письмо раскрытого диалога, не первое: с отступом.
     var isMember = false
+    var fixedMailHeight = false
     var onSelect: (() -> Void)?
     @ViewState private var preview = ""
-    @ViewState private var rowWidth: CGFloat = 340
+    @ViewState private var wideRow = false
     @AppStorage("mailListDensity") private var density: MailListDensity = .normal
 
     var body: some View {
         let status = model.status(of: item)
         let selected = model.isSelected(item.id)
-        // Свёрнутый диалог жирный, пока в нём есть непрочитанное.
-        let unread = item.kind == .mail && (thread.map { !model.isThreadOpen($0.key) && model.hasUnread($0) } ?? false
-                                            || !model.isRead(item))
+        // Родитель показывает непрочитанное во всём диалоге, конверт — состояние самого письма.
+        let unread = item.kind == .mail && (!model.isRead(item) || thread.map(model.hasUnread) == true)
         let priority = model.priority(of: item)
 
         HStack(spacing: Space.md) {
@@ -48,21 +54,21 @@ struct ItemRow: View {
                     Image(systemName: "chevron.right")
                         .font(.app(.tiny, weight: .bold))
                         .rotationEffect(.degrees(open ? 90 : 0))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 20, height: 24)
+                        .foregroundStyle(Palette.secondaryText)
+                        .frame(width: 28, height: 32)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .labelHelp(open ? String(localized: "Свернуть диалог") : String(localized: "Показать весь диалог"))
             } else if isMember {
-                Color.clear.frame(width: 20)
+                Color.clear.frame(width: 28)
             }
             // Прочитанное — открытый конверт, новое — закрытый.
             if item.kind == .mail {
                 Button { model.toggleRead(item) } label: {
                     Image(systemName: model.isRead(item) ? "envelope.open" : "envelope")
                         .foregroundStyle(Color.accentColor)
-                        .frame(width: 24, height: 24)
+                        .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -76,10 +82,10 @@ struct ItemRow: View {
                 if !isMember {
                     HStack(spacing: Space.xs) {
                         Text(item.title)
-                            .font(.system(size: density.textSize, weight: unread ? .semibold : .regular))
+                            .font(.system(size: density.textSize + interfaceSize.extra, weight: unread ? .semibold : .regular))
                             .lineLimit(1)
                             .layoutPriority(1)
-                        if rowWidth < 430 {
+                        if !wideRow {
                             Spacer(minLength: 0)
                             rowMarks(status: status, priority: priority, compact: true)
                         }
@@ -87,16 +93,16 @@ struct ItemRow: View {
                 }
                 HStack(spacing: Space.xs) {
                     Text(item.mail?.from.display ?? model.subtitle(of: item))
-                        .font(.system(size: density.metaSize, weight: .semibold))
+                        .font(.system(size: density.metaSize + interfaceSize.extra, weight: .semibold))
                         .lineLimit(1)
                         .layoutPriority(1)
                     Text(Format.relative(item.time, now: model.now))
-                        .font(.system(size: density.metaSize))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: density.metaSize + interfaceSize.extra))
+                        .foregroundStyle(Palette.secondaryText)
                         .lineLimit(1)
                         .fixedSize()
                     Spacer(minLength: Space.xs)
-                    if !isMember && rowWidth >= 430 {
+                    if !isMember && wideRow {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: Space.xs) { rowMarks(status: status, priority: priority, compact: false) }
                                 .fixedSize()
@@ -105,11 +111,11 @@ struct ItemRow: View {
                         }
                     }
                 }
-                if item.kind == .mail, !preview.isEmpty {
+                if item.kind == .mail, fixedMailHeight || !preview.isEmpty {
                     Text(preview)
-                        .font(.system(size: density.textSize))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .font(.system(size: density.textSize + interfaceSize.extra))
+                        .foregroundStyle(Palette.secondaryText)
+                        .lineLimit(2, reservesSpace: fixedMailHeight)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -117,14 +123,16 @@ struct ItemRow: View {
         .padding(.horizontal, Space.md)
         .padding(.leading, isMember ? 22 : 0)
         .padding(.vertical, density.inset)
-        // Непрочитанное отмечено жирным текстом и конвертом, выбранное — полосой сбоку.
+        .frame(height: fixedMailHeight && item.kind == .mail ? density.rowHeight(member: isMember, extra: interfaceSize.extra) : nil, alignment: .center)
+        .background(RoundedRectangle(cornerRadius: Radius.sm).fill(unread ? Fill.accentFaint : .clear))
+        // Выбранное — полосой сбоку, фон показывает прочитанность.
         .overlay(alignment: .leading) {
             if selected {
                 Capsule().fill(Color.accentColor).frame(width: 3).padding(.vertical, Space.xs)
                     .allowsHitTesting(false)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 430 } action: { wideRow = $0 }
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
             // Двойное нажатие: письмо — в отдельное окно, встреча и
@@ -156,7 +164,8 @@ struct ItemRow: View {
         .task(id: item.id) {
             preview = item.mail?.snippet ?? ""
             if item.kind == .mail, preview.isEmpty {
-                preview = await model.listPreview(of: item.id)
+                let loaded = await model.listPreview(of: item.id)
+                if !Task.isCancelled { preview = loaded }
             }
         }
     }
@@ -176,20 +185,20 @@ struct ItemRow: View {
         PriorityMark(priority: priority)
         switch status {
         case .done(let reason):
-            if compact { Image(systemName: "checkmark.circle").font(.caption).foregroundStyle(Palette.success).labelHelp(reason.title) }
-            else { Text(reason.title).font(.caption).foregroundStyle(Palette.success).fixedSize() }
+            if compact { Image(systemName: "checkmark.circle").font(.caption).foregroundStyle(Palette.successText).labelHelp(reason.title) }
+            else { Text(reason.title).font(.caption).foregroundStyle(Palette.successText).fixedSize() }
         case .snoozed(let until):
-            if compact { Image(systemName: "clock").font(.caption).foregroundStyle(Palette.warning).labelHelp(Format.relative(until, now: model.now)) }
-            else { Label(Format.relative(until, now: model.now), systemImage: "clock").font(.caption).foregroundStyle(Palette.warning).lineLimit(1) }
+            if compact { Image(systemName: "clock").font(.caption).foregroundStyle(Palette.warningText).labelHelp(Format.relative(until, now: model.now)) }
+            else { Label(Format.relative(until, now: model.now), systemImage: "clock").font(.caption).foregroundStyle(Palette.warningText).lineLimit(1) }
         case .open, .upcoming:
             if model.isInvitation(item) {
                 Image(systemName: "calendar.badge.clock").font(.caption).foregroundStyle(Color.accentColor).help("Приглашение на встречу")
             }
             if model.hasReplyDraft(item) || thread?.items.contains(where: model.hasReplyDraft) == true {
-                Image(systemName: "square.and.pencil").font(.caption).foregroundStyle(Palette.warning).help("Начат ответ — черновик")
+                Image(systemName: "square.and.pencil").font(.caption).foregroundStyle(Palette.warningText).help("Начат ответ — черновик")
             }
             if item.mail?.hasAttachments == true {
-                Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary)
+                Image(systemName: "paperclip").font(.caption).foregroundStyle(Palette.secondaryText)
             }
         }
     }
@@ -428,23 +437,9 @@ struct MailListPanel: View {
         .help(model.sortByPriority
               ? "Сейчас сначала важное. Нажмите — по времени"
               : "Сортировать по приоритету: сначала высокий, потом средний и низкий")
-        HStack(spacing: Space.xs) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Поиск", text: $model.searchText)
-                .textFieldStyle(.plain)
-                .focused($searchFocused)
-                .onSubmit { model.searchOnServer() }
-                .onChange(of: model.searchFocusRequest) { searchFocused = true }
-            if !model.searchText.isEmpty {
-                Button { model.searchText = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .labelHelp(String(localized: "Очистить поиск"))
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, Space.md)
-        .padding(.vertical, Space.xs)
-        .glassFieldSurface()
+        ListSearchField(text: $model.searchText, focus: $searchFocused, submit: model.searchOnServer)
+            .onAppear { if model.consumeSearchFocusRequest() { searchFocused = true } }
+            .onChange(of: model.searchFocusRequest) { if model.consumeSearchFocusRequest() { searchFocused = true } }
         // Нажали в поле — оно занимает всё место, что есть: вкладки
         // уступают (они прокручиваются), и запрос виден целиком.
         .frame(minWidth: searchFocused ? 260 : 80, maxWidth: searchFocused ? .infinity : 210)
@@ -471,7 +466,7 @@ struct MailListPanel: View {
                 Button("Сбросить") { model.searchText = "" }.buttonStyle(.link)
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Palette.secondaryText)
             .padding(.horizontal, Space.sm)
         } else if !model.searchText.isEmpty, model.searchScope == .all {
             Button("Искать «\(model.searchText)» в тексте писем на сервере  ⏎") { model.searchOnServer() }
@@ -521,7 +516,7 @@ struct MailListPanel: View {
                 .contentMargins(.horizontal, 0, for: .scrollContent)
                 // Стрелками ушли к письму за краем — список следует за выбором.
                 .onChange(of: model.selectedID) { _, id in
-                    guard let id, items.contains(where: { $0.id == id }) else { return }
+                    guard let id, model.shouldScrollToSelection(id), items.contains(where: { $0.id == id }) else { return }
                     withAnimation(Motion.quick) { proxy.scrollTo(id) }
                 }
             }
@@ -531,7 +526,7 @@ struct MailListPanel: View {
     /// Строка со свайпами: влево — действие справа, вправо — слева.
     private func row(_ entry: AppModel.ListRow) -> some View {
         let item = entry.item
-        return ItemRow(item: item, thread: entry.isMember ? nil : entry.thread, isMember: entry.isMember)
+        return ItemRow(item: item, thread: entry.isMember ? nil : entry.thread, isMember: entry.isMember, fixedMailHeight: true)
             .id(item.id)
             .plainListRow()
             .swipeActions(edge: .trailing, allowsFullSwipe: true) { swipeButton(model.swipeLeft, item) }
@@ -637,7 +632,7 @@ struct MonthCalendarView: View {
                         // как отдельная непонятная кнопка.
                         Image(systemName: "chevron.down")
                             .font(.app(.small, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.secondaryText)
                     }
                     .contentShape(Rectangle())
                 }
@@ -671,7 +666,7 @@ struct MonthCalendarView: View {
                     Text("Нед").font(.caption2).foregroundStyle(.tertiary)
                 }
                 ForEach([String(localized: "Пн"), String(localized: "Вт"), String(localized: "Ср"), String(localized: "Чт"), String(localized: "Пт"), String(localized: "Сб"), String(localized: "Вс")], id: \.self) { name in
-                    Text(name).font(.caption2).foregroundStyle(.secondary)
+                    Text(name).font(.caption2).foregroundStyle(Palette.secondaryText)
                 }
                 ForEach(Array(days.enumerated()), id: \.offset) { index, day in
                     if weeks, index % 7 == 0 {
@@ -770,7 +765,7 @@ struct RescheduleSheet: View {
             VStack(alignment: .leading, spacing: Space.xs) {
                 Text(heading).font(.title3.weight(.semibold))
                 Text("«\(item.title)»").lineLimit(2)
-                Text(explanation).font(.callout).foregroundStyle(.secondary)
+                Text(explanation).font(.callout).foregroundStyle(Palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -783,7 +778,7 @@ struct RescheduleSheet: View {
                         VStack(alignment: .leading, spacing: Space.xxs) {
                             Text(option.title).font(.body.weight(.medium))
                             Text(Format.relative(option.date, now: model.now))
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(Palette.secondaryText)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(Space.lg)
@@ -870,7 +865,7 @@ struct DayNotePanel: View {
                 .labelHelp(String(localized: "Открыть заметку в окне: оформление, списки, повестка дня"))
             }
             .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Palette.secondaryText)
             ZStack(alignment: .topLeading) {
                 if session.isEmpty {
                     Text("Что важно в этот день…")
@@ -917,7 +912,7 @@ private struct SectionHeader: View {
                 Tag(text: "\(count)", style: .neutral, size: .compact)
                 Spacer()
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Palette.secondaryText)
             .padding(.horizontal, Space.md)
             .padding(.top, Space.md)
             .padding(.bottom, Space.xxs)

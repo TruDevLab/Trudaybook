@@ -23,7 +23,7 @@ struct MeetingLinkPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.md) {
             HStack {
-                Text("Ссылка на созвон").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text("Ссылка на созвон").font(.caption.weight(.semibold)).foregroundStyle(Palette.secondaryText)
                 Spacer()
                 Button(action: close) { Image(systemName: "xmark") }
                     .buttonStyle(.borderless)
@@ -40,7 +40,7 @@ struct MeetingLinkPicker: View {
                 if let recent {
                     if recent.isEmpty {
                         Text("В ваших встречах за три месяца ссылок нет.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(Palette.secondaryText)
                     }
                     ForEach(recent, id: \.link.url) { entry in
                         row(entry.link, detail: detail(of: entry))
@@ -89,7 +89,7 @@ struct MeetingLinkPicker: View {
             HStack(spacing: Space.sm) {
                 Image(systemName: "video.fill").foregroundStyle(Color.accentColor).frame(width: 18)
                 Text(link.provider.rawValue).fontWeight(.medium)
-                Text(detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                Text(detail).foregroundStyle(Palette.secondaryText).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
             }
             .contentShape(Rectangle())

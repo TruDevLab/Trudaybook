@@ -134,13 +134,21 @@ extension DashboardFilter {
     }
 }
 
+private struct WorkspaceHeightsKey: PreferenceKey {
+    static let defaultValue: [WorkspaceWidget: CGFloat] = [:]
+    static func reduce(value: inout [WorkspaceWidget: CGFloat], nextValue: () -> [WorkspaceWidget: CGFloat]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
 /// Домашняя страница с выборками почты и текущим календарём.
 struct DashboardView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var phone: PhoneService
     @ViewState private var editing: DashboardFilter?
     @AppStorage("workspaceLayout") private var workspaceData = Data()
-    @ViewState private var demoLayout = WorkspaceLayout()
+    @ViewState private var cachedLayout = WorkspaceLayout()
+    @ViewState private var layoutLoaded = false
     @ViewState private var editingWorkspace = false
     @ViewState private var galleryOpen = false
     @Namespace private var widgetMotion
@@ -149,19 +157,20 @@ struct DashboardView: View {
     @ViewState private var dragPoint: CGPoint?
     @ViewState private var widgetFrames: [WorkspaceWidget: CGRect] = [:]
     private static let workspaceSpace = "workspaceWidgets"
-    @ViewState private var widgetColumnWidth: CGFloat = 600
     @ViewState private var widgetHeights: [WorkspaceWidget: CGFloat] = [:]
+    private final class HeightUpdate { var task: Task<Void, Never>? }
+    @ViewState private var heightUpdate = HeightUpdate()
 
     private var layout: WorkspaceLayout {
-        get { model.options.demo ? demoLayout : WorkspaceLayout.decode(workspaceData) }
+        get { layoutLoaded ? cachedLayout : model.options.demo ? WorkspaceLayout() : WorkspaceLayout.decode(workspaceData) }
         nonmutating set {
-            if model.options.demo { demoLayout = newValue }
-            else if let data = try? JSONEncoder().encode(newValue) { workspaceData = data }
+            cachedLayout = newValue
+            if !layoutLoaded { layoutLoaded = true }
+            if !model.options.demo, let data = try? JSONEncoder().encode(newValue) { workspaceData = data }
         }
     }
     @ViewState private var showAllReminders = false
-    @ViewState private var widgetCallsOpen = false
-    @ViewState private var windowWidth: CGFloat = 1100
+    @ViewState private var filterEditorWidth: CGFloat = 850
     @ViewState private var listAnchor: String?
     @AppStorage("dashboardRightWidth") private var preferredRightWidth: Double = 0
     @ViewState private var calendarItems: [TimelineItem] = []
@@ -189,7 +198,6 @@ struct DashboardView: View {
                         .frame(width: leftWidth)
                         .disabled(model.draft != nil)
                         .tourSpot(.widgets)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { widgetColumnWidth = $0 }
                         .clipped()
                     ResizeHandle(value: $preferredRightWidth, current: rightWidth, range: 340...rightLimit,
                                  dimension: .width, growsTowardStart: true, reset: 0,
@@ -201,7 +209,18 @@ struct DashboardView: View {
             }
         }
         .padding(MainView.gap)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+        .onGeometryChange(for: CGFloat.self) {
+            min(850, max(560, (($0.size.width - Space.page) / 32).rounded(.down) * 32))
+        } action: { filterEditorWidth = $0 }
+        .onAppear {
+            if !layoutLoaded { cachedLayout = model.options.demo ? WorkspaceLayout() : WorkspaceLayout.decode(workspaceData); layoutLoaded = true }
+        }
+        .onChange(of: workspaceData) { _, data in
+            guard !model.options.demo else { return }
+            let decoded = WorkspaceLayout.decode(data)
+            if cachedLayout != decoded { cachedLayout = decoded }
+        }
+        .onDisappear { heightUpdate.task?.cancel(); model.deactivateDashboard() }
         .task {
             await model.loadDashboardFolders()
             if model.options.demo {
@@ -209,8 +228,8 @@ struct DashboardView: View {
                 case "workspace": editingWorkspace = true
                 case "gallery": editingWorkspace = true; galleryOpen = true
                 case "widgets":
-                    demoLayout.order = [.mail, .calls, .meeting, .reminders, .timeline, .counters, .note]
-                    demoLayout.halfWidth = [.mail, .calls, .meeting, .reminders]
+                    layout.order = [.mail, .calls, .meeting, .reminders, .timeline, .counters, .note]
+                    layout.halfWidth = [.mail, .calls, .meeting, .reminders]
                 case "editor": editing = model.dashboardFilters.first { $0.condition == .direct }
                 case "senders": editing = DashboardFilter(name: "", condition: .all)
                 case "calls":
@@ -229,15 +248,13 @@ struct DashboardView: View {
             model.registerDashboardAgenda(calendarItems)
         }
         .onChange(of: model.selectedID) { _, id in
-            if let id { listAnchor = id; widgetCallsOpen = false }
+            if let id { listAnchor = id }
         }
-        .onChange(of: model.dashboardListOpen) { _, open in if open { widgetCallsOpen = false } }
         .onChange(of: model.dashboardSelectedFilter) { listAnchor = nil }
         .onChange(of: model.dashboardAllUnread) { listAnchor = nil }
         .onChange(of: editingWorkspace) { _, editing in
             if !editing { draggedWidget = nil; dragPoint = nil; dropWidget = nil }
         }
-        .onChange(of: model.searchFocusRequest) { _, _ in focusSearch = true }
         .sheet(isPresented: $galleryOpen) {
             WorkspaceWidgetGallery(available: WorkspaceWidget.allCases.filter { !layout.order.contains($0) }) { widget in
                 withAnimation(Motion.move) { if !layout.order.contains(widget) { layout.order.append(widget) } }
@@ -245,26 +262,25 @@ struct DashboardView: View {
             }
         }
         .sheet(item: $editing) { filter in
-            DashboardFilterEditor(filter: filter, phone: phone, width: min(850, max(560, windowWidth - Space.page)))
+            DashboardFilterEditor(filter: filter, phone: phone, width: filterEditorWidth)
         }
     }
 
     private func overview(width: CGFloat, height: CGFloat, compact: Bool) -> some View {
-        ScrollView {
+        let rows = layout.rows(wide: width >= 580)
+        let autoHeight = timelineHeight(height, rows: rows)
+        let measureHeights = layout.order.contains(.timeline) && layout.heights[WorkspaceWidget.timeline.rawValue] == nil
+        return ScrollView {
             VStack(spacing: MainView.gap) {
                 if editingWorkspace { workspaceTools }
-                let rows = layout.rows(wide: width >= 580)
                 ForEach(rows, id: \.self) { row in
                     let half = width >= 580 && row.first.map { layout.halfWidth?.contains($0) == true } == true
                     let available = width - Space.xs * 2
                     let blockWidth = half ? (available - MainView.gap) / 2 : available
                     HStack(alignment: .top, spacing: MainView.gap) {
                         ForEach(row) { widget in
-                            workspaceBlock(widget, width: blockWidth, height: height, compact: compact || half)
-                                .frame(width: blockWidth)
-                                .matchedGeometryEffect(id: widget, in: widgetMotion)
-                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { widgetHeights[widget] = $0 }
-                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.workspaceSpace)) } action: { widgetFrames[widget] = $0 }
+                            measuredWidget(widget, width: blockWidth, timelineHeight: autoHeight,
+                                           compact: compact || half, measureHeight: measureHeights && widget != .timeline)
                         }
                         if half && row.count == 1 { Spacer(minLength: 0) }
                     }
@@ -284,6 +300,16 @@ struct DashboardView: View {
             .padding(Space.xs)
         }
         .coordinateSpace(name: Self.workspaceSpace)
+        .onPreferenceChange(WorkspaceHeightsKey.self) { heights in
+            guard widgetHeights != heights else { return }
+            heightUpdate.task?.cancel()
+            // Изменение высоты таймлайна запускает ещё один проход раскладки.
+            // Дождаться остановки изменения размеров, чтобы не делать его на каждом кадре.
+            heightUpdate.task = Task {
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+                if widgetHeights != heights { widgetHeights = heights }
+            }
+        }
         .overlay(alignment: .topLeading) {
             if let widget = draggedWidget, let point = dragPoint {
                 WorkspaceWidgetPreview(widget: widget)
@@ -298,12 +324,34 @@ struct DashboardView: View {
         .background(Panel())
     }
 
-    private func workspaceBlock(_ widget: WorkspaceWidget, width: CGFloat, height: CGFloat, compact: Bool) -> some View {
+    @ViewBuilder private func measuredWidget(_ widget: WorkspaceWidget, width: CGFloat, timelineHeight: CGFloat,
+                                             compact: Bool, measureHeight: Bool) -> some View {
+        let block = workspaceBlock(widget, width: width, timelineHeight: timelineHeight, compact: compact)
+            .frame(width: width)
+            .background {
+                if measureHeight {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: WorkspaceHeightsKey.self,
+                                               value: [widget: (proxy.size.height / 2).rounded(.up) * 2])
+                    }
+                }
+            }
+        if editingWorkspace {
+            block.matchedGeometryEffect(id: widget, in: widgetMotion)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.workspaceSpace)) } action: {
+                    if widgetFrames[widget] != $0 { widgetFrames[widget] = $0 }
+                }
+        } else {
+            block
+        }
+    }
+
+    private func workspaceBlock(_ widget: WorkspaceWidget, width: CGFloat, timelineHeight: CGFloat, compact: Bool) -> some View {
         VStack(spacing: Space.xs) {
             if editingWorkspace { widgetControls(widget) }
-            widgetContent(widget, width: width, height: height, compact: compact)
+            widgetContent(widget, width: width, timelineHeight: timelineHeight, compact: compact)
             if editingWorkspace && (widget == .timeline || widget == .note) {
-                let defaultHeight = widget == .timeline ? timelineHeight(height) : 220
+                let defaultHeight = widget == .timeline ? timelineHeight : 220
                 ResizeHandle(value: widgetHeight(widget, defaultHeight: defaultHeight),
                              current: layout.heights[widget.rawValue] ?? defaultHeight,
                              range: 180...900, dimension: .height, reset: 0,
@@ -317,8 +365,8 @@ struct DashboardView: View {
         .animation(Motion.move, value: draggedWidget)
     }
 
-    private func timelineHeight(_ height: CGFloat) -> Double {
-        let otherRows = layout.rows(wide: widgetColumnWidth >= 580).filter { !$0.contains(.timeline) }
+    private func timelineHeight(_ height: CGFloat, rows: [[WorkspaceWidget]]) -> Double {
+        let otherRows = rows.filter { !$0.contains(.timeline) }
         let occupied = otherRows.reduce(0.0) { total, row in
             total + (row.compactMap { widgetHeights[$0] }.max() ?? 100) + MainView.gap
         }
@@ -391,7 +439,7 @@ struct DashboardView: View {
         withAnimation(Motion.move) { layout.order.swapAt(index, index + step) }
     }
 
-    @ViewBuilder private func widgetContent(_ widget: WorkspaceWidget, width: CGFloat, height: CGFloat, compact: Bool) -> some View {
+    @ViewBuilder private func widgetContent(_ widget: WorkspaceWidget, width: CGFloat, timelineHeight: CGFloat, compact: Bool) -> some View {
         switch widget {
         case .counters:
             VStack(spacing: Space.xs) {
@@ -407,7 +455,7 @@ struct DashboardView: View {
         case .meeting: nearestMeeting
         case .timeline:
             DayCalendarPanel(embedded: true)
-                .frame(height: min(900, max(180, layout.heights[widget.rawValue] ?? timelineHeight(height))))
+                .frame(height: min(900, max(180, layout.heights[widget.rawValue] ?? timelineHeight)))
                 .tourSpot(.timeline)
         case .reminders: remindersPanel(compact: compact)
         case .mail: mailWidget
@@ -432,11 +480,11 @@ struct DashboardView: View {
                     ForEach(filters) { Text($0.title).tag(Optional($0.id)) }
                 }
             }
-            Text(filter?.title ?? String(localized: "Все непрочитанные")).font(.caption).foregroundStyle(.secondary)
+            Text(filter?.title ?? String(localized: "Все непрочитанные")).font(.caption).foregroundStyle(Palette.secondaryText)
             ForEach(items.prefix(4)) { item in
                 ItemRow(item: item, onSelect: { model.assistantOpen = false })
             }
-            if items.isEmpty { Text("Нет писем по фильтру").foregroundStyle(.secondary) }
+            if items.isEmpty { Text("Нет писем по фильтру").foregroundStyle(Palette.secondaryText) }
         }.padding(Space.lg)
     }
 
@@ -450,11 +498,7 @@ struct DashboardView: View {
                 Spacer(minLength: 0)
                 Tag(text: String(calls.count), tint: .secondary, style: .neutral, size: .compact)
                 Button("Все") {
-                    model.closeDashboardList()
-                    model.assistantOpen = false
-                    model.phoneOpen = false
-                    model.dayCalendarOpen = false
-                    widgetCallsOpen = true
+                    model.openDashboardMissedCalls(days: days)
                 }
             }
             if editingWorkspace {
@@ -464,21 +508,21 @@ struct DashboardView: View {
                     Text("За 30 дней").tag(30)
                 }
             }
-            Text(filter.periodTitle).font(.caption).foregroundStyle(.secondary)
+            Text(filter.periodTitle).font(.caption).foregroundStyle(Palette.secondaryText)
             ForEach(calls.prefix(4)) { call in
                 Button {
                     model.phoneOpen = true
                     phone.dialed = call.number
                 } label: {
                     HStack {
-                        Image(systemName: "phone.arrow.down.left").foregroundStyle(Palette.danger)
+                        Image(systemName: "phone.arrow.down.left").foregroundStyle(Palette.dangerText)
                         Text(phone.book.displayName(for: call.number, fallback: call.name)).lineLimit(1)
                         Spacer(minLength: 0)
-                        Text(Format.time(call.start)).font(.caption).foregroundStyle(.secondary)
+                        Text(Format.time(call.start)).font(.caption).foregroundStyle(Palette.secondaryText)
                     }
                 }.buttonStyle(.plain)
             }
-            if calls.isEmpty { Text("Нет пропущенных звонков").foregroundStyle(.secondary) }
+            if calls.isEmpty { Text("Нет пропущенных звонков").foregroundStyle(Palette.secondaryText) }
         }.padding(Space.lg)
     }
 
@@ -495,7 +539,7 @@ struct DashboardView: View {
         HStack(spacing: Space.lg) {
             HomeScreenSwitcher()
             if !model.createActionsExpanded {
-                Text(Format.dayTitle(model.now)).foregroundStyle(.secondary).font(.callout).lineLimit(1)
+                Text(Format.dayTitle(model.now)).foregroundStyle(Palette.secondaryText).font(.callout).lineLimit(1)
             }
             Spacer(minLength: Space.xs)
             Button { editingWorkspace.toggle() } label: {
@@ -536,8 +580,8 @@ struct DashboardView: View {
     private func card(_ filter: DashboardFilter, compact: Bool) -> some View {
         let selected = model.dashboardListOpen && !model.dashboardAllUnread && model.relatedTarget == nil && model.dashboardFilter?.id == filter.id
         let count = filter.isPhone ? calls(for: filter).count : model.dashboardItems(for: filter).count
-        let failed = !filter.isPhone && (filter.folderID.map { model.dashboardFolderErrors.contains($0) } ?? false)
-        let pending = !filter.isPhone && (filter.folderID.map { model.dashboardFolderItems[$0] == nil } ?? model.isAwaitingFirstMail)
+        let failed = !filter.isPhone && (filter.folderID.map { model.dashboardFolderErrors.contains($0) } ?? (model.dashboardNeedsHistory(filter) && model.dashboardHistoryError))
+        let pending = !filter.isPhone && (filter.folderID.map { model.dashboardFolderItems[$0] == nil } ?? (model.isAwaitingFirstMail || (model.dashboardNeedsHistory(filter) && model.dashboardFolderLoading)))
         return Button {
             model.openDashboardFilter(filter.id)
         } label: {
@@ -552,7 +596,7 @@ struct DashboardView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .layoutPriority(1)
                     Spacer(minLength: Space.xxs)
-                    if failed { Image(systemName: "exclamationmark.triangle").foregroundStyle(Palette.warning) }
+                    if failed { Image(systemName: "exclamationmark.triangle").foregroundStyle(Palette.warningText) }
                     Text(pending ? "—" : String(count))
                         .font(.system(compact ? .headline : .title2, design: .rounded).weight(.semibold))
                         .monospacedDigit()
@@ -561,17 +605,17 @@ struct DashboardView: View {
                 if !compact {
                     Text(filter.ruleTitle)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                         .lineLimit(1)
-                    Text(filter.conditions == [.snoozed] ? cardScope(filter) : cardScope(filter) + " · " + filter.periodTitle)
-                        .lineLimit(1)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
                 }
+                Text(filter.conditions == [.snoozed] ? cardScope(filter) : cardScope(filter) + " · " + filter.periodTitle)
+                    .lineLimit(1)
+                    .font(.caption)
+                    .foregroundStyle(Palette.secondaryText)
             }
             .padding(compact ? Space.xs : Space.md)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(minHeight: compact ? 34 : 76)
+            .frame(minHeight: compact ? 44 : 76)
             .overlay(alignment: .leading) {
                 if selected { Capsule().fill(Color.accentColor).frame(width: 3).padding(.vertical, Space.sm).allowsHitTesting(false) }
             }
@@ -616,22 +660,25 @@ struct DashboardView: View {
     private var letters: some View {
         VStack(alignment: .leading, spacing: Space.md) {
             HStack {
-                Button { model.closeDashboardList() } label: { Image(systemName: "chevron.left") }
-                    .labelHelp(String(localized: "Дашборд"))
+                Button {
+                    if model.relatedTarget != nil { model.exitRelated() }
+                    else { model.closeDashboardList() }
+                } label: { Image(systemName: "chevron.left") }
+                    .labelHelp(model.relatedTarget == nil ? String(localized: "Дашборд") : String(localized: "Назад"))
                 VStack(alignment: .leading, spacing: Space.xxs) {
                     Text(model.dashboardListTitle)
                         .font(.title3.weight(.semibold))
                     if model.dashboardAllUnread && model.relatedTarget == nil {
-                        Text("Все синхронизированные входящие").font(.caption).foregroundStyle(.secondary)
+                        Text("Все синхронизированные входящие").font(.caption).foregroundStyle(Palette.secondaryText)
                     } else if model.relatedTarget == nil, let filter = model.dashboardFilter {
-                        Text(filter.detailTitle)
+                        Text(filter.periodTitle + " · " + filter.detailTitle)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.secondaryText)
                             .lineLimit(2)
                     }
                 }
                 Spacer(minLength: Space.xs)
-                if model.relatedTarget == nil, let filter = model.dashboardFilter {
+                if model.relatedTarget == nil, model.dashboardWidgetCallFilter == nil, let filter = model.dashboardFilter {
                     Button("Настроить") { editing = filter }
                 }
                 if model.relatedTarget == nil {
@@ -645,9 +692,9 @@ struct DashboardView: View {
                 RelatedFilterBar(showTitle: false)
                 mailList
             } else {
-                TextField("Поиск", text: $model.dashboardSearch)
-                    .textFieldStyle(GlassTextFieldStyle())
-                    .focused($focusSearch)
+                ListSearchField(text: $model.dashboardSearch, focus: $focusSearch)
+                    .onAppear { if model.consumeSearchFocusRequest() { focusSearch = true } }
+                    .onChange(of: model.searchFocusRequest) { if model.consumeSearchFocusRequest() { focusSearch = true } }
                 if let filter = model.dashboardFilter, filter.isPhone {
                     phoneList(filter)
                 } else {
@@ -663,15 +710,15 @@ struct DashboardView: View {
         if model.relatedTarget == nil, let folder = model.dashboardFilter?.folderID {
             if model.dashboardFolderErrors.contains(folder) {
                 Label("Папка не обновилась", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(Palette.warning)
+                    .foregroundStyle(Palette.warningText)
             } else if model.dashboardFolderLoading {
                 ProgressView().controlSize(.small)
             }
         }
         let items = model.dashboardVisibleItems
         if items.isEmpty {
-            EmptyState(symbol: "tray", text: String(localized: "Нет писем по фильтру"),
-                       loading: model.dashboardFolderLoading || model.isAwaitingFirstMail)
+            EmptyState(symbol: "tray", text: model.dashboardSearch.isEmpty ? String(localized: "Нет писем по фильтру") : String(localized: "Ничего не найдено"),
+                       loading: model.relatedLoading || (model.relatedTarget == nil && (model.dashboardFolderLoading || model.isAwaitingFirstMail)))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollViewReader { proxy in
@@ -691,7 +738,7 @@ struct DashboardView: View {
             }
         }
         if model.relatedTarget == nil {
-            Text("Писем: \(items.count)").font(.caption).foregroundStyle(.secondary)
+            Text("Писем: \(items.count)").font(.caption).foregroundStyle(Palette.secondaryText)
         }
     }
 
@@ -703,7 +750,7 @@ struct DashboardView: View {
         }
         let shown = model.dashboardAscending ? Array(matching.reversed()) : matching
         if shown.isEmpty {
-            EmptyState(symbol: "phone.arrow.down.left", text: String(localized: "Пропущенных нет"))
+            EmptyState(symbol: "phone.arrow.down.left", text: query.isEmpty ? String(localized: "Пропущенных нет") : String(localized: "Ничего не найдено"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
@@ -712,16 +759,16 @@ struct DashboardView: View {
                         let name = phone.book.displayName(for: call.number, fallback: call.name)
                         HStack(spacing: Space.md) {
                             Image(systemName: "phone.arrow.down.left")
-                                .foregroundStyle(Palette.danger)
+                                .foregroundStyle(Palette.dangerText)
                             VStack(alignment: .leading, spacing: Space.xxs) {
                                 Text(name).font(.callout.weight(.semibold))
                                 if name != call.number {
-                                    Text(call.number).font(.caption).foregroundStyle(.secondary)
+                                    Text(call.number).font(.caption).foregroundStyle(Palette.secondaryText)
                                 }
                             }
                             Spacer()
                             Text(PhoneFormat.when(call.start, now: model.now))
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(Palette.secondaryText)
                             Button {
                                 phone.dialed = call.number
                                 model.phoneOpen = true
@@ -737,7 +784,7 @@ struct DashboardView: View {
                 }
             }
         }
-        Text("Звонков: \(shown.count)").font(.caption).foregroundStyle(.secondary)
+        Text("Звонков: \(shown.count)").font(.caption).foregroundStyle(Palette.secondaryText)
     }
 
     @ViewBuilder private var right: some View {
@@ -753,23 +800,6 @@ struct DashboardView: View {
         } else if model.dashboardListOpen && !model.inspectorHasContent {
             letters
                 .frame(maxHeight: .infinity, alignment: .topLeading)
-        } else if widgetCallsOpen && !model.inspectorHasContent {
-            let filter = DashboardFilter(name: "", condition: .missedCalls, days: layout.callDays ?? 7)
-            VStack(alignment: .leading, spacing: Space.md) {
-                HStack {
-                    Button { widgetCallsOpen = false } label: { Image(systemName: "chevron.left") }
-                        .labelHelp(String(localized: "Сводка дня"))
-                    VStack(alignment: .leading) {
-                        Text("Пропущенные звонки").font(.title3.weight(.semibold))
-                        Text(filter.periodTitle).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                }
-                TextField("Поиск", text: $model.dashboardSearch).textFieldStyle(GlassTextFieldStyle())
-                phoneList(filter)
-            }
-            .padding(Space.xxl)
-            .background(Panel())
         } else {
             InspectorView()
                 .clipShape(RoundedRectangle(cornerRadius: Panel.radius))
@@ -787,13 +817,13 @@ struct DashboardView: View {
                 Button { model.assistantOpen = false; model.selectedID = next.id } label: {
                     Text(next.title).font(.title3.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
                 }.buttonStyle(.plain)
-                Text(Format.range(next.time, next.end) + " · " + meetingCountdown(next)).foregroundStyle(.secondary)
+                Text(Format.range(next.time, next.end) + " · " + meetingCountdown(next)).foregroundStyle(Palette.secondaryText)
                 if let link = next.event?.link {
                     Button { if !model.options.demo { MeetingOpener.open(link) } } label: {
                         Label("Подключиться", systemImage: "video").frame(maxWidth: .infinity)
                     }.modifier(MeetingJoinStyle(imminent: next.time.timeIntervalSince(model.now) <= 600))
                 }
-            } else { Text("Встреч больше нет").foregroundStyle(.secondary) }
+            } else { Text("Встреч больше нет").foregroundStyle(Palette.secondaryText) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Space.xxl)
@@ -818,7 +848,7 @@ struct DashboardView: View {
                 }
             }
             if reminders.isEmpty {
-                Text("Нет напоминаний").foregroundStyle(.secondary)
+                Text("Нет напоминаний").foregroundStyle(Palette.secondaryText)
             } else {
                 ForEach(reminders.prefix(showAllReminders ? reminders.count : limit)) { reminder in
                     agendaRow(reminder, compact: compact)
@@ -843,7 +873,7 @@ struct DashboardView: View {
             HStack(spacing: Space.md) {
                 if !compact {
                     Text(item.isAllDay ? String(localized: "Весь день") : Format.time(item.time))
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .font(.caption.monospacedDigit()).foregroundStyle(Palette.secondaryText)
                         .frame(width: 72, alignment: .leading)
                 }
                 RoundedRectangle(cornerRadius: Radius.xs)
@@ -851,10 +881,10 @@ struct DashboardView: View {
                     .frame(width: Space.xs, height: 22)
                 VStack(alignment: .leading, spacing: Space.xxs) {
                     Text(item.title).font(.callout.weight(.medium)).lineLimit(2)
-                    if compact { Text(item.isAllDay ? String(localized: "Весь день") : Format.time(item.time)).font(.caption).foregroundStyle(.secondary) }
+                    if compact { Text(item.isAllDay ? String(localized: "Весь день") : Format.time(item.time)).font(.caption).foregroundStyle(Palette.secondaryText) }
                 }
                 Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").foregroundStyle(Palette.secondaryText)
             }
             .padding(.vertical, Space.xxs)
             .contentShape(Rectangle())
@@ -919,7 +949,7 @@ private struct DashboardFilterEditor: View {
                 VStack(alignment: .leading, spacing: Space.xs) {
                     Text("Настройка фильтра").font(.title2.weight(.semibold))
                     Text("Выберите одно или несколько условий для счётчика.")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.callout).foregroundStyle(Palette.secondaryText)
                 }
                 Spacer()
                 CapsulePicker("Источник", selection: phoneSource, values: [false, true]) { value in
@@ -953,7 +983,7 @@ private struct DashboardFilterEditor: View {
                                 Label(DashboardFilter.Condition.missedCalls.title, systemImage: DashboardFilter.Condition.missedCalls.symbol)
                                     .font(.headline)
                                 Text(DashboardFilter.Condition.missedCalls.explanation)
-                                    .font(.callout).foregroundStyle(.secondary)
+                                    .font(.callout).foregroundStyle(Palette.secondaryText)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(Space.xl)
@@ -961,7 +991,7 @@ private struct DashboardFilterEditor: View {
                         } else {
                             if conflictingConditions {
                                 Label("Условия исключают друг друга. Выберите любое условие или измените выбор.", systemImage: "exclamationmark.triangle")
-                                    .font(.callout).foregroundStyle(Palette.warning)
+                                    .font(.callout).foregroundStyle(Palette.warningText)
                             }
                             if filter.conditions.count > 1 {
                                 CapsulePicker("Совпадение", selection: Binding(get: { filter.matchAny ?? false }, set: { filter.matchAny = $0 }), values: [false, true]) { value in
@@ -972,14 +1002,14 @@ private struct DashboardFilterEditor: View {
                                 }
                             }
                             ForEach(conditionGroups, id: \.title) { group in
-                                Text(group.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                Text(group.title).font(.caption.weight(.semibold)).foregroundStyle(Palette.secondaryText)
                                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: Space.sm) {
                                     ForEach(group.conditions, id: \.self) { condition in conditionRow(condition) }
                                 }
                             }
                             if filter.conditions == [.all] {
                                 Text("Без условий показываются все письма выбранной папки.")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(Palette.secondaryText)
                             }
                         }
                     }
@@ -1007,7 +1037,7 @@ private struct DashboardFilterEditor: View {
                                         text: $senderText, placeholder: String(localized: "имя или адрес"),
                                         preferredSuggestions: (previewItems ?? []).compactMap { $0.mail?.from })
                             if unresolvedSender {
-                                Text("Выберите отправителя из списка").font(.caption).foregroundStyle(.secondary)
+                                Text("Выберите отправителя из списка").font(.caption).foregroundStyle(Palette.secondaryText)
                             }
                             DisclosureGroup(isExpanded: $scopeExpanded) {
                                 VStack(alignment: .leading, spacing: Space.md) {
@@ -1029,7 +1059,7 @@ private struct DashboardFilterEditor: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: Space.xxs) {
                                     Text("Ящик и папка").font(.callout.weight(.medium))
-                                    Text(scopeTitle).font(.caption).foregroundStyle(.secondary)
+                                    Text(scopeTitle).font(.caption).foregroundStyle(Palette.secondaryText)
                                 }
                             }
                         }
@@ -1054,7 +1084,7 @@ private struct DashboardFilterEditor: View {
                 VStack(alignment: .leading, spacing: Space.xxs) {
                     Text(filter.title).font(.headline)
                     Text(filter.ruleTitle + " · " + filter.periodTitle + (filter.isPhone ? "" : " · " + scopeTitle))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(Palette.secondaryText)
                         .lineLimit(2)
                 }
                 Spacer()
@@ -1129,7 +1159,7 @@ private struct DashboardFilterEditor: View {
                         .lineLimit(2)
                     Text(condition.explanation)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -1160,7 +1190,7 @@ private struct DashboardFilterEditor: View {
                     }
                 }
                 Text("Метки задаются вручную, правилами или ИИ, если он включён.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Palette.secondaryText)
                 GlassPicker("Значок и цвет", selection: $filter.cardAppearance) {
                     Text("По условию").tag(DashboardFilter.Condition?.none)
                     ForEach(DashboardFilter.Condition.allCases.filter { $0 != .missedCalls }, id: \.self) { condition in
@@ -1194,7 +1224,7 @@ private struct DashboardFilterEditor: View {
                 .font(.callout.weight(.semibold))
         } else if previewFailed {
             Label("Предпросмотр недоступен", systemImage: "exclamationmark.triangle")
-                .font(.caption).foregroundStyle(Palette.warning)
+                .font(.caption).foregroundStyle(Palette.warningText)
         } else {
             ProgressView().controlSize(.small)
         }

@@ -55,7 +55,7 @@ struct RecurrenceEditor: View {
                 Label("Повтор задан в Outlook сложным правилом — здесь он не меняется, остальное можно править",
                       systemImage: "repeat")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 HStack {
@@ -76,7 +76,7 @@ struct RecurrenceEditor: View {
                     if let rule, preset == .custom || rule.end != .never {
                         Text(rule.summary(start: start))
                             .font(.callout)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.secondaryText)
                             .lineLimit(1)
                     }
                 }
@@ -152,7 +152,7 @@ struct RecurrenceEditor: View {
 
     private var endEditor: some View {
         HStack(spacing: Space.md) {
-            Text("Окончание").foregroundStyle(.secondary)
+            Text("Окончание").foregroundStyle(Palette.secondaryText)
             GlassPicker("", selection: endKind) {
                 Text("никогда").tag(EndKind.never)
                 Text("в день").tag(EndKind.date)

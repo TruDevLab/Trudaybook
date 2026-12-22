@@ -24,6 +24,7 @@ public actor EWSMailProvider: AccountMailProvider {
     private var client: EWSClient?
     /// С какого дня письма лежат в кэше.
     private var syncedSince: Date
+    private var dashboardHistorySync: (from: Date, at: Date)?
     private var headers: [String: ParsedMessage] = [:]
     private var folderList: [MailFolder] = []
     private var foldersLoadedAt = Date.distantPast
@@ -252,6 +253,18 @@ public actor EWSMailProvider: AccountMailProvider {
             // Листнули в прошлое дальше кэша — дозагружаем с этого дня.
             syncedSince = Calendar.current.startOfDay(for: from)
             try? await sync(Self.inbox, since: syncedSince)
+        }
+        return cache.messages(mailbox: Self.inbox, account: account.id, from: from, to: to).map(item)
+    }
+
+    public func dashboardMessages(from: Date, to: Date) async throws -> [TimelineItem] {
+        if from < syncedSince {
+            let start = Calendar.current.startOfDay(for: from)
+            if dashboardHistorySync.map({ $0.from <= start && Date().timeIntervalSince($0.at) < 300 }) != true {
+                try Task.checkCancellation()
+                try await sync(Self.inbox, since: start)
+                dashboardHistorySync = (start, Date())
+            }
         }
         return cache.messages(mailbox: Self.inbox, account: account.id, from: from, to: to).map(item)
     }

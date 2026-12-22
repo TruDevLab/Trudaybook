@@ -28,10 +28,12 @@ struct MailSectionView: View {
         } content: {
             GeometryReader { geometry in
                 let width = geometry.size.width
-                let minColumns = Double(foldersHidden ? 38 : 150) + 260 + 320 + MainView.gap * 2
+                let autoHideFolders = width < 940 && !foldersHidden
+                let rail = foldersHidden || autoHideFolders
+                let minColumns = Double(rail ? 44 : 150) + 260 + 320 + MainView.gap * 2
                 if width < minColumns {
                     HStack(spacing: MainView.gap) {
-                        folderToggleCompact.glassBar().frame(width: 38).frame(maxHeight: .infinity, alignment: .top)
+                        folderToggleCompact.glassBar().frame(width: 44).frame(maxHeight: .infinity, alignment: .top)
                         if compactFolders {
                             MailFolderTree(onHide: { compactFolders = false }, onSelect: { compactFolders = false })
                         } else if model.inspectorHasContent {
@@ -47,13 +49,27 @@ struct MailSectionView: View {
                 } else {
                     let folderLimit = max(150, min(320, width - 260 - 320 - MainView.gap * 2))
                     let folderWidth = min(max(preferredFolderWidth > 0 ? preferredFolderWidth : width < 950 ? 180 : Self.foldersWidth, 150), folderLimit)
-                    let free = width - (foldersHidden ? 38 : folderWidth) - MainView.gap * 2
+                    let free = width - (rail ? 44 : folderWidth) - MainView.gap * 2
                     let listLimit = max(260, free - 320)
                     let requested = preferredListWidth > 0 ? preferredListWidth : max(320, free * 0.43)
-                    let list = min(max(requested, 260), listLimit)
+                    let idealList = min(max(requested, 260), listLimit)
+                    // AppKit измеряет высоту всех строк при изменении ширины таблицы.
+                    // При автоподборе ширины обновляем её небольшими шагами;
+                    // правая область чтения занимает текущий остаток без задержки.
+                    let list = preferredListWidth > 0 && preferredListWidth <= listLimit
+                        ? idealList : max(260, (idealList / 16).rounded(.down) * 16)
                     HStack(spacing: 0) {
-                        if foldersHidden {
-                            folderToggle.glassBar().frame(width: 38).frame(maxHeight: .infinity, alignment: .top)
+                        if rail {
+                            BarIconButton(symbol: "sidebar.left", help: String(localized: "Показать папки")) {
+                                if width < 940 { compactFolders.toggle() }
+                                else { withAnimation(Motion.move) { foldersHidden = false } }
+                            }
+                            .glassBar()
+                            .popover(isPresented: $compactFolders) {
+                                MailFolderTree(onHide: { compactFolders = false }, onSelect: { compactFolders = false })
+                                    .frame(width: 260, height: 480)
+                            }
+                            .frame(width: 44).frame(maxHeight: .infinity, alignment: .top)
                             Color.clear.frame(width: MainView.gap)
                         } else {
                             MailFolderTree(onHide: { withAnimation(Motion.move) { foldersHidden = true } })
@@ -194,7 +210,7 @@ private struct MailFolderTree: View {
                         if let name = group.name {
                             Text(verbatim: name)
                                 .font(.app(.label, weight: .semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Palette.secondaryText)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .padding(.horizontal, Space.sm)
@@ -269,7 +285,7 @@ private struct FolderRow: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                     .labelHelp(expanded ? String(localized: "Свернуть") : String(localized: "Развернуть"))
                 } else {
                     Color.clear.frame(width: 14, height: 14)

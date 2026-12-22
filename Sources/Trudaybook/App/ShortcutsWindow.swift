@@ -131,7 +131,7 @@ private struct ShortcutsView: View {
                             HStack(alignment: .firstTextBaseline, spacing: Space.md) {
                                 Text(row.keys)
                                     .font(.body.monospaced())
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Palette.secondaryText)
                                     .frame(width: 72, alignment: .trailing)
                                 Text(row.title)
                                 Spacer(minLength: 0)

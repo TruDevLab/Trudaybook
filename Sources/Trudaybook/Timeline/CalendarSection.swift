@@ -17,29 +17,25 @@ struct CalendarSectionView: View {
             CalendarNavigator()
             CalendarTools(calendarsOpen: $calendarsOpen)
         } content: {
-            HStack(spacing: MainView.gap) {
-                ZStack {
-                    switch model.calendarSpan {
-                    case .year: YearGridView().transition(.opacity)
-                    case .month: MonthGridView().transition(.opacity)
-                    case .week: WeekView().transition(.opacity)
-                    case .day: VerticalTimelineView(showsMail: false).transition(.opacity)
+            GeometryReader { geometry in
+                let sideOpen = calendarsOpen || model.inspectorHasContent
+                let compact = sideOpen && geometry.size.width < 630
+                if compact {
+                    if calendarsOpen {
+                        CalendarListPanel { calendarsOpen = false }
+                    } else {
+                        inspector
                     }
-                }
-                // Нижняя капсула плавает над сеткой, запас прокрутки позволяет
-                // вывести выбранное событие целиком из-под неё.
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .tourSpot(.calendar)
-                if calendarsOpen {
-                    CalendarListPanel { calendarsOpen = false }
-                        .frame(width: Self.calendarsWidth)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                } else if model.inspectorHasContent {
-                    InspectorView()
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .clipShape(RoundedRectangle(cornerRadius: Panel.radius, style: .continuous))
-                        .frame(width: Self.inspectorWidth)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                } else {
+                    HStack(spacing: MainView.gap) {
+                        calendarGrid
+                        if calendarsOpen {
+                            CalendarListPanel { calendarsOpen = false }
+                                .frame(width: min(Self.calendarsWidth, geometry.size.width * 0.42))
+                        } else if model.inspectorHasContent {
+                            inspector.frame(width: min(Self.inspectorWidth, max(320, geometry.size.width * 0.46)))
+                        }
+                    }
                 }
             }
             .animation(Motion.move, value: model.inspectorHasContent)
@@ -56,18 +52,38 @@ struct CalendarSectionView: View {
         }
     }
 
+    private var calendarGrid: some View {
+        ZStack {
+            switch model.calendarSpan {
+            case .year: YearGridView().transition(.opacity)
+            case .month: MonthGridView().transition(.opacity)
+            case .week: WeekView().transition(.opacity)
+            case .day: VerticalTimelineView(showsMail: false).transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .tourSpot(.calendar)
+    }
+
+    private var inspector: some View {
+        InspectorView()
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .clipShape(RoundedRectangle(cornerRadius: Panel.radius, style: .continuous))
+            .transition(.move(edge: .trailing).combined(with: .opacity))
+    }
+
     private var capsule: SectionCapsule {
         let span = model.calendarSpan
-        func item(_ value: AppModel.CalendarSpan, _ title: String, _ help: String) -> CapsuleItem {
-            CapsuleItem(id: value.rawValue, title: title, selected: span == value, help: help) {
+        func item(_ value: AppModel.CalendarSpan, _ title: String, _ symbol: String?, _ help: String) -> CapsuleItem {
+            CapsuleItem(id: value.rawValue, title: title, symbol: symbol, selected: span == value, help: help) {
                 model.showCalendar(value)
             }
         }
         return SectionCapsule(
-            leading: [item(.year, String(localized: "Год"), String(localized: "Весь год")),
-                      item(.month, String(localized: "Месяц"), String(localized: "Месяц со встречами"))],
-            trailing: [item(.week, String(localized: "Неделя"), String(localized: "Неделя по часам")),
-                       item(.day, String(localized: "День"), String(localized: "День по часам"))]
+            leading: [item(.year, String(localized: "Год"), nil, String(localized: "Весь год")),
+                      item(.month, String(localized: "Месяц"), nil, String(localized: "Месяц со встречами"))],
+            trailing: [item(.week, String(localized: "Неделя"), "calendar.day.timeline.left", String(localized: "Неделя по часам")),
+                       item(.day, String(localized: "День"), "calendar.day.timeline.leading", String(localized: "День по часам"))]
         )
     }
 
@@ -335,7 +351,7 @@ private struct MonthDayCell: View {
             if items.count > shown {
                 Text("ещё \(items.count - shown)")
                     .font(.app(.small, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                     .padding(.leading, Space.xs)
             }
             Spacer(minLength: 0)

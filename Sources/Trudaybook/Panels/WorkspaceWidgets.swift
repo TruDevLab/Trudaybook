@@ -45,13 +45,14 @@ struct WorkspaceWidgetGallery: View {
                                 HStack {
                                     Text(widget.title).font(.headline).lineLimit(1)
                                     Spacer(minLength: 0)
-                                    if !available.contains(widget) { Image(systemName: "checkmark.circle.fill").foregroundStyle(.secondary) }
+                                    if !available.contains(widget) { Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.secondaryText) }
                                 }
                             }
                             .padding(Space.lg)
                             .background(RoundedRectangle(cornerRadius: Radius.lg).fill(Fill.faint))
                             .overlay(RoundedRectangle(cornerRadius: Radius.lg).strokeBorder(selection == widget ? Color.accentColor : Fill.stroke, lineWidth: selection == widget ? 2 : 1))
                         }.buttonStyle(.plain)
+                            .keyboardFocusRing()
                             .disabled(!available.contains(widget))
                             .accessibilityAddTraits(selection == widget ? .isSelected : [])
                     }
@@ -90,13 +91,13 @@ struct WorkspaceWidgetPreview: View {
             case .timeline:
                 ForEach(0..<3) { hour in
                     HStack {
-                        Text("\(10 + hour):00").font(.caption2).foregroundStyle(.secondary)
+                        Text("\(10 + hour):00").font(.caption2).foregroundStyle(Palette.secondaryText)
                         RoundedRectangle(cornerRadius: Radius.xs).fill(hour == 1 ? Fill.faint : Fill.accentSoft).frame(height: 17)
                     }
                 }
             case .meeting:
-                Text("Ближайшая встреча").font(.callout.weight(.semibold)).lineLimit(2)
-                Text(verbatim: "11:00–12:00").font(.caption).foregroundStyle(.secondary)
+                Text("Согласование встречи").font(.callout.weight(.semibold)).lineLimit(2)
+                Text(verbatim: "11:00–12:00").font(.caption).foregroundStyle(Palette.secondaryText)
                 Label("Подключиться", systemImage: "video").font(.caption).frame(maxWidth: .infinity).padding(Space.xs).background(Fill.accentSoft, in: Capsule())
             case .reminders:
                 previewRow(symbol: "circle", title: String(localized: "Подготовить отчёт"), detail: "11:00")
@@ -127,7 +128,7 @@ struct WorkspaceWidgetPreview: View {
             Image(systemName: symbol).foregroundStyle(Color.accentColor)
             Text(title).lineLimit(1)
             Spacer(minLength: 0)
-            Text(detail).foregroundStyle(.secondary).fixedSize()
+            Text(detail).foregroundStyle(Palette.secondaryText).fixedSize()
         }.font(.caption2).padding(.vertical, Space.xs)
     }
 

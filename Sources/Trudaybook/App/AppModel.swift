@@ -162,6 +162,9 @@ struct LaunchOptions {
     var clickProbe: String?
     /// `--key-probe "текст,esc,cmd+z"` — нажатия клавиш по очереди (`KeyProbe`).
     var keyProbe: String?
+    /// Повторяем изменение размеров тестового окна и замеряем время кадров.
+    var resizeProbe = false
+    var mailSwitchProbe = false
     /// Кнопка поиска для снимка: `--search-scope from|to|cc`.
     var searchScope: MailSearchQuery.Scope?
     /// `--section mail|calendar|home|notes|phone` — открытый раздел окна.
@@ -222,6 +225,8 @@ struct LaunchOptions {
             case "--drag-probe-inactive": options.dragProbeInactive = true
             case "--click-probe": options.clickProbe = iterator.next()
             case "--key-probe": options.keyProbe = iterator.next()
+            case "--resize-probe": options.resizeProbe = true
+            case "--mail-switch-probe": options.mailSwitchProbe = true
             case "--scroll-probe": options.scrollProbe = iterator.next()
             case "--search-scope": options.searchScope = iterator.next().flatMap(MailSearchQuery.Scope.init(rawValue:))
             case "--label-mail": options.labelMail = true
@@ -278,6 +283,9 @@ struct LaunchOptions {
 final class AppModel: ObservableObject {
     let notesSectionState = NotesSectionModel()
     @Published var createActionsExpanded = false
+    @Published var createFocusRequest = 0
+    /// При фокусе раскрытия стрелки и Return принадлежат панели создания.
+    var createKeyboardFocused = false
     @Published private(set) var day: Date
     @Published private(set) var dayItems: [TimelineItem] = []
     /// Сколько разобранных писем дня спрятано с таймлайна (`hideResolvedMail`):
@@ -298,19 +306,21 @@ final class AppModel: ObservableObject {
     @Published var selectedID: String? {
         didSet {
             guard selectedID != oldValue else { return }
+            if clickedSelectionID != selectedID { clickedSelectionID = nil }
             if showsDashboard, dashboardListOpen, oldValue == nil, let selectedID {
                 let order = visibleListItems.map(\.id)
                 dashboardReaderOrder = order.contains(selectedID) ? order : []
             }
             if selectedID == nil { dashboardReaderOrder = [] }
+            if detachedDashboardItem?.id != selectedID { detachedDashboardItem = nil; detachedDashboardInbox = false }
             if let selectedID { manualReadSuppression.remove(selectedID) }
             if selectedID != nil, phoneOpen { phoneOpen = false }
             // На домашней выбранное — в правой панели: календарь дня ей
             // уступает место, как телефон. В остальных разделах он остаётся.
             if selectedID != nil, section == .home, dayCalendarOpen { dayCalendarOpen = false }
-            multiSelection = []
+            if !multiSelection.isEmpty { multiSelection = [] }
             selectionAnchor = nil
-            draft = nil
+            if draft != nil { draft = nil }
             loadBody()
         }
     }
@@ -320,6 +330,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var multiSelection: Set<String> = []
     /// От какой строки тянется выделение с ⇧; `nil` — от `selectedID`.
     private var selectionAnchor: String?
+    private var clickedSelectionID: String?
     /// Подвижный край выделения — его двигают ⇧↑ и ⇧↓.
     private var selectionEdge: String?
     @Published var mailReadMode = MailReadMode(rawValue: UserDefaults.standard.string(forKey: "mailReadMode") ?? "") ?? .selection {
@@ -364,11 +375,16 @@ final class AppModel: ObservableObject {
     /// шкала (день или неделя) по своей высоте.
     @Published private(set) var hourWidthFloor: Double = TimelineScale.minHourWidth
 
-    func setHourWidthFloor(_ floor: Double) {
-        let value = min(max(floor, TimelineScale.minHourWidth), TimelineScale.maxHourWidth)
-        guard abs(value - hourWidthFloor) > 0.5 else { return }
-        hourWidthFloor = value
-        if hourWidth < value { hourWidth = value }
+    func updateTimelineViewport(height: Double) {
+        guard height > 0 else { return }
+        let floor = min(max(height / 12, TimelineScale.minHourWidth), TimelineScale.maxHourWidth)
+        if abs(floor - hourWidthFloor) > 0.5 { hourWidthFloor = floor }
+        if zoomedByHand {
+            if hourWidth < hourWidthFloor { hourWidth = hourWidthFloor }
+            timelineViewport = height
+        } else {
+            fitTimeline(height: height)
+        }
     }
     /// Рабочий день — светлый участок шкалы; остальное чуть темнее.
     @Published var workStart = AppModel.storedInt("workDayStart", default: 8) {
@@ -401,6 +417,7 @@ final class AppModel: ObservableObject {
                 clearRelated()
                 dashboardListOpen = false
                 dashboardAllUnread = false
+                dashboardWidgetCallFilter = nil
                 dashboardSearch = ""
             }
         }
@@ -420,6 +437,7 @@ final class AppModel: ObservableObject {
     @Published var dashboardSelectedFilter: UUID?
     @Published var dashboardListOpen = false
     @Published private(set) var dashboardAllUnread = false
+    @Published private(set) var dashboardWidgetCallFilter: DashboardFilter?
     private var dashboardReaderOrder: [String] = []
     @Published var dashboardSearch = "" {
         didSet { if dashboardSearch != oldValue { collapsedSearchThreads.removeAll() } }
@@ -429,9 +447,16 @@ final class AppModel: ObservableObject {
     @Published private(set) var dashboardFolderErrors: Set<String> = []
     @Published private(set) var dashboardFolderLoading = false
     private var dashboardLoadGeneration = 0
+    private var dashboardLoadTask: Task<Void, Never>?
+    @Published private(set) var dashboardHistoryError = false
+    private var dashboardInboxHistory: [TimelineItem] = []
+    private var loadedMailFrom: Date?
+    private var detachedDashboardItem: TimelineItem?
+    private var detachedDashboardInbox = false
 
     var dashboardFilter: DashboardFilter? {
         guard !dashboardAllUnread else { return nil }
+        if let dashboardWidgetCallFilter { return dashboardWidgetCallFilter }
         return dashboardFilters.first { $0.id == dashboardSelectedFilter } ?? dashboardFilters.first
     }
 
@@ -458,18 +483,60 @@ final class AppModel: ObservableObject {
         selectedID = ids[index + step]
     }
 
+    /// Геометрия окна и выбор письма не меняют состав почтовых выборок.
+    /// Снимок зависимостей учитывает время, состояние, отметки и ящики.
+    private struct MailSelectionContext: Equatable {
+        let now: Date
+        let states: [String: LocalState]
+        let readFlags: [String: Bool]
+        let labels: [String: StoredLabel]
+        let priorities: [String: Priority]
+        let trashed: Set<String>
+        let archiving: Set<String>
+        let ownAddresses: Set<String>
+    }
+
+    private struct MailSelection {
+        let source: [TimelineItem]
+        let items: [TimelineItem]
+    }
+
+    private var mailSelectionContext: MailSelectionContext?
+    private var dashboardSelections: [DashboardFilter: MailSelection] = [:]
+    private var unreadSelection: MailSelection?
+
+    private func selectionContext() -> MailSelectionContext {
+        let context = MailSelectionContext(now: now, states: states, readFlags: pendingReadFlags, labels: labels,
+                                           priorities: priorities, trashed: trashed, archiving: archiving,
+                                           ownAddresses: mail.ownAddresses)
+        if mailSelectionContext != context {
+            mailSelectionContext = context
+            dashboardSelections.removeAll(keepingCapacity: true)
+            unreadSelection = nil
+        }
+        return context
+    }
+
     func dashboardItems(for filter: DashboardFilter) -> [TimelineItem] {
-        let source = filter.folderID.map { dashboardFolderItems[$0] ?? [] } ?? allMail
-        return dashboardItems(for: filter, source: source)
+        let source = filter.folderID.map { dashboardFolderItems[$0] ?? [] } ?? (dashboardInboxHistory.isEmpty ? allMail : allMail + dashboardInboxHistory)
+        _ = selectionContext()
+        if let cached = dashboardSelections[filter], cached.source == source { return cached.items }
+        let items = dashboardItems(for: filter, source: source)
+        // Настраиваемый фильтр может редактироваться многократно в течение одного такта.
+        dashboardSelections = dashboardSelections.filter { $0.key.id != filter.id }
+        dashboardSelections[filter] = MailSelection(source: source, items: items)
+        return items
     }
 
     func dashboardItems(for filter: DashboardFilter, source: [TimelineItem]) -> [TimelineItem] {
         guard !filter.isPhone else { return [] }
+        let ownAddresses = mail.ownAddresses
         var seen = Set<String>()
         return source.filter { item in
             guard item.mail != nil, !trashed.contains(item.id), !archiving.contains(item.id), seen.insert(item.id).inserted else { return false }
             return filter.matches(item, now: now, local: states[item.id], isRead: isRead(item),
-                                  ownAddresses: mail.ownAddresses, label: label(of: item), priority: priority(of: item))
+                                  ownAddresses: ownAddresses, label: filter.labelID == nil ? nil : label(of: item),
+                                  priority: priority(of: item))
         }.sorted { $0.time > $1.time }
     }
 
@@ -481,7 +548,7 @@ final class AppModel: ObservableObject {
         if let folder = filter.folderID {
             return try await mail.messages(inFolder: folder, from: from, to: to)
         }
-        let source = try await mail.messages(from: from, to: to)
+        let source = try await mail.dashboardMessages(from: from, to: to)
         // Отложенные могут оказаться старше выбранного периода.
         let known = allMail.filter { item in
             states[item.id]?.snoozedUntil.map { $0 > now } ?? false
@@ -498,34 +565,94 @@ final class AppModel: ObservableObject {
         return dashboardAscending ? Array(items.reversed()) : items
     }
 
-    /// Папки читаются один раз на обновление, даже если на них несколько карточек.
+    /// История для длинных фильтров существует только на открытом дашборде.
+    /// Общая почта, таймлайн, сводка и уведомления используют свой диапазон.
     func loadDashboardFolders() async {
+        guard showsDashboard, loadedMailFrom != nil else { return }
+        dashboardLoadTask?.cancel()
         dashboardLoadGeneration += 1
         let generation = dashboardLoadGeneration
-        let ids = Set(dashboardFilters.filter { !$0.isPhone }.compactMap(\.folderID))
-        dashboardFolderItems = dashboardFolderItems.filter { ids.contains($0.key) }
-        dashboardFolderErrors = dashboardFolderErrors.intersection(ids)
-        dashboardFolderLoading = !ids.isEmpty
-        defer { if generation == dashboardLoadGeneration { dashboardFolderLoading = false } }
-        for id in ids {
+        let task = Task<Void, Never> { [weak self] in
+            await self?.refreshDashboardData(generation: generation)
+        }
+        dashboardLoadTask = task
+        await task.value
+        if generation == dashboardLoadGeneration { dashboardLoadTask = nil }
+    }
+
+    private func refreshDashboardData(generation: Int) async {
+        guard showsDashboard, let loadedMailFrom, !Task.isCancelled else { return }
+        let filters = dashboardFilters.filter { !$0.isPhone }
+        let ids = Set(filters.compactMap(\.folderID))
+        let inboxDays = filters.filter { $0.folderID == nil }.map(\.days).max() ?? 0
+        let historyFrom = now.addingTimeInterval(-Double(inboxDays) * 86_400)
+        let needsHistory = historyFrom < loadedMailFrom
+        let oldFolders = dashboardFolderItems
+        let oldHistory = dashboardInboxHistory
+        var folders = oldFolders.filter { ids.contains($0.key) }
+        var errors = dashboardFolderErrors.intersection(ids)
+        var history = needsHistory ? oldHistory : []
+        var historyError = false
+        let loading = !ids.isEmpty || needsHistory
+        if dashboardFolderLoading != loading { dashboardFolderLoading = loading }
+        defer { if generation == dashboardLoadGeneration, dashboardFolderLoading { dashboardFolderLoading = false } }
+        if needsHistory {
             do {
-                let days = dashboardFilters.filter { $0.folderID == id }.map(\.days).max() ?? 7
-                let from = now.addingTimeInterval(-Double(days) * 86_400)
-                let items = try await mail.messages(inFolder: id, from: from, to: now.addingTimeInterval(60))
-                guard generation == dashboardLoadGeneration, !Task.isCancelled else { return }
-                dashboardFolderItems[id] = items
-                dashboardFolderErrors.remove(id)
-                recompute()
+                history = try await mail.dashboardMessages(from: historyFrom, to: loadedMailFrom)
             } catch {
-                guard generation == dashboardLoadGeneration, !Task.isCancelled else { return }
-                dashboardFolderErrors.insert(id)
+                // Недоступная история не мешает показывать уже известные письма.
+                historyError = true
             }
         }
-        recompute()
+        guard generation == dashboardLoadGeneration, showsDashboard, !Task.isCancelled else { return }
+        for id in ids {
+            do {
+                let days = filters.filter { $0.folderID == id }.map(\.days).max() ?? 7
+                let from = now.addingTimeInterval(-Double(days) * 86_400)
+                let items = try await mail.messages(inFolder: id, from: from, to: now.addingTimeInterval(60))
+                guard generation == dashboardLoadGeneration, showsDashboard, !Task.isCancelled else { return }
+                folders[id] = items
+                errors.remove(id)
+            } catch {
+                guard generation == dashboardLoadGeneration, showsDashboard, !Task.isCancelled else { return }
+                errors.insert(id)
+            }
+        }
+        if dashboardHistoryError != historyError { dashboardHistoryError = historyError }
+        if oldHistory != history { objectWillChange.send() }
+        if oldFolders != folders { dashboardFolderItems = folders }
+        if dashboardFolderErrors != errors { dashboardFolderErrors = errors }
+        if oldHistory != history { dashboardInboxHistory = history }
+        if oldFolders != folders || oldHistory != history {
+            // Индекс нужен для открытия карточки, глобальные списки от этих
+            // данных не меняются. Пересчёт сводки и виджетов здесь лишний.
+            rebuildItemIndex()
+        }
+    }
+
+    func deactivateDashboard() {
+        guard !showsDashboard else { return }
+        dashboardLoadGeneration += 1
+        dashboardLoadTask?.cancel()
+        dashboardLoadTask = nil
+        if dashboardHistoryError { dashboardHistoryError = false }
+        detachedDashboardItem = selectedItem
+        detachedDashboardInbox = dashboardInboxHistory.contains { $0.id == selectedID }
+        dashboardInboxHistory.removeAll()
+        dashboardAgendaItems.removeAll()
+        dashboardSelections.removeAll()
+        if !dashboardFolderItems.isEmpty { dashboardFolderItems = [:] }
+        if !dashboardFolderErrors.isEmpty { dashboardFolderErrors = [] }
+        if dashboardFolderLoading { dashboardFolderLoading = false }
+        rebuildItemIndex()
+    }
+
+    func dashboardNeedsHistory(_ filter: DashboardFilter) -> Bool {
+        guard !filter.isPhone, filter.folderID == nil, let loadedMailFrom else { return false }
+        return now.addingTimeInterval(-Double(filter.days) * 86_400) < loadedMailFrom
     }
 
     func updateDashboardFilters() async {
-        await reload()
         await loadDashboardFolders()
     }
 
@@ -1094,6 +1221,7 @@ final class AppModel: ObservableObject {
     @Published var searchText = "" {
         didSet {
             guard searchText != oldValue else { return }
+            if relatedTarget != nil { clearRelated() }
             collapsedSearchThreads.removeAll()
             searchResults = nil
             scheduleLiveSearch()
@@ -1152,7 +1280,13 @@ final class AppModel: ObservableObject {
         self.options = options
         if let section = options.section { self.section = section }
         if options.tour { dashboardHome = true }
-        if options.demo { dashboardFilters = DashboardDefaults.standard() }
+        if options.demo {
+            var filters = DashboardDefaults.standard()
+            if options.dashboardPreview == "history" {
+                filters.append(DashboardFilter(name: "", condition: .all, days: 90))
+            }
+            dashboardFilters = filters
+        }
         ai = LocalAI(demo: options.demo)
         phone = PhoneService(demo: options.demo)
         let offset = options.fixedNow.map { $0.timeIntervalSinceNow } ?? 0
@@ -1371,7 +1505,6 @@ final class AppModel: ObservableObject {
         Task { await refreshExchangeAddresses() }
         await reload()
         await loadFolders()
-        if showsDashboard { await loadDashboardFolders() }
         await loadBusyDays()
         let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -1418,11 +1551,11 @@ final class AppModel: ObservableObject {
         let span: [Date] = showsWeek ? weekDays : summaryDays(from: day)
         let spanStart = span.min()
         let spanEnd = span.max().flatMap { calendar.date(byAdding: .day, value: 1, to: $0) }
-        let dashboardFrom = now.addingTimeInterval(-Double(dashboardFilters.map(\.days).max() ?? 7) * 86_400)
-        let mailFrom = min(spanStart ?? day, mailCutoff, reopenedSince ?? mailCutoff, dashboardFrom)
+        let mailFrom = min(spanStart ?? day, mailCutoff, reopenedSince ?? mailCutoff)
         let mailTo = max(spanEnd ?? dayEnd, now.addingTimeInterval(60))
         do {
             allMail = try await mail.messages(from: mailFrom, to: mailTo)
+            loadedMailFrom = mailFrom
             clearFalseArchiveMarks()
             applyReopened()
             noticeNewMail()
@@ -1442,6 +1575,10 @@ final class AppModel: ObservableObject {
         events = decorate(events)
         recompute()
         calendarRevision += 1
+        if showsDashboard { await loadDashboardFolders() }
+        if options.demo, options.dashboardPreview == "history" {
+            DebugLog.write("проба изоляции: общая почта \(allMail.count), история дашборда \(dashboardInboxHistory.count), раздел \(section.rawValue)")
+        }
     }
 
     /// Письма, которые переносятся в архив прямо сейчас.
@@ -1475,25 +1612,36 @@ final class AppModel: ObservableObject {
         unresolved = (allMail + overdue)
             .filter { StatusRules.isUnresolved($0, local: states[$0.id], now: now, mailCutoff: mailCutoff) }
             .sorted { StatusRules.effectiveTime(of: $0, local: states[$0.id]) > StatusRules.effectiveTime(of: $1, local: states[$1.id]) }
-        // Письма из папок и найденное тоже открываются в правой панели.
-        let listed = folderItems + (searchResults ?? []) + liveMatches + relatedResults + dashboardAgendaItems + dayCalendarPanelItems + dashboardFolderItems.values.flatMap { $0 }
-        byID = Dictionary((allMail + events + weekItems + overdue + listed + monthItems).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        rebuildItemIndex()
         trunook.publishState()
         publishWidgets()
         refreshCancellations()
+    }
+
+    private func rebuildItemIndex() {
+        // Письма из папок и найденное тоже открываются в правой панели.
+        let retained = detachedDashboardItem.flatMap { $0.id == selectedID ? $0 : nil }.map { [$0] } ?? []
+        let listed = folderItems + (searchResults ?? []) + liveMatches + relatedResults + dayCalendarPanelItems + retained
+        let dashboardItems = showsDashboard ? dashboardAgendaItems + dashboardInboxHistory + dashboardFolderItems.values.flatMap { $0 } : []
+        byID = Dictionary((allMail + events + weekItems + overdue + listed + monthItems + dashboardItems).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Непрочитанные письма Входящих — число у раздела «Почта», в сводке дня,
     /// в виджете и в Trunook. От порога старых писем: кэш раньше него
     /// не загружен, и число скакало бы при листании таймлайна в прошлое.
     var inboxUnread: [TimelineItem] {
-        allMail.filter { item in
-            guard let info = item.mail, !info.movedAway, !isRead(item), !isMine(info.from) else { return false }
+        let context = selectionContext()
+        if let cached = unreadSelection, cached.source == allMail { return cached.items }
+        let items = allMail.filter { item in
+            guard let info = item.mail, !info.movedAway, !isRead(item),
+                  !(info.from.normalizedAddress.map(context.ownAddresses.contains) ?? false) else { return false }
             let local = states[item.id]
             guard local?.archivedAt == nil, item.time >= mailCutoff || local?.reopenedAt != nil else { return false }
             return local?.snoozedUntil.map { $0 <= now } ?? true
         }
         .sorted { $0.time > $1.time }
+        unreadSelection = MailSelection(source: allMail, items: items)
+        return items
     }
 
     /// Письма Входящих за день, на который приходится `date`, — по времени
@@ -1647,7 +1795,13 @@ final class AppModel: ObservableObject {
         }
         mail = boxes.isEmpty ? DemoMailProvider(clock: clock) : CombinedMailProvider(boxes)
         dashboardLoadGeneration += 1
+        dashboardLoadTask?.cancel()
+        dashboardLoadTask = nil
+        dashboardHistoryError = false
         dashboardFolderItems = [:]
+        dashboardInboxHistory = []
+        loadedMailFrom = nil
+        detachedDashboardItem = nil
         dashboardFolderErrors = []
         dashboardFolderLoading = false
         Task { await refreshAutoReplies() }
@@ -1798,7 +1952,6 @@ final class AppModel: ObservableObject {
         await reload()
         await reloadList()
         await loadFolders()
-        if showsDashboard { await loadDashboardFolders() }
     }
 
     /// Проверить ящик на сервере и, если вход удался, сохранить и добавить.
@@ -2081,7 +2234,7 @@ final class AppModel: ObservableObject {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled, let self else { return }
             let found = (try? await mail.search(text, inFolder: folder, fullText: false)) ?? []
-            guard !Task.isCancelled, effectiveSearch == text else { return }
+            guard !Task.isCancelled, effectiveSearch == text, listFolderID == folder else { return }
             for item in found where byID[item.id] == nil { byID[item.id] = item }
             liveMatches = found
         }
@@ -2160,17 +2313,36 @@ final class AppModel: ObservableObject {
         threads(for: dashboardVisibleItems, context: dashboardSearch.isEmpty ? [] : dashboardAllUnread ? inboxUnread : dashboardFilter.map(dashboardItems(for:)) ?? [])
     }
 
+    private struct ThreadCache {
+        let items: [TimelineItem]
+        let context: [TimelineItem]
+        let states: [String: LocalState]
+        let grouped: Bool
+        let threads: [MailThread]
+    }
+    private var threadCache: ThreadCache?
+
     private func threads(for items: [TimelineItem], context: [TimelineItem]) -> [MailThread] {
         if let target = relatedTarget, !items.isEmpty { return [MailThread(key: "related:" + target.id, items: items)] }
-        guard groupThreads else { return items.map { MailThread(key: $0.id, items: [$0]) } }
+        if let cached = threadCache, cached.items == items, cached.context == context, cached.states == states, cached.grouped == groupThreads {
+            return cached.threads
+        }
+        if !groupThreads {
+            let single = items.map { MailThread(key: $0.id, items: [$0]) }
+            threadCache = ThreadCache(items: items, context: context, states: states, grouped: false, threads: single)
+            return single
+        }
         let hits = Set(items.map(\.id))
         let candidates = items + context.filter { !hits.contains($0.id) }
-        return ThreadGrouping.group(candidates, time: effectiveTime(of:)).filter { thread in
+        let grouped = ThreadGrouping.group(candidates, time: effectiveTime(of:)).filter { thread in
             thread.items.contains { hits.contains($0.id) }
         }
+        threadCache = ThreadCache(items: items, context: context, states: states, grouped: true, threads: grouped)
+        return grouped
     }
 
     @Published private(set) var relatedTarget: TimelineItem?
+    private var relatedOpenedFromSummary = false
     @Published private(set) var relatedResults: [TimelineItem] = []
     @Published private(set) var relatedLoading = false
     @Published private(set) var relatedIncomplete = false
@@ -2189,7 +2361,9 @@ final class AppModel: ObservableObject {
     }
 
     func findRelated(to item: TimelineItem) {
+        let openedFromSummary = showsDashboard && (!dashboardListOpen || relatedOpenedFromSummary)
         clearRelated()
+        relatedOpenedFromSummary = openedFromSummary
         if showsDashboard { dashboardListOpen = true }
         relatedTarget = item
         relatedResults = [item]
@@ -2204,10 +2378,22 @@ final class AppModel: ObservableObject {
             for letter in result.items { byID[letter.id] = letter }
             relatedIncomplete = result.incomplete
             relatedLoading = false
+            if showsDashboard, let selectedID, result.items.contains(where: { $0.id == selectedID }) {
+                dashboardReaderOrder = result.items.map(\.id)
+            }
         }
     }
 
+    /// Сброс переписки возвращает именно тот экран, откуда её открыли.
+    func exitRelated() {
+        let returnToSummary = showsDashboard && relatedOpenedFromSummary
+        clearRelated()
+        if returnToSummary { closeDashboardList() }
+    }
+
     func clearRelated() {
+        relatedOpenedFromSummary = false
+        guard relatedTarget != nil || relatedTask != nil else { return }
         relatedTask?.cancel()
         relatedTask = nil
         relatedTarget = nil
@@ -2219,6 +2405,7 @@ final class AppModel: ObservableObject {
     func openDashboardFilter(_ id: UUID) {
         clearRelated()
         dashboardAllUnread = false
+        dashboardWidgetCallFilter = nil
         dashboardSelectedFilter = id
         dashboardSearch = ""
         dashboardListOpen = true
@@ -2231,6 +2418,19 @@ final class AppModel: ObservableObject {
     func openDashboardUnread() {
         clearRelated()
         dashboardAllUnread = true
+        dashboardWidgetCallFilter = nil
+        dashboardSearch = ""
+        dashboardListOpen = true
+        assistantOpen = false
+        phoneOpen = false
+        dayCalendarOpen = false
+        showDayOverview()
+    }
+
+    func openDashboardMissedCalls(days: Int) {
+        clearRelated()
+        dashboardAllUnread = false
+        dashboardWidgetCallFilter = DashboardFilter(name: "", condition: .missedCalls, days: days)
         dashboardSearch = ""
         dashboardListOpen = true
         assistantOpen = false
@@ -2242,18 +2442,43 @@ final class AppModel: ObservableObject {
     func closeDashboardList() {
         clearRelated()
         dashboardAllUnread = false
+        dashboardWidgetCallFilter = nil
         dashboardListOpen = false
         dashboardSearch = ""
         showDayOverview()
     }
 
     private var listPreviews: [String: String] = [:]
+    private var previewLoading = false
+    private var bodyLoads: [String: Task<MailBody?, Never>] = [:]
+    private var selectionBodyTask: Task<Void, Never>?
+
+    private func fetchedBody(_ id: String) async -> MailBody? {
+        if let existing = bodyLoads[id] { return await existing.value }
+        let provider = mail
+        let task = Task { try? await provider.peekBody(of: id) }
+        bodyLoads[id] = task
+        let result = await task.value
+        bodyLoads[id] = nil
+        return result
+    }
 
     func listPreview(of id: String) async -> String {
         if let preview = listPreviews[id] { return preview }
-        guard let body = try? await mail.peekBody(of: id) else { return "" }
-        let text = ReplyHistory.stripQuoted(MailModel.plainText(body))
-        let preview = String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(360))
+        // Полное тело без серверного сниппета — фоновая работа. Не ставим
+        // десятки запросов перед чтением выбранного письма.
+        while previewLoading || selectionBodyTask != nil {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return "" }
+            if let preview = listPreviews[id] { return preview }
+        }
+        guard !Task.isCancelled else { return "" }
+        previewLoading = true
+        defer { previewLoading = false }
+        guard let body = await fetchedBody(id) else { return "" }
+        let preview = await Task.detached(priority: .utility) {
+            let text = ReplyHistory.stripQuoted(MailModel.plainText(body))
+            return String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(360))
+        }.value
         if listPreviews.count >= 1000 { listPreviews.removeAll() }
         listPreviews[id] = preview
         return preview
@@ -2261,7 +2486,7 @@ final class AppModel: ObservableObject {
 
     /// Ищем во всех пользовательских папках, в том числе в отправленных.
     func relatedLetters(to item: TimelineItem) async -> (items: [TimelineItem], incomplete: Bool) {
-        var known = allMail + folderItems + liveMatches + (searchResults ?? []) + dashboardFolderItems.values.flatMap { $0 }
+        var known = allMail + folderItems + liveMatches + (searchResults ?? []) + dashboardInboxHistory + dashboardFolderItems.values.flatMap { $0 }
         known.insert(item, at: 0)
         let subject = ThreadGrouping.searchSubject(item.title)
         var incomplete = false
@@ -2296,12 +2521,18 @@ final class AppModel: ObservableObject {
     /// Разделы по датам — у «Не разобрано», папок и результатов поиска;
     /// `nil`, если разделы выключены. Диалог лежит в разделе своего
     /// самого свежего письма.
+    private var sectionCache: (threads: [MailThread], states: [String: LocalState], day: Date, sections: [(section: DateSection, threads: [MailThread])])?
+
     var listSections: [(section: DateSection, threads: [MailThread])]? {
         guard groupByDate, relatedTarget == nil else { return nil }
         let threads = listThreads
+        let today = calendar.startOfDay(for: now)
+        if let cached = sectionCache, cached.threads == threads, cached.states == states, cached.day == today { return cached.sections }
         let byHead = Dictionary(threads.map { ($0.head.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return DateSections.group(threads.map(\.head), time: effectiveTime(of:), now: now, calendar: calendar)
-            .map { group in (group.section, group.items.compactMap { byHead[$0.id] }) }
+        let sections = DateSections.group(threads.map(\.head), time: effectiveTime(of:), now: now, calendar: calendar)
+            .map { group in (section: group.section, threads: group.items.compactMap { byHead[$0.id] }) }
+        sectionCache = (threads, states, today, sections)
+        return sections
     }
 
     /// Строки списка в порядке показа: у диалога — первое письмо и, если он
@@ -2362,16 +2593,26 @@ final class AppModel: ObservableObject {
     }
 
     /// Письма открытой папки до фильтров поиска и меток.
+    private var folderBaseCache: (source: [TimelineItem], trashed: Set<String>, states: [String: LocalState], mode: ListMode, now: Date, items: [TimelineItem])?
+
     var folderListBase: [TimelineItem] {
+        if let cached = folderBaseCache, cached.source == folderItems, cached.trashed == trashed,
+           cached.states == states, cached.mode == listMode, cached.now == now { return cached.items }
         let base = folderItems.filter { !trashed.contains($0.id) }
-        guard listMode == .inbox else { return base }
-        // Унесённое в архив и отложенное уходит из Входящих сразу, не
-        // дожидаясь сервера; отложенное вернётся в свой срок.
-        return base.filter { item in
-            let local = states[item.id]
-            if local?.archivedAt != nil || item.mail?.movedAway == true { return false }
-            return local?.snoozedUntil.map { $0 <= now } ?? true
+        let items: [TimelineItem]
+        if listMode != .inbox {
+            items = base
+        } else {
+            // Унесённое в архив и отложенное уходит из Входящих сразу, не
+            // дожидаясь сервера; отложенное вернётся в свой срок.
+            items = base.filter { item in
+                let local = states[item.id]
+                if local?.archivedAt != nil || item.mail?.movedAway == true { return false }
+                return local?.snoozedUntil.map { $0 <= now } ?? true
+            }
         }
+        folderBaseCache = (folderItems, trashed, states, listMode, now, items)
+        return items
     }
 
     private var filteredListItems: [TimelineItem] {
@@ -2548,19 +2789,46 @@ final class AppModel: ObservableObject {
     // MARK: - Метки и пересказ (модель Trunook)
 
     /// Метка письма: поставленная человеком или Trunook, иначе — по правилу.
+    private struct RuleLabel {
+        let address: String?
+        let bulk: Bool
+        let automatic: Bool
+        let label: MailLabel?
+    }
+    private var ruleLabels: [String: RuleLabel] = [:]
+
+    private func ruleLabel(of item: TimelineItem) -> MailLabel? {
+        guard let info = item.mail else { return nil }
+        if let stored = ruleLabels[item.id], stored.address == info.from.address,
+           stored.bulk == info.isBulk, stored.automatic == info.isAutomatic { return stored.label }
+        let guessed = MailLabelRules.guess(info)
+        if ruleLabels.count >= 12_000 { ruleLabels.removeAll(keepingCapacity: true) }
+        ruleLabels[item.id] = RuleLabel(address: info.from.address, bulk: info.isBulk, automatic: info.isAutomatic, label: guessed)
+        return guessed
+    }
+
     func label(of item: TimelineItem) -> MailLabel? {
         guard item.kind == .mail else { return nil }
-        return MailLabelRules.effective(stored: labels[item.id], mail: item.mail)
+        return labels[item.id]?.label ?? ruleLabel(of: item)
     }
 
     func labelSource(of item: TimelineItem) -> MailLabelSource? {
-        labels[item.id]?.source ?? (item.mail.flatMap(MailLabelRules.guess) == nil ? nil : .rule)
+        labels[item.id]?.source ?? (ruleLabel(of: item) == nil ? nil : .rule)
     }
 
     /// Сколько неразобранных писем с такой меткой — для фильтра.
     /// Сколько писем с меткой во Входящих — для фильтра над списком.
-    func inboxCount(label: MailLabel) -> Int {
-        folderListBase.filter { self.label(of: $0) == label }.count
+    private var inboxLabelCache: (items: [TimelineItem], labels: [String: StoredLabel], counts: [MailLabel: Int])?
+
+    var inboxLabelCounts: [MailLabel: Int] {
+        let items = folderListBase
+        if let cached = inboxLabelCache, cached.items == items, cached.labels == labels { return cached.counts }
+        var counts: [MailLabel: Int] = [:]
+        for item in items {
+            if let label = label(of: item) { counts[label, default: 0] += 1 }
+        }
+        inboxLabelCache = (items, labels, counts)
+        return counts
     }
 
     func setLabel(_ label: MailLabel?, for id: String, source: MailLabelSource = .user) {
@@ -2790,7 +3058,7 @@ final class AppModel: ObservableObject {
             defer { isLoadingList = false }
             do {
                 let found = try await mail.search(text, inFolder: folder, fullText: true)
-                guard effectiveSearch == text else { return }
+                guard effectiveSearch == text, listFolderID == folder else { return }
                 searchResults = found
                 recompute()
             } catch {
@@ -2822,10 +3090,12 @@ final class AppModel: ObservableObject {
     }
 
     private func loadBody() {
-        body = nil
-        eventBody = nil
-        invitation = nil
-        invitationDayEvents = []
+        selectionBodyTask?.cancel()
+        selectionBodyTask = nil
+        if body != nil { body = nil }
+        if eventBody != nil { eventBody = nil }
+        if invitation != nil { invitation = nil }
+        if !invitationDayEvents.isEmpty { invitationDayEvents = [] }
         if let item = selectedItem, item.kind == .event {
             let id = item.id
             Task {
@@ -2844,13 +3114,14 @@ final class AppModel: ObservableObject {
         }
         guard let item = selectedItem, item.kind == .mail else { return }
         let id = item.id
-        if mailReadMode == .selection { requestRead(item, read: true) }
-        Task {
-            let loaded = try? await mail.peekBody(of: id)
-            guard selectedID == id else { return }
+        selectionBodyTask = Task {
+            let loaded = await fetchedBody(id)
+            guard !Task.isCancelled, selectedID == id else { return }
             body = loaded
+            selectionBodyTask = nil
             await loadInvitation(from: loaded, itemID: id)
         }
+        if mailReadMode == .selection { requestRead(item, read: true) }
     }
 
     // MARK: - Отмены встреч
@@ -3471,7 +3742,8 @@ final class AppModel: ObservableObject {
         guard let info = item.mail, !EmailFile.isFileItem(item.id), !isMine(info.from) else { return false }
         // Письмо таймлайна лежит в кэше Входящих — даже унесённое в архив:
         // по этой копии сервер его не найдёт. Переносят его из папки архива.
-        if allMail.contains(where: { $0.id == item.id }) { return false }
+        if allMail.contains(where: { $0.id == item.id }) || dashboardInboxHistory.contains(where: { $0.id == item.id }) ||
+            (detachedDashboardInbox && detachedDashboardItem?.id == item.id) { return false }
         return !(listMode == .inbox && folderItems.contains { $0.id == item.id })
     }
 
@@ -3490,7 +3762,6 @@ final class AppModel: ObservableObject {
             do {
                 try await mail.moveToInbox(id, messageID: info.messageID)
                 await reload()
-                if showsDashboard { await loadDashboardFolders() }
                 let waiting = info.messageID.map { pendingReopen.contains($0) } == true
                 DebugLog.write("письмо перенесено во Входящие" + (waiting ? ", во Входящих ещё не видно" : ""))
             } catch {
@@ -3574,16 +3845,63 @@ final class AppModel: ObservableObject {
 
     // MARK: - Создание
 
+    /// Все точки входа создания используют один контекст, включая меню и клавиши.
+    func create(_ kind: CreateButton.Kind) {
+        switch kind {
+        case .mail:
+            startNewMail()
+        case .event, .reminder:
+            // За пределами календаря создаём на сегодня, сохраняя открытый день и письмо.
+            let date = section == .calendar || (section == .home && !showsDashboard) ? day : calendar.startOfDay(for: now)
+            if kind == .event {
+                startNewEvent(at: defaultEventStart(on: date))
+            } else {
+                let due = calendar.isDate(date, inSameDayAs: now)
+                    ? Date(timeIntervalSinceReferenceDate: (now.timeIntervalSinceReferenceDate / 3600).rounded(.up) * 3600)
+                    : date.addingTimeInterval(10 * 3600)
+                startNewReminder(at: due)
+            }
+        case .phone, .note:
+            guard draft == nil else {
+                errorMessage = String(localized: "Сохраните или завершите письмо перед сменой раздела")
+                return
+            }
+            if kind == .phone {
+                if section == .home {
+                    phoneOpen = true
+                    assistantOpen = false
+                    dayCalendarOpen = false
+                } else { show(.phone) }
+                phone.dialFocusRequest += 1
+            } else {
+                show(.notes)
+                notesSectionState.newNote(model: self)
+            }
+        }
+    }
+
+    private func defaultEventStart(on date: Date) -> Date {
+        if !calendar.isDate(date, inSameDayAs: now) {
+            let hour = section == .calendar && (calendarSpan == .month || calendarSpan == .year) ? workHours.lowerBound : 10
+            return calendar.date(bySettingHour: hour, minute: 0, second: 0, of: date) ?? date
+        }
+        let step: TimeInterval = 30 * 60
+        return Date(timeIntervalSinceReferenceDate: (now.timeIntervalSinceReferenceDate / step).rounded(.up) * step)
+    }
+
     /// Письмо, на которое отвечаем, — `nil` у нового письма.
     var draftItem: TimelineItem? { draftReplyTo.flatMap(item) ?? (draft != nil ? selectedItem : nil) }
 
     func startNewMail(to people: [Person] = [], subject: String = "", text: String = "") {
         let outgoing = OutgoingMail(to: people, subject: subject, text: text, accountID: newMailAccountID)
-        if composeInWindow {
+        if composeInWindow || draft != nil || (section != .home && section != .mail) || LetterWindow.key != nil || ComposeWindow.isKey {
             // Отдельное окно: правая панель остаётся тому, что в ней открыто,
             // а писать удобнее поверх любого раздела.
             ComposeWindow.show(outgoing, model: self)
         } else {
+            assistantOpen = false
+            phoneOpen = false
+            dayCalendarOpen = false
             selectedID = nil
             draftReplyTo = nil
             draft = outgoing
@@ -3621,11 +3939,7 @@ final class AppModel: ObservableObject {
     /// Новая встреча: с ближайших получаса выбранного дня (или с `start`), на полчаса.
     func startNewEvent(at start: Date? = nil, attendees: [Person] = []) {
         defer { eventEditor?.reminderListID = newReminderListID }
-        let begin = start ?? {
-            let base = calendar.isDate(day, inSameDayAs: now) ? now : day.addingTimeInterval(10 * 3600)
-            let step: TimeInterval = 30 * 60
-            return Date(timeIntervalSinceReferenceDate: (base.timeIntervalSinceReferenceDate / step).rounded(.up) * step)
-        }()
+        let begin = start ?? defaultEventStart(on: day)
         let draft = EventDraft(start: begin, end: begin.addingTimeInterval(Double(newEventMinutes) * 60),
                                calendarID: newEventCalendarID, attendees: attendees)
         eventEditor = EventEditorRequest(draft: draft, editing: nil)
@@ -3978,7 +4292,7 @@ final class AppModel: ObservableObject {
 
     /// Тело письма, которое не выбрано в главном окне, — для окна письма.
     func letterBody(of id: String) async -> MailBody? {
-        try? await mail.peekBody(of: id)
+        await fetchedBody(id)
     }
 
     /// Ответ для отдельного окна с собственным черновиком.
@@ -4493,6 +4807,12 @@ final class AppModel: ObservableObject {
     /// Щелчок по строке списка: с ⇧ — выделить подряд от прежней строки,
     /// с ⌘ — добавить или убрать одну, без них — выбрать одну.
     func click(_ item: TimelineItem, extend: Bool, toggle: Bool) {
+        // Обычный щелчок не требует повторной группировки всех писем и прокрутки.
+        if !extend && !toggle {
+            if selectedID != item.id { clickedSelectionID = item.id; selectedID = item.id }
+            else if !multiSelection.isEmpty { multiSelection = [] }
+            return
+        }
         let order = visibleListItems.map(\.id)
         if extend, let anchor = selectionAnchor ?? selectedID,
            let from = order.firstIndex(of: anchor), let to = order.firstIndex(of: item.id) {
@@ -4520,6 +4840,12 @@ final class AppModel: ObservableObject {
             multiSelection = []
             selectedID = item.id
         }
+    }
+
+    func shouldScrollToSelection(_ id: String) -> Bool {
+        let clicked = clickedSelectionID == id
+        clickedSelectionID = nil
+        return !clicked
     }
 
     /// ⇧↑ / ⇧↓ — растянуть выделение: двигается дальний от якоря край.
@@ -4579,7 +4905,6 @@ final class AppModel: ObservableObject {
         }
         await reload()
         await reloadList()
-        if showsDashboard { await loadDashboardFolders() }
         return reportedGone || self.item(item.id) == nil
     }
 
@@ -4802,7 +5127,6 @@ final class AppModel: ObservableObject {
         guard item.kind == .mail, !EmailFile.isFileItem(item.id), isRead(item) != read else { return }
         let id = item.id
         pendingReadFlags[id] = read
-        recompute()
         guard readWorkers[id] == nil else { return }
         readWorkers[id] = Task {
             defer { readWorkers[id] = nil }
@@ -4814,35 +5138,62 @@ final class AppModel: ObservableObject {
                     if pendingReadFlags[id] == desired {
                         pendingReadFlags[id] = nil
                         errorMessage = String(localized: "Не удалось изменить прочитанность: \(MailAccounts.describe(error))")
-                        recompute()
+                        scheduleReadPublication()
                         return
                     }
                 }
                 if pendingReadFlags[id] == desired { pendingReadFlags[id] = nil }
-                recompute()
+                scheduleReadPublication()
             }
         }
     }
 
-    private func applyReadFlag(_ read: Bool, id: String) {
-        func updated(_ items: [TimelineItem]) -> [TimelineItem] {
-            items.map { item in
-                guard item.id == id, case .mail(var info) = item.detail else { return item }
-                info.isRead = read
-                var changed = item
-                changed.detail = .mail(info)
-                return changed
-            }
+    private var readPublication: Task<Void, Never>?
+
+    private func scheduleReadPublication() {
+        guard readPublication == nil else { return }
+        readPublication = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self else { return }
+            self.readPublication = nil
+            self.trunook.publishState()
+            self.publishWidgets()
         }
-        allMail = updated(allMail)
-        overdue = updated(overdue)
-        folderItems = updated(folderItems)
-        liveMatches = updated(liveMatches)
-        if let searchResults { self.searchResults = updated(searchResults) }
-        relatedResults = updated(relatedResults)
-        dashboardFolderItems = dashboardFolderItems.mapValues(updated)
-        weekItems = updated(weekItems)
-        monthItems = updated(monthItems)
+    }
+
+    private func applyReadFlag(_ read: Bool, id: String) {
+        func changed(_ item: TimelineItem) -> TimelineItem? {
+            guard item.id == id, case .mail(var info) = item.detail, info.isRead != read else { return nil }
+            info.isRead = read
+            var result = item
+            result.detail = .mail(info)
+            return result
+        }
+        func updated(_ items: [TimelineItem]) -> [TimelineItem]? {
+            var result: [TimelineItem]?
+            for index in items.indices {
+                guard let item = changed(items[index]) else { continue }
+                if result == nil { result = items }
+                result?[index] = item
+            }
+            return result
+        }
+        if let item = byID[id], let value = changed(item) { byID[id] = value }
+        if let value = updated(allMail) { allMail = value }
+        if let value = updated(dashboardInboxHistory) { dashboardInboxHistory = value }
+        if let item = detachedDashboardItem, let value = changed(item) { detachedDashboardItem = value }
+        if let value = updated(overdue) { overdue = value }
+        if let value = updated(folderItems) { folderItems = value }
+        if let value = updated(liveMatches) { liveMatches = value }
+        if let searchResults, let value = updated(searchResults) { self.searchResults = value }
+        if let value = updated(relatedResults) { relatedResults = value }
+        for (key, items) in dashboardFolderItems {
+            if let value = updated(items) { dashboardFolderItems[key] = value }
+        }
+        if let value = updated(weekItems) { weekItems = value }
+        if let value = updated(monthItems) { monthItems = value }
+        if let value = updated(dayItems) { dayItems = value }
+        if let value = updated(unresolved) { unresolved = value }
     }
 
     /// В заметках и телефоне выбранного не видно — открытое извне
@@ -5036,17 +5387,27 @@ final class AppModel: ObservableObject {
     /// смена выбора закрыла бы его.
     /// ⌘F — курсор в поиск по почте (поле в нижней панели следит за счётчиком).
     @Published private(set) var searchFocusRequest = 0
+    private var consumedSearchFocusRequest = 0
 
     func focusSearch() {
+        guard draft == nil else { return }
         if relatedTarget != nil { clearRelated() }
-        if showsDashboard {
-            dashboardListOpen = true
-            assistantOpen = false
-            phoneOpen = false
-            dayCalendarOpen = false
-            showDayOverview()
-        }
+        // В открытом фильтре ищем по нему. Из остальных разделов — по почте,
+        // без скрытого ограничения первым фильтром дашборда.
+        let inDashboardList = showsDashboard && dashboardListOpen
+        assistantOpen = false
+        phoneOpen = false
+        dayCalendarOpen = false
+        showDayOverview()
+        if !inDashboardList, section != .mail { show(.mail) }
         searchFocusRequest += 1
+    }
+
+    /// Поле может появиться после смены раздела, когда сигнал уже опубликован.
+    func consumeSearchFocusRequest() -> Bool {
+        guard consumedSearchFocusRequest != searchFocusRequest else { return false }
+        consumedSearchFocusRequest = searchFocusRequest
+        return true
     }
 
     func showDayOverview() {

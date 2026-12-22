@@ -224,7 +224,7 @@ struct LetterWindowView: View {
                     LetterBodyPane(letter: body, allowRemote: showRemote, paper: $paper)
                 } else if document.failed {
                     Text("Письмо не загрузилось — проверьте подключение к почте.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -261,40 +261,41 @@ struct LetterWindowView: View {
         HStack(spacing: Space.sm) {
             Label(item.mail?.from.display ?? "", systemImage: "envelope.open")
                 .font(.callout.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 8)
-            HoverIconButton(title: ItemAction.reply.title, symbol: ItemAction.reply.symbol,
-                            help: String(localized: "Ответить")) { reply(all: false) }
-                .disabled(!document.canCompose)
-            HoverIconButton(title: String(localized: "Ответить всем"), symbol: ItemAction.replyAll.symbol,
-                            help: String(localized: "Ответить всем")) { reply(all: true) }
-                .disabled(!document.canCompose)
-            HoverIconButton(title: String(localized: "Переслать"), symbol: ForwardButton.symbol,
-                            help: String(localized: "Переслать")) {
-                document.beginForward(model: model)
-            }
-            .disabled(!document.canCompose)
-            HoverIconButton(title: String(localized: "Встреча"), symbol: "calendar.badge.plus",
-                            help: String(localized: "Назначить встречу с участниками письма — откроется в главном окне")) {
-                model.startMeeting(with: item)
-                LetterWindow.showMainWindow()
-            }
-            if let known {
-                let availability = model.availability(of: .archive, for: known)
-                HoverIconButton(title: ItemAction.archive.title, symbol: ItemAction.archive.symbol,
-                                help: { if case .disabled(let reason) = availability { return reason }
-                                        return ItemAction.archive.title }()) {
-                    model.perform(.archive, on: known.id)
+            HStack(spacing: Space.xxs) {
+                BarIconButton(symbol: ItemAction.reply.symbol, help: String(localized: "Ответить")) { reply(all: false) }
+                    .disabled(!document.canCompose)
+                BarIconButton(symbol: ItemAction.replyAll.symbol, help: String(localized: "Ответить всем")) { reply(all: true) }
+                    .disabled(!document.canCompose)
+                BarIconButton(symbol: ForwardButton.symbol, help: String(localized: "Переслать")) {
+                    document.beginForward(model: model)
                 }
-                .disabled(!availability.isEnabled)
-                HoverIconButton(title: String(localized: "На таймлайне"), symbol: "calendar.day.timeline.left",
-                                help: String(localized: "Показать письмо в главном окне")) {
-                    model.open(itemID: known.id)
+                .disabled(!document.canCompose)
+                BarIconButton(symbol: "calendar.badge.plus",
+                              help: String(localized: "Назначить встречу с участниками письма — откроется в главном окне")) {
+                    model.startMeeting(with: item)
                     LetterWindow.showMainWindow()
                 }
+                if let known {
+                    let availability = model.availability(of: .archive, for: known)
+                    BarIconButton(symbol: ItemAction.archive.symbol,
+                                  help: { if case .disabled(let reason) = availability { return reason }
+                                          return ItemAction.archive.title }()) {
+                        model.perform(.archive, on: known.id)
+                    }
+                    .disabled(!availability.isEnabled)
+                    BarIconButton(symbol: "calendar.day.timeline.left",
+                                  help: String(localized: "Показать письмо в главном окне")) {
+                        model.open(itemID: known.id)
+                        LetterWindow.showMainWindow()
+                    }
+                }
             }
+            .glassBar(height: SectionCapsule.button)
+            .fixedSize()
             PaperToggle(letter: document.body, paper: $paper)
             if known != nil {
                 PriorityMenu(item: item)

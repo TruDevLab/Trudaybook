@@ -33,7 +33,7 @@ struct AISettingsView: View {
             case .checking:
                 HStack(spacing: Space.md) {
                     ProgressView().controlSize(.small)
-                    Text("Проверяю Ollama…").foregroundStyle(.secondary)
+                    Text("Проверяю Ollama…").foregroundStyle(Palette.secondaryText)
                 }
             case .notInstalled:
                 Text("Ollama не установлена.")
@@ -55,12 +55,12 @@ struct AISettingsView: View {
             case .starting:
                 HStack(spacing: Space.md) {
                     ProgressView().controlSize(.small)
-                    Text("Запускаю Ollama…").foregroundStyle(.secondary)
+                    Text("Запускаю Ollama…").foregroundStyle(Palette.secondaryText)
                 }
             case .running(let version):
                 Label(version.isEmpty ? String(localized: "Ollama работает") : String(localized: "Ollama работает · \(version)"),
                       systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(Palette.success)
+                    .foregroundStyle(Palette.successText)
             }
         }
     }
@@ -71,18 +71,18 @@ struct AISettingsView: View {
         case .downloading(let share):
             HStack(spacing: Space.md) {
                 ProgressView(value: share).frame(maxWidth: 260)
-                Text("Скачиваю \(Int(share * 100))%").monospacedDigit().foregroundStyle(.secondary)
+                Text("Скачиваю \(Int(share * 100))%").monospacedDigit().foregroundStyle(Palette.secondaryText)
                 Button("Отменить") { ai.cancelInstall() }
             }
         case .verifying:
             HStack(spacing: Space.md) {
                 ProgressView().controlSize(.small)
-                Text("Проверяю подпись…").foregroundStyle(.secondary)
+                Text("Проверяю подпись…").foregroundStyle(Palette.secondaryText)
             }
         case .copying:
             HStack(spacing: Space.md) {
                 ProgressView().controlSize(.small)
-                Text("Кладу в «Программы»…").foregroundStyle(.secondary)
+                Text("Кладу в «Программы»…").foregroundStyle(Palette.secondaryText)
             }
         case .failed(let reason):
             InlineNotice(reason)
@@ -141,22 +141,22 @@ struct AISettingsView: View {
             VStack(alignment: .leading, spacing: Space.xxs) {
                 HStack(spacing: Space.sm) {
                     Text(Self.title(offer.tier)).fontWeight(.semibold)
-                    Text(offer.tag).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    Text(offer.tag).font(.caption.monospaced()).foregroundStyle(Palette.secondaryText)
                     if selected {
                         Tag(text: String(localized: "Отвечает"), tint: Palette.success, size: .compact)
                     } else if advised {
                         Tag(text: String(localized: "Рекомендуем"), tint: Color.accentColor, size: .compact)
                     }
                 }
-                Text(Self.detail(offer.tier)).font(.caption).foregroundStyle(.secondary)
+                Text(Self.detail(offer.tier)).font(.caption).foregroundStyle(Palette.secondaryText)
                 if !installed, let warning = Self.warning(fit) {
-                    Text(warning).font(.caption).foregroundStyle(Palette.warning)
+                    Text(warning).font(.caption).foregroundStyle(Palette.warningText)
                 }
             }
             Spacer(minLength: Space.md)
             Text(ByteCountFormatter.string(fromByteCount: offer.bytes, countStyle: .file))
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
             action(offer, installed: installed, selected: selected, fit: fit)
                 .frame(minWidth: 110, alignment: .trailing)
         }
@@ -168,7 +168,7 @@ struct AISettingsView: View {
             ProgressView(value: pulling.share).frame(width: 110)
         } else if installed {
             if selected {
-                Image(systemName: "checkmark").foregroundStyle(Palette.success)
+                Image(systemName: "checkmark").foregroundStyle(Palette.successText)
             } else {
                 // Скачанную даём выбрать и тогда, когда порог не сошёлся:
                 // человек знает про свою машину больше нас.

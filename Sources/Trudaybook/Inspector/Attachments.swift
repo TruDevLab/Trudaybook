@@ -63,7 +63,7 @@ struct AttachmentTile<Accessory: View>: View {
                     .truncationMode(.middle)
                 Text(ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             accessory
@@ -92,7 +92,7 @@ struct AttachmentChips: View {
                             Button { files.remove(at: index) } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .font(.title3)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Palette.secondaryText)
                             }
                             .buttonStyle(.plain)
                             .labelHelp(String(localized: "Убрать"))
@@ -290,7 +290,7 @@ struct ReceivedAttachments: View {
             }
             if !saved.isEmpty {
                 HStack(spacing: Space.sm) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.success)
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.successText)
                     Text(saved.count == 1
                          ? "Сохранено: \(saved[0].deletingLastPathComponent().lastPathComponent)/\(saved[0].lastPathComponent)"
                          : "Сохранено файлов: \(saved.count) — \(saved[0].deletingLastPathComponent().lastPathComponent)")
@@ -313,7 +313,7 @@ struct ReceivedAttachments: View {
         return AttachmentTile(file: file, highlighted: hovered == file.name) {
             Image(systemName: "chevron.down")
                 .font(.app(.small, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
         }
         .contentShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         .layoutValue(key: FlowRole.self, value: .item)

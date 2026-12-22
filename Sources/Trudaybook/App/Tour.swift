@@ -17,14 +17,33 @@ struct TourSpotKey: PreferenceKey {
     }
 }
 
-extension View {
-    /// Отметить часть окна для обучения. В обычном окне ничего не меняет.
-    func tourSpot(_ spot: TourSpot) -> some View {
-        // Дописать к меткам внутри, а не заменить их: `anchorPreference`
-        // у панели действий стирал «Создать» в ней — шаг оставался без
-        // окошка, и кнопку закрывало затемнение.
-        transformAnchorPreference(key: TourSpotKey.self, value: .bounds) { $0[spot] = $1 }
+private struct TourEnabledKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    var tourEnabled: Bool {
+        get { self[TourEnabledKey.self] }
+        set { self[TourEnabledKey.self] = newValue }
     }
+}
+
+private struct TourSpotModifier: ViewModifier {
+    @Environment(\.tourEnabled) private var enabled
+    let spot: TourSpot
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled {
+            content.transformAnchorPreference(key: TourSpotKey.self, value: .bounds) { $0[spot] = $1 }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// Геометрия для обучения нужна только в его отдельном окне.
+    func tourSpot(_ spot: TourSpot) -> some View { modifier(TourSpotModifier(spot: spot)) }
 }
 
 // MARK: - Шаги
@@ -51,7 +70,7 @@ struct TourStep {
                      text: String(localized: "Слева переключайте почту, календарь, домашний экран, заметки и телефон. Внизу находятся ассистент и настройки. Далее познакомимся с каждым разделом."), section: .home),
             TourStep(spots: [.mailList], symbol: "tray",
                      title: String(localized: "Почта"),
-                     text: String(localized: "Папки слева, письма по центру, чтение справа. Ищите письма по теме и людям, раскрывайте диалоги и используйте «Найти связанные» для всей переписки."), section: .mail,
+                     text: String(localized: "Папки слева, письма по центру, чтение справа. В узком окне папки раскрываются кнопкой. Ищите письма по теме и людям, используйте «Найти связанные» и кнопку «Назад», чтобы вернуться к прежнему списку."), section: .mail,
                      task: .selectMail, taskTitle: String(localized: "Выберите письмо")),
             TourStep(spots: [.inspector], symbol: "envelope.open",
                      title: String(localized: "Работа с письмом"),
@@ -63,10 +82,10 @@ struct TourStep {
                      task: .moveMeeting, taskTitle: String(localized: "Перенесите встречу")),
             TourStep(spots: [.create], symbol: "plus",
                      title: String(localized: "Создать"),
-                     text: String(localized: "Плюс справа вверху доступен в каждом разделе. Наведите мышь и выберите письмо, встречу, напоминание, звонок или заметку. Перетащите значок встречи на нужное время календаря."), section: .calendar),
+                     text: String(localized: "Плюс справа вверху доступен в каждом разделе. Наведите мышь или нажмите ⌃⌘N, затем выберите письмо, встречу, напоминание, звонок или заметку. Перетащите встречу на нужное время календаря."), section: .calendar),
             TourStep(spots: [.note], symbol: "note.text",
                      title: String(localized: "Заметки"),
-                     text: String(localized: "Ведите заметки дня, недели, месяца или свободные записи. Используйте форматирование, таблицы и списки дел. Ассистент может подготовить повестку или итоги."), section: .notes),
+                     text: String(localized: "Ведите заметки дня, недели, месяца или свободные записи. Панель показывает шрифт и размер. Оформляйте абзацы, списки, цвета, ссылки и таблицы. Ассистент может подготовить повестку или итоги."), section: .notes),
             TourStep(spots: [.phone], symbol: "phone.fill",
                      title: String(localized: "Телефон"),
                      text: String(localized: "Звоните через SIP, смотрите журнал и пропущенные вызовы, сохраняйте контакты. В обучении звонок тестовый. Подключение АТС находится в настройках телефона."), section: .phone,
@@ -307,6 +326,7 @@ struct TourRootView: View {
 
     var body: some View {
         MainView()
+            .environment(\.tourEnabled, true)
             .overlayPreferenceValue(TourSpotKey.self) { anchors in
                 TourOverlay(tour: tour, anchors: anchors)
             }
@@ -460,7 +480,7 @@ private struct TourCard: View {
                 VStack(alignment: .leading, spacing: Space.xxs) {
                     Text(String(localized: "Шаг \(tour.index + 1) из \(tour.steps.count)"))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                     Text(step.title)
                         .font(.title3.weight(.semibold))
                 }
@@ -478,7 +498,7 @@ private struct TourCard: View {
                 if !tour.isLast {
                     Button("Пропустить обучение") { tour.finish(false) }
                         .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                         .keyboardShortcut(.cancelAction)
                 }
                 Spacer()

@@ -25,25 +25,25 @@ struct PhoneSettingsView: View {
             SettingsCard(title: String(localized: "Учётная запись"), icon: "person.crop.circle") {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Space.lg, verticalSpacing: Space.md) {
                     GridRow {
-                        Text("АТС").foregroundStyle(.secondary)
+                        Text("АТС").foregroundStyle(Palette.secondaryText)
                         TextField("pbx.company.ru или 10.0.0.5:5060", text: $draft.server)
                     }
                     GridRow {
-                        Text("Добавочный").foregroundStyle(.secondary)
+                        Text("Добавочный").foregroundStyle(Palette.secondaryText)
                         TextField("101 — номер или логин", text: $draft.username)
                     }
                     GridRow {
-                        Text("Пароль").foregroundStyle(.secondary)
+                        Text("Пароль").foregroundStyle(Palette.secondaryText)
                         SecureField(phone.hasPassword && !passwordChanged ? String(localized: "сохранён в Связке ключей") : String(localized: "пароль SIP"),
                                     text: $password)
                             .onChange(of: password) { passwordChanged = true }
                     }
                     GridRow {
-                        Text("Имя").foregroundStyle(.secondary)
+                        Text("Имя").foregroundStyle(Palette.secondaryText)
                         TextField("как вас покажут тому, кому звоните", text: $draft.displayName)
                     }
                     GridRow {
-                        Text("Соединение").foregroundStyle(.secondary)
+                        Text("Соединение").foregroundStyle(Palette.secondaryText)
                         CapsulePicker("", selection: $draft.transport, values: [SIPTransportKind.udp, SIPTransportKind.tcp, SIPTransportKind.tls]) { value in
                             switch value {
                             case SIPTransportKind.udp: Text("UDP")
@@ -69,15 +69,15 @@ struct PhoneSettingsView: View {
                 CollapsibleSettingsCard(title: String(localized: "Дополнительно"), icon: "slider.horizontal.3") {
                     Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Space.lg, verticalSpacing: Space.md) {
                         GridRow {
-                            Text("Логин").foregroundStyle(.secondary)
+                            Text("Логин").foregroundStyle(Palette.secondaryText)
                             TextField("если для входа не добавочный", text: $draft.authUsername)
                         }
                         GridRow {
-                            Text("Прокси").foregroundStyle(.secondary)
+                            Text("Прокси").foregroundStyle(Palette.secondaryText)
                             TextField("исходящий прокси: host:port", text: $draft.proxy)
                         }
                         GridRow {
-                            Text("Регистрация").foregroundStyle(.secondary)
+                            Text("Регистрация").foregroundStyle(Palette.secondaryText)
                             GlassPicker("", selection: $draft.expires) {
                                 ForEach([60, 120, 300, 600, 1800, 3600], id: \.self) { seconds in
                                     Text(seconds < 120 ? String(localized: "раз в \(seconds) с") : String(localized: "раз в \(seconds / 60) мин"))
@@ -93,7 +93,7 @@ struct PhoneSettingsView: View {
 
                 HStack {
                     if changed {
-                        Text("Есть несохранённые изменения").font(.callout).foregroundStyle(.secondary)
+                        Text("Есть несохранённые изменения").font(.callout).foregroundStyle(Palette.secondaryText)
                     }
                     Spacer()
                     Button(phone.isRegistered && !changed ? String(localized: "Переподключить") : String(localized: "Сохранить и подключить")) {
@@ -125,13 +125,13 @@ struct PhoneSettingsView: View {
                 SettingsHint(String(localized: "Входящий звонок показывается окошком в правом верхнем углу экрана — поверх всех окон."))
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Space.lg, verticalSpacing: Space.md) {
                     GridRow {
-                        Text("Микрофон").foregroundStyle(.secondary)
+                        Text("Микрофон").foregroundStyle(Palette.secondaryText)
                         GlassPicker("", selection: $phone.inputDevice) { AudioDeviceOptions(phone: phone, input: true) }
                             .labelsHidden()
                             .fixedSize()
                     }
                     GridRow {
-                        Text("Динамик").foregroundStyle(.secondary)
+                        Text("Динамик").foregroundStyle(Palette.secondaryText)
                         GlassPicker("", selection: $phone.outputDevice) { AudioDeviceOptions(phone: phone, input: false) }
                             .labelsHidden()
                             .fixedSize()
@@ -152,7 +152,7 @@ struct PhoneSettingsView: View {
             SettingsCard(title: String(localized: "Журнал"), icon: "clock.arrow.circlepath") {
                 HStack {
                     Text("Звонков в журнале: \(phone.book.calls.count), сохранённых номеров: \(phone.book.contacts.count)")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                     Spacer()
                     Button("Очистить журнал") { phone.clearHistory() }
                         .disabled(phone.book.calls.isEmpty)
@@ -183,13 +183,13 @@ private struct PhoneTrunookStatus: View {
         VStack(alignment: .leading, spacing: Space.md) {
             if TrunookLink.appURL == nil {
                 Label("Trunook не установлен — звонки покажет только окошко Trudaybook.", systemImage: "info.circle")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
             } else if calls {
                 Label("Входящие покажутся и в вырезе Trunook — с кнопками «Ответить» и «Отклонить».", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(Palette.success)
+                    .foregroundStyle(Palette.successText)
             } else {
                 Label("Чтобы звонок был виден в вырезе, включите в Trunook: Настройки → Уведомления → Входящие звонки.", systemImage: "exclamationmark.circle")
-                    .foregroundStyle(Palette.warning)
+                    .foregroundStyle(Palette.warningText)
             }
             SettingsHint(String(localized: "Trunook видит окошко звонка через Универсальный доступ: кто звонит, читает из его заголовка, а «Принять» и «Отклонить» нажимает в нём сам. Разговор ему не передаётся. Нужен Trunook, который знает Trudaybook."))
             HStack {

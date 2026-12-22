@@ -236,7 +236,7 @@ struct MenuBarCalendarView: View {
             Text("Нед").font(.caption2).foregroundStyle(.tertiary)
             ForEach([String(localized: "Пн"), String(localized: "Вт"), String(localized: "Ср"), String(localized: "Чт"),
                      String(localized: "Пт"), String(localized: "Сб"), String(localized: "Вс")], id: \.self) { name in
-                Text(name).font(.caption2).foregroundStyle(.secondary)
+                Text(name).font(.caption2).foregroundStyle(Palette.secondaryText)
             }
             ForEach(Array(cells.enumerated()), id: \.offset) { index, day in
                 if index % 7 == 0 {
@@ -307,7 +307,7 @@ struct MenuBarCalendarView: View {
             Spacer()
             if !state.events.isEmpty {
                 Text(String(localized: "встреч: \(state.events.count)"))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Palette.secondaryText)
             }
         }
     }
@@ -317,7 +317,7 @@ struct MenuBarCalendarView: View {
         if state.events.isEmpty {
             Text(state.loaded ? String(localized: "Встреч нет") : String(localized: "Загружаю…"))
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
                 .frame(maxWidth: .infinity, minHeight: 40)
         } else {
             ScrollViewReader { proxy in
@@ -417,7 +417,7 @@ private struct MenuBarEventRow: View {
                     .strikethrough(cancelled)
                     .lineLimit(2)
                 if let location = item.event?.location, !location.isEmpty, item.event?.link == nil {
-                    Text(location).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(location).font(.caption).foregroundStyle(Palette.secondaryText).lineLimit(1)
                 }
             }
             Spacer(minLength: 4)

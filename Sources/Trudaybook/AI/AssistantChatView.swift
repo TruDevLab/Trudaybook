@@ -200,7 +200,7 @@ struct AssistantChatView: View {
         VStack(alignment: .leading, spacing: Space.lg) {
             Text("Выберите, с чего начать, или спросите сами. Отвечает модель на этом Mac; письмо, встречу и запись в заметку вы подтверждаете сами. Приложить письмо или встречу — /mail или /cal и слова из темы.")
                 .font(.chat(CGFloat(textSize), -2))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             AssistantTilesView(openLetter: model.selectedItem.flatMap { $0.kind == .mail ? $0.title : nil },
                                openEvent: model.selectedItem.flatMap { $0.kind == .event ? $0.title : nil },
@@ -293,7 +293,7 @@ struct AssistantChatView: View {
                     Text(command?.kind == .cal ? String(localized: "выберите встречу — вопрос уйдёт сам")
                                                : String(localized: "выберите письмо — вопрос уйдёт сам"))
                         .font(.chat(CGFloat(textSize), -2))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                     Spacer(minLength: 0)
                     Button {
                         pendingTile = nil
@@ -616,7 +616,7 @@ private struct DialogTab: View {
                 Button { session.close(dialog.id) } label: {
                     Image(systemName: "xmark")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                         .frame(width: 18, height: 18)
                         .contentShape(Rectangle())
                 }
@@ -637,7 +637,7 @@ private struct AttachmentChip: View {
 
     var body: some View {
         HStack(spacing: Space.xs) {
-            Image(systemName: attachment.symbol).foregroundStyle(.secondary)
+            Image(systemName: attachment.symbol).foregroundStyle(Palette.secondaryText)
             Text(attachment.title.isEmpty ? String(localized: "Без темы") : attachment.title)
                 .lineLimit(1)
                 .frame(maxWidth: 180, alignment: .leading)
@@ -686,7 +686,7 @@ private struct ChatBubble: View {
                 if entry.text.isEmpty && entry.streaming {
                     HStack(spacing: Space.md) {
                         ProgressView().controlSize(.small)
-                        Text("Думает… Местной модели нужно до минуты.").font(.chat(size, -1)).foregroundStyle(.secondary)
+                        Text("Думает… Местной модели нужно до минуты.").font(.chat(size, -1)).foregroundStyle(Palette.secondaryText)
                     }
                 } else if !entry.text.isEmpty {
                     Text(Self.markdown(entry.text))
@@ -695,7 +695,7 @@ private struct ChatBubble: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if entry.stopped {
-                    Label("Остановлено", systemImage: "stop.circle").font(.chat(size, -2)).foregroundStyle(.secondary)
+                    Label("Остановлено", systemImage: "stop.circle").font(.chat(size, -2)).foregroundStyle(Palette.secondaryText)
                 }
                 if let failure = entry.failure {
                     InlineNotice(failure).font(.chat(size, -1))
@@ -728,7 +728,7 @@ private struct ActionCardView: View {
         VStack(alignment: .leading, spacing: Space.sm) {
             Label(title, systemImage: symbol).font(.chat(size, -1, weight: .semibold))
             ForEach(details, id: \.self) { line in
-                Text(line).font(.chat(size, -2)).foregroundStyle(.secondary).lineLimit(4)
+                Text(line).font(.chat(size, -2)).foregroundStyle(Palette.secondaryText).lineLimit(4)
             }
             switch card.state {
             case .pending:
@@ -740,7 +740,7 @@ private struct ActionCardView: View {
                         .controlSize(.small)
                 }
             case .done(let note):
-                Label(note, systemImage: "checkmark.circle.fill").font(.chat(size, -2)).foregroundStyle(Palette.success)
+                Label(note, systemImage: "checkmark.circle.fill").font(.chat(size, -2)).foregroundStyle(Palette.successText)
             case .dismissed:
                 EmptyView()
             }
@@ -888,7 +888,7 @@ private struct CommandList: View {
                     Text("/" + kind.names[0]).font(.chat(size, -1, weight: .semibold).monospaced())
                     Text(kind == .mail ? String(localized: "приложить письмо по словам темы")
                                        : String(localized: "приложить встречу по словам названия"))
-                        .font(.chat(size, -2)).foregroundStyle(.secondary)
+                        .font(.chat(size, -2)).foregroundStyle(Palette.secondaryText)
                 }
             } icon: {
                 Image(systemName: kind == .mail ? "envelope" : "calendar")
@@ -906,7 +906,7 @@ private struct CommandList: View {
 
     private func line(symbol: String, title: String, detail: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.md) {
-            Image(systemName: symbol).foregroundStyle(.secondary)
+            Image(systemName: symbol).foregroundStyle(Palette.secondaryText)
             VStack(alignment: .leading, spacing: Space.xxs) {
                 Text(title.isEmpty ? String(localized: "Без темы") : title)
                     .font(.chat(size, -1))
@@ -914,7 +914,7 @@ private struct CommandList: View {
                     .lineLimit(1)
                 Text(detail)
                     .font(.chat(size, -3))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                     .lineLimit(1)
             }
         }

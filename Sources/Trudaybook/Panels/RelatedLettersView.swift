@@ -15,15 +15,15 @@ struct RelatedFilterBar: View {
                 }
                 Spacer()
                 if model.relatedLoading { ProgressView().controlSize(.small) }
-                Button("Сбросить") { model.clearRelated() }.buttonStyle(.link)
+                if showTitle { Button("Назад") { model.exitRelated() } }
             }
             if showTitle, let target = model.relatedTarget {
-                Text(target.title).lineLimit(2).foregroundStyle(.secondary)
+                Text(target.title).lineLimit(2).foregroundStyle(Palette.secondaryText)
             }
             if model.relatedIncomplete {
-                Text("Не все папки удалось проверить.").foregroundStyle(Palette.warning)
+                Text("Не все папки удалось проверить.").foregroundStyle(Palette.warningText)
             }
-            Text("Писем: \(model.relatedResults.count)").font(.caption).foregroundStyle(.secondary)
+            Text("Писем: \(model.relatedResults.count)").font(.caption).foregroundStyle(Palette.secondaryText)
         }
         .padding(Space.md)
         .background(Fill.faint, in: RoundedRectangle(cornerRadius: Radius.sm))

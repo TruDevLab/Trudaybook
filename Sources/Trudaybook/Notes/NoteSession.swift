@@ -16,8 +16,6 @@ final class NoteSession: ObservableObject {
     @Published private(set) var isEmpty = true
     private weak var model: AppModel?
     private var observer: NSObjectProtocol?
-    /// Ключ открыли раньше, чем появилось поле, — загрузить при появлении.
-    private var pending = false
 
     init() {
         editor.onChange = { [weak self] in self?.save() }
@@ -43,18 +41,12 @@ final class NoteSession: ObservableObject {
         reload()
     }
 
-    /// Поле появилось — загрузить то, что открыли до него.
-    func attached() {
-        if pending { reload() }
-    }
+    /// Новое поле могло появиться при смене раскладки или возвращении к заметке.
+    func attached() { reload() }
 
     func reload() {
         guard let key, let model else { return }
-        guard editor.textView != nil else {
-            pending = true
-            return
-        }
-        pending = false
+        guard editor.textView != nil else { return }
         let content = model.noteContent(key)
         editor.load(NoteRichText.load(text: content.text, rich: content.rich))
         isEmpty = content.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

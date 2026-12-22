@@ -42,7 +42,7 @@ public enum RichTextHTML {
 
         func flushList() {
             guard let current = list else { return }
-            blocks.append("<\(current.tag)>" + current.items.map { "<li>\($0)</li>" }.joined() + "</\(current.tag)>")
+            blocks.append("<\(current.tag)>" + current.items.joined() + "</\(current.tag)>")
             list = nil
         }
 
@@ -79,7 +79,9 @@ public enum RichTextHTML {
                 flushList()
                 if table?.object !== block.table { flushTable(); table = (block.table, []) }
                 while table!.cells.count <= block.startingRow { table!.cells.append([:]) }
-                let inner = inline(text, in: line, images: &images)
+                let plain = inline(text, in: line, images: &images)
+                let paragraph = paragraphAttributes(style)
+                let inner = paragraph.isEmpty ? plain : "<div\(paragraph)>\(plain)</div>"
                 let previous = table!.cells[block.startingRow][block.startingColumn]
                 table!.cells[block.startingRow][block.startingColumn] = previous.map { $0 + "<br>" + inner } ?? inner
                 continue
@@ -96,18 +98,42 @@ public enum RichTextHTML {
             }
             let inner = inline(text, in: NSRange(location: line.location + markerLength, length: line.length - markerLength), images: &images)
 
+            let paragraph = paragraphAttributes(style)
             if let tag {
                 if list?.tag != tag { flushList() }
                 if list == nil { list = (tag, []) }
-                list?.items.append(inner)
+                list?.items.append("<li\(paragraph)>\(inner)</li>")
             } else {
                 flushList()
-                blocks.append(inner.isEmpty ? "<div><br></div>" : "<div>\(inner)</div>")
+                blocks.append("<div\(paragraph)>\(inner.isEmpty ? "<br>" : inner)</div>")
             }
         }
         flushList()
         flushTable()
         return (blocks.joined(), images)
+    }
+
+    /// Почтовые клиенты принимают строчные стили абзаца. Обычный текст
+    /// оставляем без лишних свойств, чтобы он использовал свои настройки.
+    private static func paragraphAttributes(_ style: NSParagraphStyle?) -> String {
+        guard let style else { return "" }
+        var css: [String] = []
+        switch style.alignment {
+        case .center: css.append("text-align:center")
+        case .right: css.append("text-align:right")
+        case .justified: css.append("text-align:justify")
+        default: break
+        }
+        let indent = style.headIndent
+        if indent.isFinite, indent > 0 { css.append("margin-left:\(Int(min(indent, 1000).rounded()))px") }
+        let first = style.firstLineHeadIndent - indent
+        if first.isFinite, abs(first) >= 1 {
+            css.append("text-indent:\(Int(min(max(first, -1000), 1000).rounded()))px")
+        }
+        if style.lineHeightMultiple.isFinite, style.lineHeightMultiple > 1 {
+            css.append("line-height:\(min(style.lineHeightMultiple, 10))")
+        }
+        return css.isEmpty ? "" : " style=\"\(css.joined(separator: ";"))\""
     }
 
     /// Кусок строки с начертаниями и ссылками.
@@ -129,6 +155,7 @@ public enum RichTextHTML {
 
             // Ссылка и так подчёркнута — второе подчёркивание ей ни к чему.
             if underlined, link == nil { piece = "<u>\(piece)</u>" }
+            if (attributes[.strikethroughStyle] as? Int ?? 0) != 0 { piece = "<s>\(piece)</s>" }
             if traits.contains(.italic) { piece = "<i>\(piece)</i>" }
             if traits.contains(.bold) { piece = "<b>\(piece)</b>" }
             if let link { piece = "<a href=\"\(escape(link))\">\(piece)</a>" }

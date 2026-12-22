@@ -25,7 +25,7 @@ struct MainView: View {
     static let gap: Double = 8
     /// Панель действий — вровень с кнопками окна: заголовок высотой 52,
     /// кнопки по его центру (26), значит панель при отступе 8 — высотой 36.
-    static let barHeight: Double = 36
+    static let barHeight: Double = 44
     /// Слева в панели действий — место для кнопок окна (закрыть, свернуть,
     /// во весь экран) и зазор после них: при 70 первая кнопка стояла в 5 точках
     /// от зелёной и сливалась с ними.
@@ -151,8 +151,7 @@ struct MainView: View {
     }
 
     private var minimumMainWidth: CGFloat {
-        if model.section == .home { return 720 }
-        return 900
+        720
     }
 
     private func updateWindowMinimum() {
@@ -554,7 +553,7 @@ struct PhoneButton: View {
                     SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { context in
                         Text(PhoneFormat.duration(context.date.timeIntervalSince(call.answered ?? call.started)))
                             .monospacedDigit()
-                            .foregroundStyle(Palette.success)
+                            .foregroundStyle(Palette.successText)
                     }
                 } else if phone.unseenMissed > 0 {
                     Text("\(phone.unseenMissed)")
@@ -659,7 +658,7 @@ struct MailStatus: View {
                 .lineLimit(1)
                 .fixedSize()
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.secondaryText)
         } else if !model.accounts.isEmpty {
             let status = model.mailStatus
             let icon = model.accounts.count > 1 ? "tray.2" : "tray"
@@ -676,7 +675,7 @@ struct MailStatus: View {
                 HStack(spacing: Space.md) {
                     Label(model.mailName, systemImage: icon).fixedSize()
                     if status?.error != nil {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warning)
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warningText)
                     }
                     refreshButton(status)
                 }
@@ -688,14 +687,14 @@ struct MailStatus: View {
             }
             .help(boxesHelp.isEmpty ? details : boxesHelp)
             .font(.callout)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Palette.secondaryText)
         } else {
             HStack(spacing: Space.md) {
                 Text("Письма тестовые")
                     .lineLimit(1)
                     .fixedSize()
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
                 Button("Подключить почту…") { SettingsWindow.show(model: model) }
             }
         }
@@ -857,6 +856,7 @@ struct BarIconButton: View {
     let help: String
     let action: () -> Void
     @ViewState private var hovered = false
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Button(action: action) {
@@ -864,10 +864,12 @@ struct BarIconButton: View {
                 .font(.body.weight(.medium))
                 .foregroundStyle(tint ?? Color.primary)
                 .frame(width: GlassBar.itemHeight, height: GlassBar.itemHeight)
-                .modifier(GlassButtonSurface(hovered: hovered))
+                .modifier(GlassButtonSurface(hovered: hovered && isEnabled))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .keyboardFocusRing()
+        .opacity(isEnabled ? 1 : Alpha.disabled)
         .onHover { hovered = $0 }
         .labelHelp(help)
     }
@@ -879,6 +881,7 @@ struct BarTextButton: View {
     let help: String
     let action: () -> Void
     @ViewState private var hovered = false
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Button(action: action) {
@@ -886,10 +889,12 @@ struct BarTextButton: View {
                 .font(.body.weight(.medium))
                 .padding(.horizontal, Space.md)
                 .frame(height: GlassBar.itemHeight)
-                .modifier(GlassButtonSurface(hovered: hovered))
+                .modifier(GlassButtonSurface(hovered: hovered && isEnabled))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .keyboardFocusRing()
+        .opacity(isEnabled ? 1 : Alpha.disabled)
         .onHover { hovered = $0 }
         .help(help)
     }

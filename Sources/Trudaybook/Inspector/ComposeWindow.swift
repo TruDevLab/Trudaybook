@@ -15,6 +15,7 @@ enum ComposeWindow {
 
     /// Последнее открытое — для снимка (`--compose-window`).
     static var current: NSWindow? { windows.values.first }
+    static var isKey: Bool { windows.values.contains { $0.isKeyWindow } }
 
     static func show(_ draft: OutgoingMail, model: AppModel) {
         let id = UUID()

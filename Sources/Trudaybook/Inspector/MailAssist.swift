@@ -21,14 +21,14 @@ struct SummaryPlaque: View {
                 HStack(spacing: Space.sm) {
                     Image(systemName: "sparkles").foregroundStyle(Palette.cyan)
                     Text("Кратко").font(.callout.weight(.semibold))
-                    Text("· ИИ").font(.callout).foregroundStyle(.secondary)
+                    Text("· ИИ").font(.callout).foregroundStyle(Palette.secondaryText)
                     Spacer(minLength: 4)
                     if case .loading = state {
                         ProgressView().controlSize(.mini)
                     }
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
                 .contentShape(Rectangle())
@@ -70,7 +70,7 @@ struct SummaryPlaque: View {
                 HStack {
                     Text("Пересказ модели — сверяйтесь с письмом.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                     Spacer()
                     Button("Пересказать заново") { model.summarize(item, again: true) }
                         .buttonStyle(.link)
@@ -82,7 +82,7 @@ struct SummaryPlaque: View {
                 InlineNotice(message, symbol: code == "cloud" ? "icloud.slash" : "exclamationmark.triangle.fill")
                     .font(.callout)
                 if let advice = Self.advice(code) {
-                    Text(advice).font(.caption).foregroundStyle(.secondary)
+                    Text(advice).font(.caption).foregroundStyle(Palette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: Space.xl) {
@@ -100,7 +100,7 @@ struct SummaryPlaque: View {
                 ProgressView().controlSize(.small)
                 Text("Модель читает письмо… Местной модели нужно до минуты.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.secondaryText)
             }
         }
     }
@@ -136,7 +136,7 @@ struct TextDigestView: View {
             HStack(spacing: Space.sm) {
                 Image(systemName: "sparkles").foregroundStyle(Palette.cyan)
                 Text("Кратко о выделенном").font(.callout.weight(.semibold))
-                Text("· ИИ").font(.callout).foregroundStyle(.secondary)
+                Text("· ИИ").font(.callout).foregroundStyle(Palette.secondaryText)
             }
             switch state.result {
             case .success(let text):
@@ -147,7 +147,7 @@ struct TextDigestView: View {
                 HStack {
                     Text("Пересказ модели — сверяйтесь с текстом.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                     Spacer()
                     Button("Скопировать") {
                         NSPasteboard.general.clearContents()
@@ -160,7 +160,7 @@ struct TextDigestView: View {
                 InlineNotice(error.message, symbol: error.code == "cloud" ? "icloud.slash" : "exclamationmark.triangle.fill")
                     .font(.callout)
                 if let advice = SummaryPlaque.advice(error.code) {
-                    Text(advice).font(.caption).foregroundStyle(.secondary)
+                    Text(advice).font(.caption).foregroundStyle(Palette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             case nil:
@@ -168,7 +168,7 @@ struct TextDigestView: View {
                     ProgressView().controlSize(.small)
                     Text("Модель читает выделенное (знаков: \(state.length))…")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.secondaryText)
                 }
             }
         }
@@ -235,35 +235,49 @@ struct LabelFilterBar: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
+        let counts = model.inboxLabelCounts
         HStack(spacing: Space.xs) {
-            ScrollView(.horizontal, showsIndicators: false) {
+            ViewThatFits(in: .horizontal) {
                 HStack(spacing: Space.xs) {
                     chip(nil, title: String(localized: "Все"), count: model.folderListBase.count)
                     ForEach(MailLabel.allCases) { label in
-                        let count = model.inboxCount(label: label)
+                        let count = counts[label, default: 0]
                         if count > 0 || model.labelFilter == label {
                             chip(label, title: label.title, count: count)
                         }
                     }
                 }
+                .fixedSize(horizontal: true, vertical: false)
+                Menu {
+                    Button { model.labelFilter = nil } label: {
+                        if model.labelFilter == nil { Label("Все", systemImage: "checkmark") }
+                        else { Text("Все") }
+                    }
+                    ForEach(MailLabel.allCases) { label in
+                        Button { model.labelFilter = label } label: {
+                            Label("\(label.title) (\(counts[label, default: 0]))", systemImage: model.labelFilter == label ? "checkmark" : label.symbol)
+                        }
+                    }
+                } label: {
+                    Label(model.labelFilter?.title ?? String(localized: "Все метки"), systemImage: "line.3.horizontal.decrease")
+                        .lineLimit(1)
+                }
+                .labelHelp(String(localized: "Метки писем"))
             }
-            // Отступ под капсулой раздела — для списков сверху вниз; полоске
-            // он раздул бы высоту.
-            .contentMargins(.vertical, 0, for: .scrollContent)
-            Spacer(minLength: 6)
+            Spacer(minLength: Space.xs)
             status
             if model.aiEnabled {
                 Button {
                     model.labelUnresolved(manual: true)
                 } label: {
-                    Label("Разметить", systemImage: "sparkles")
-                        .font(.caption)
+                    Image(systemName: "sparkles").frame(width: 32, height: 32)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .disabled(isRunning)
-                .help("Модель разметит неразобранные письма: важное, переписка, уведомления, рассылки. Модель — только на этом Mac.")
+                .labelHelp(String(localized: "Разметить письма"))
             }
         }
+        .frame(minHeight: 32)
     }
 
     private var isRunning: Bool {
@@ -277,12 +291,12 @@ struct LabelFilterBar: View {
         case let .running(done, total):
             HStack(spacing: Space.xs) {
                 ProgressView().controlSize(.mini)
-                Text("\(done) из \(total)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Text("\(done) из \(total)").font(.caption).foregroundStyle(Palette.secondaryText).monospacedDigit()
             }
         case .failed(let message):
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.caption)
-                .foregroundStyle(Palette.warning)
+                .foregroundStyle(Palette.warningText)
                 .help(message)
         case .finished, .idle:
             EmptyView()
@@ -298,7 +312,7 @@ struct LabelFilterBar: View {
             HStack(spacing: Space.xs) {
                 if let label { Image(systemName: label.symbol).font(.app(.small, weight: .semibold)).foregroundStyle(label.tint) }
                 Text(title)
-                Text("\(count)").foregroundStyle(.secondary).monospacedDigit()
+                Text("\(count)").foregroundStyle(Palette.secondaryText).monospacedDigit()
             }
             .font(.caption)
             .padding(.horizontal, Space.md)
