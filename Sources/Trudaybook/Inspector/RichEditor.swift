@@ -36,6 +36,7 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
     /// Текст поправил человек (или вставка с отменой) — для сохранения
     /// заметки. Загрузка через `load` сюда не приходит.
     var onChange: (() -> Void)?
+    var onSelectionChange: (() -> Void)?
     /// Правка выделенного моделью — пункт «ИИ» в меню правой кнопки.
     /// `nil` — пункта нет (заметки, выключенный ИИ).
     var onRewrite: ((ModelPrompts.Rewrite) -> Void)?
@@ -230,6 +231,7 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
+        onSelectionChange?()
         let selected = (textView?.selectedRange().length ?? 0) > 0
         if selected != hasSelection { hasSelection = selected }
         refreshFormat()
@@ -881,6 +883,8 @@ struct RichFormatControls<Extras: View>: View {
     let noteTools: Bool
     let images: Bool
     @ViewBuilder let extras: Extras
+    @ViewState private var compact = false
+    @ViewState private var advancedExpanded = false
 
     init(editor: RichTextController, noteTools: Bool = false, images: Bool = false,
          @ViewBuilder extras: () -> Extras) {
@@ -893,45 +897,71 @@ struct RichFormatControls<Extras: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
             CollapsingFlow(expanded: true, spacing: Space.xs, lineSpacing: Space.xs) {
-                fontMenu
-                sizeMenu
-                RichFormatButton(symbol: "bold", help: String(localized: "Жирный (⌘B)"), selected: editor.format.bold, key: "b") {
-                    editor.toggleBold(); editor.focus()
-                }
-                RichFormatButton(symbol: "italic", help: String(localized: "Курсив (⌘I)"), selected: editor.format.italic, key: "i") {
-                    editor.toggleItalic(); editor.focus()
-                }
-                RichFormatButton(symbol: "underline", help: String(localized: "Подчёркнутый (⌘U)"), selected: editor.format.underline, key: "u") {
-                    editor.toggleUnderline(); editor.focus()
-                }
-                RichFormatButton(symbol: "strikethrough", help: String(localized: "Зачёркнутый"), selected: editor.format.strike) {
-                    editor.toggleStrike(); editor.focus()
-                }
+                if !compact { fontMenu; sizeMenu }
+                basicControls
+                if !compact { strikeButton }
                 styleMenu
-            }
-            CollapsingFlow(expanded: true, spacing: Space.xs, lineSpacing: Space.xs) {
-                paragraphMenu
-                listMenu
-                colorMenu
-                markerMenu
-                RichLinkButton(editor: editor)
-                tableMenu
-                if images {
-                    RichFormatButton(symbol: "photo", help: String(localized: "Вставить картинку (логотип) — до 300 точек в ширину"),
-                                     title: String(localized: "Картинка")) {
-                        let panel = NSOpenPanel()
-                        panel.allowedContentTypes = [.image]
-                        panel.allowsMultipleSelection = false
-                        if panel.runModal() == .OK, let url = panel.url, !editor.insertImage(from: url) { NSSound.beep() }
-                        editor.focus()
-                    }
+                if compact {
+                    listMenu
+                    RichLinkButton(editor: editor)
+                    Button { advancedExpanded.toggle() } label: {
+                        Label("Ещё", systemImage: advancedExpanded ? "chevron.up" : "ellipsis")
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, Space.xs)
+                            .background(Capsule().fill(Fill.faint))
+                    }.help("Дополнительное форматирование")
+                    extras
                 }
-                RichFormatButton(symbol: "eraser", help: String(localized: "Сбросить форматирование текста"),
-                                 title: String(localized: "Сброс")) { editor.clearFormatting() }
-                extras
+            }
+            if !compact || advancedExpanded {
+                CollapsingFlow(expanded: true, spacing: Space.xs, lineSpacing: Space.xs) {
+                    if compact { fontMenu; sizeMenu; strikeButton }
+                    paragraphMenu
+                    if !compact { listMenu }
+                    colorMenu
+                    markerMenu
+                    if !compact { RichLinkButton(editor: editor) }
+                    tableMenu
+                    extraFormatting
+                    if !compact { extras }
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 630 } action: { compact = $0 }
+    }
+
+    @ViewBuilder private var basicControls: some View {
+        RichFormatButton(symbol: "bold", help: String(localized: "Жирный (⌘B)"), selected: editor.format.bold, key: "b") {
+            editor.toggleBold(); editor.focus()
+        }
+        RichFormatButton(symbol: "italic", help: String(localized: "Курсив (⌘I)"), selected: editor.format.italic, key: "i") {
+            editor.toggleItalic(); editor.focus()
+        }
+        RichFormatButton(symbol: "underline", help: String(localized: "Подчёркнутый (⌘U)"), selected: editor.format.underline, key: "u") {
+            editor.toggleUnderline(); editor.focus()
+        }
+    }
+
+    private var strikeButton: some View {
+        RichFormatButton(symbol: "strikethrough", help: String(localized: "Зачёркнутый"), selected: editor.format.strike) {
+            editor.toggleStrike(); editor.focus()
+        }
+    }
+
+    @ViewBuilder private var extraFormatting: some View {
+        if images {
+            RichFormatButton(symbol: "photo", help: String(localized: "Вставить картинку (логотип) — до 300 точек в ширину"),
+                             title: String(localized: "Картинка")) {
+                let panel = NSOpenPanel()
+                panel.allowedContentTypes = [.image]
+                panel.allowsMultipleSelection = false
+                if panel.runModal() == .OK, let url = panel.url, !editor.insertImage(from: url) { NSSound.beep() }
+                editor.focus()
+            }
+        }
+        RichFormatButton(symbol: "eraser", help: String(localized: "Сбросить форматирование текста"),
+                         title: String(localized: "Сброс")) { editor.clearFormatting() }
     }
 
     private var fontMenu: some View {

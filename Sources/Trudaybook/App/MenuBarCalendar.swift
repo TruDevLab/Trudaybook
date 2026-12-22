@@ -366,8 +366,7 @@ struct MenuBarCalendarView: View {
     private func open(_ item: TimelineItem) {
         close()
         model.show(day: item.time)
-        model.selectedID = item.id
-        model.revealSelection()
+        model.selectTimelineItem(item)
         showMainWindow()
     }
 

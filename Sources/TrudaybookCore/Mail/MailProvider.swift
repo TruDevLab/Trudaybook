@@ -8,7 +8,7 @@ public struct MailBody: Hashable, Sendable {
     /// Приглашение на встречу — текст `text/calendar` (или вложения `.ics`).
     public var calendar: String?
 
-    public struct Attachment: Hashable, Sendable {
+    public struct Attachment: Hashable, Sendable, Codable {
         public var name: String
         public var size: Int
         public var mimeType: String
@@ -42,10 +42,10 @@ public struct MailBody: Hashable, Sendable {
 }
 
 /// Исходящее письмо.
-public struct OutgoingMail: Hashable, Sendable {
+public struct OutgoingMail: Hashable, Sendable, Codable {
     /// Цитата исходного письма — как в Mail: под своим текстом, со своим
     /// оформлением, без «>» в редакторе.
-    public struct Quote: Hashable, Sendable {
+    public struct Quote: Hashable, Sendable, Codable {
         /// «23 сентября 2026, 07:48, Анна пишет:»
         public var attribution: String
         public var html: String?
@@ -83,6 +83,9 @@ public struct OutgoingMail: Hashable, Sendable {
     /// Сохранённая версия в «Черновиках» (что вернул `saveDraft`): следующее
     /// сохранение её заменит, отправка — уберёт. `nil` — ещё не сохраняли.
     public var draftHandle: String?
+    /// Используются только для восстановления локального черновика.
+    public var recoveryID: UUID?
+    public var recoveryRichText: Data?
 
     public init(to: [Person], cc: [Person] = [], bcc: [Person] = [], subject: String, text: String, html: String? = nil,
                 quote: Quote? = nil, inReplyTo: String? = nil, references: [String] = [],

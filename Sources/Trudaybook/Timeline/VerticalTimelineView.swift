@@ -106,14 +106,8 @@ struct VerticalTimelineView: View {
     /// пока тащат, она подсвечена пунктиром.
     private func allDayRow(_ columns: DayColumns) -> some View {
         let whole = model.dayItems.filter(\.isAllDayBand).sorted { $0.title < $1.title }
-        return HStack(spacing: Space.sm) {
-            ForEach(whole) { item in
-                AllDayChip(item: item)
-            }
-            Spacer(minLength: 0)
-        }
+        return AllDayBand(items: whole)
         .frame(width: columns.eventEnd - columns.mailX, height: Self.allDayHeight, alignment: .leading)
-        .clipped()
         .contentShape(Rectangle())
         .modifier(AllDayDropTarget(day: model.day, occupied: !whole.isEmpty))
         .padding(.leading, Self.inset + columns.mailX)

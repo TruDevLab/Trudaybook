@@ -61,6 +61,12 @@ struct ItemContextMenu: View {
         Divider()
         action(.archive)
         action(.reschedule, String(localized: "Отложить…"))
+        if model.canPinToday(item) || model.todayPinnedDates[item.id] != nil {
+            Button { model.toggleTodayPin(item) } label: {
+                Label(model.todayPinnedDates[item.id] == nil ? String(localized: "Добавить в «Сегодня»") : String(localized: "Убрать из «Сегодня»"),
+                      systemImage: model.todayPinnedDates[item.id] == nil ? "pin" : "pin.slash")
+            }
+        }
         reopen
         priority
         LabelPicker(item: item)
@@ -88,7 +94,7 @@ struct ItemContextMenu: View {
             Label("Подробнее", systemImage: "info.circle")
         }
         if let link = info.link {
-            Button { MeetingOpener.open(link) } label: {
+            Button { if model.options.demo { model.selectedID = item.id } else { MeetingOpener.open(link) } } label: {
                 Label("Подключиться · \(link.provider.rawValue)", systemImage: "video.fill")
             }
         }

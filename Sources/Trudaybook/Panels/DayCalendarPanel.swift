@@ -28,7 +28,9 @@ struct DayCalendarPanel: View {
             Divider()
             GeometryReader { geometry in
                 let usual = VerticalTimelineView.hourHeight(model.hourWidth)
-                let hourHeight = embedded ? max(36, min(usual, Double(geometry.size.height) / 3)) : usual
+                // Высота виджета меняется после измерения соседей. Шкала
+                // от этого не сжимается, иначе прокрутка уезжает на полдня.
+                let hourHeight = embedded ? min(usual, 52) : usual
                 let scale = TimelineScale(dayStart: model.dayCalendarDay, hourWidth: hourHeight)
                 content(scale, width: geometry.size.width)
             }
@@ -62,7 +64,7 @@ struct DayCalendarPanel: View {
                 .font(.app(.body, weight: .semibold))
                 .lineLimit(1)
             Spacer(minLength: Space.sm)
-            if embedded || !isToday {
+            Group {
                 Button { if !isToday { model.showDayCalendarToday() }; scrollRequest += 1 } label: {
                     Group {
                         if isToday {
@@ -99,15 +101,9 @@ struct DayCalendarPanel: View {
     /// чтобы сделать встречу на весь день панели.
     private var allDayRow: some View {
         let whole = items.filter(\.isAllDayBand).sorted { $0.title < $1.title }
-        return HStack(spacing: Space.sm) {
-            ForEach(whole) { item in
-                AllDayChip(item: item)
-            }
-            Spacer(minLength: 0)
-        }
+        return AllDayBand(items: whole)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: VerticalTimelineView.allDayHeight)
-        .clipped()
         .contentShape(Rectangle())
         .modifier(AllDayDropTarget(day: model.dayCalendarDay, occupied: !whole.isEmpty))
         .padding(.leading, VerticalTimelineView.inset + VerticalTimelineView.hoursWidth)

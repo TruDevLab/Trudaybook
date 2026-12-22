@@ -16,6 +16,8 @@ struct MainView: View {
     /// Таймлайн тащат за ручку — насколько он сдвинут сейчас.
     @ViewState private var timelineDrag: Double = 0
     @ViewState private var compactTimelineExtras = false
+    @ViewState private var compactSummaryOpen = false
+    @ViewState private var timelineCompactMode: Bool?
 
     static let defaultInspectorWidth: Double = 640
     static let minInspectorWidth: Double = 380
@@ -39,7 +41,8 @@ struct MainView: View {
     /// и выбранное.
     private var home: some View {
         GeometryReader { geometry in
-            if geometry.size.width < Self.minTimelineWidth + Self.minInspectorWidth + Self.gap {
+            let preferredCompact = geometry.size.width < Self.minTimelineWidth + Self.minInspectorWidth + Self.gap
+            if timelineCompactMode ?? preferredCompact {
                 compactHome(height: geometry.size.height)
             } else {
                 VStack(spacing: Self.gap) {
@@ -47,17 +50,21 @@ struct MainView: View {
                         .tourSpot(.actionBar)
                         .padding(.horizontal, Self.gap)
                         .padding(.top, Self.gap)
-                        .padding(.bottom, CreateButton.labelInset(model.createActionsExpanded))
                         .zIndex(2)
                     GeometryReader { content in
                         let limit = max(Self.minInspectorWidth, content.size.width - Self.minTimelineWidth - Self.gap)
-                        let width = min(max(inspectorWidth, Self.minInspectorWidth), limit)
+                        let draftOnly = model.draft != nil && preferredCompact
+                        let width = draftOnly ? content.size.width - Self.gap : min(max(inspectorWidth, Self.minInspectorWidth), limit)
                         let columnWidth = max(0, content.size.width - width - Self.gap)
                         HStack(spacing: 0) {
                             timelineColumn(height: content.size.height)
                                 .frame(width: columnWidth)
+                                .opacity(draftOnly ? 0 : 1)
+                                .accessibilityHidden(draftOnly)
                             ResizeHandle(value: $inspectorWidth, current: width, range: Self.minInspectorWidth...limit, dimension: .width,
                                          growsTowardStart: true, reset: Self.defaultInspectorWidth, name: String(localized: "ширина правой панели"))
+                                .opacity(draftOnly ? 0 : 1)
+                                .allowsHitTesting(!draftOnly)
                             rightColumn(height: content.size.height - Self.gap)
                                 .frame(width: width - Self.gap)
                                 .frame(maxHeight: .infinity)
@@ -67,6 +74,10 @@ struct MainView: View {
                     }
                 }
             }
+            Color.clear.frame(width: 0, height: 0)
+                .onAppear { timelineCompactMode = preferredCompact }
+                .onChange(of: preferredCompact) { _, value in if model.draft == nil { timelineCompactMode = value } }
+                .onChange(of: model.draft == nil) { _, empty in if empty { timelineCompactMode = preferredCompact } }
         }
     }
 
@@ -80,14 +91,20 @@ struct MainView: View {
             .padding(.leading, Self.barLeading)
             .padding(.trailing, Space.sm)
             .frame(height: Self.barHeight)
-            .padding(.bottom, CreateButton.labelInset(model.createActionsExpanded))
             .zIndex(2)
             GeometryReader { geometry in
-                let rightWidth = max(340, min(inspectorWidth, geometry.size.width * 0.48))
-                let leftWidth = max(0, geometry.size.width - rightWidth - Self.gap)
-                HStack(alignment: .top, spacing: Self.gap) {
+                let single = geometry.size.width < 990
+                let toolOpen = model.assistantOpen || model.phoneOpen || model.dayCalendarOpen
+                let showRight = !single || toolOpen || model.inspectorHasContent || compactSummaryOpen
+                let rightWidth = single ? geometry.size.width : max(340, min(inspectorWidth, geometry.size.width * 0.48))
+                let leftWidth = single ? geometry.size.width : max(0, geometry.size.width - rightWidth - Self.gap)
+                ZStack(alignment: .trailing) {
                     ScrollView {
                         VStack(spacing: Self.gap) {
+                            if single {
+                                Button { compactSummaryOpen = true } label: { Label("Сводка дня", systemImage: "calendar.badge.clock") }
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                            }
                             if model.timelineAtBottom { MailListPanel().frame(height: 300) }
                             if leftWidth < 430 {
                                 VStack(alignment: .leading, spacing: Space.xs) {
@@ -120,9 +137,25 @@ struct MainView: View {
                             .padding(Space.sm)
                         }
                     }.frame(width: leftWidth).clipped()
-                    rightColumn(height: geometry.size.height)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .opacity(single && showRight ? 0 : 1)
+                        .accessibilityHidden(single && showRight)
+                        .allowsHitTesting(!single || !showRight)
+                    VStack(spacing: Space.xs) {
+                        if single && !toolOpen && model.inspectorHasContent && model.draft == nil {
+                            Button { model.showDayOverview() } label: { Label("К таймлайну", systemImage: "chevron.left") }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else if single && compactSummaryOpen && !toolOpen && !model.inspectorHasContent {
+                            Button { compactSummaryOpen = false } label: { Label("К таймлайну", systemImage: "chevron.left") }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        rightColumn(height: geometry.size.height)
+                    }
                         .frame(width: rightWidth, alignment: .top)
                         .frame(maxHeight: .infinity)
+                        .opacity(showRight ? 1 : 0)
+                        .allowsHitTesting(showRight)
+                        .accessibilityHidden(!showRight)
                         .tourSpot(.inspector)
                 }
             }
@@ -177,14 +210,18 @@ struct MainView: View {
                 switch model.section {
                 case .home:
                     if model.dashboardHome {
-                        DashboardView(phone: model.phone).transition(.opacity)
+                        TodayView(phone: model.phone).transition(.opacity)
                     } else {
                         home.transition(.opacity)
                     }
                 case .calendar:
                     CalendarSectionView().transition(.opacity)
                 case .mail:
-                    MailSectionView().transition(.opacity)
+                    if model.savedFiltersOpen {
+                        SavedFiltersView(phone: model.phone).transition(.opacity)
+                    } else {
+                        MailSectionView().transition(.opacity)
+                    }
                 case .notes:
                     NotesSectionView(state: model.notesSectionState).transition(.opacity)
                 case .phone:
@@ -578,7 +615,7 @@ struct HomeScreenSwitcher: View {
     var body: some View {
         CapsulePicker("Главный экран", selection: $model.dashboardHome, values: [true, false], glass: true) { dashboard in
             if dashboard {
-                Text("Дашборд")
+                Text("Сегодня")
             } else {
                 Text("Таймлайн дня")
             }
@@ -598,7 +635,7 @@ struct ActionBar: View {
     var body: some View {
         HStack(spacing: Space.lg) {
             HomeScreenSwitcher()
-            if !model.createActionsExpanded {
+            Group {
                 // Только значки: подпись — при наведении. Кнопки — одной стеклянной
                 // капсулой, как группа в панели инструментов macOS 26.
                 buttons(compact: true)
@@ -617,7 +654,7 @@ struct ActionBar: View {
                     PhoneButton(phone: model.phone)
                         .tourSpot(.phoneButton)
                 }
-            } else { Spacer(minLength: 0) }
+            }
             // «Создать» — отдельно от действий над выбранным, в правом краю.
             CreateButton()
                 .tourSpot(.create)
@@ -650,6 +687,26 @@ struct MailStatus: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
+        HStack(spacing: Space.sm) {
+            if !model.recoverableDrafts.isEmpty {
+                Menu {
+                    ForEach(model.recoverableDrafts) { record in
+                        Button(record.mail.subject.isEmpty ? String(localized: "Письмо без темы") : record.mail.subject) {
+                            model.recoverDraft(record)
+                        }
+                    }
+                } label: {
+                    Label("\(model.recoverableDrafts.count)", systemImage: "doc.badge.clock")
+                        .foregroundStyle(Palette.warningText)
+                }
+                .labelHelp(String(localized: "Восстановить черновики"))
+                .fixedSize()
+            }
+            connection
+        }
+    }
+
+    @ViewBuilder private var connection: some View {
         // `--showcase` — снимки для README: тестовые данные без таблички.
         if model.options.demo, model.accounts.isEmpty, model.options.showcase {
             EmptyView()
@@ -924,9 +981,48 @@ struct AllDayChip: View {
             .opacity(done ? 0.5 : 1)
             .contentShape(Capsule())
             .help("\(item.title)\n\(Format.when(item))")
-            .onTapGesture { model.selectedID = item.id }
-            .actsAsButton { model.selectedID = item.id }
+            .onTapGesture { model.selectTimelineItem(item) }
+            .actsAsButton { model.selectTimelineItem(item) }
+            .focusable()
+            .keyboardFocusRing()
+            .onKeyPress(.space) { model.selectTimelineItem(item); return .handled }
             .draggable(item.id)
+    }
+}
+
+/// Даже если полосе тесно, все события можно прочесть и открыть из меню.
+struct AllDayBand: View {
+    @EnvironmentObject private var model: AppModel
+    let items: [TimelineItem]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Space.sm) {
+                chips
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: Space.xs) {
+            ScrollView(.horizontal) {
+                HStack(spacing: Space.sm) {
+                    chips
+                }
+                .frame(maxHeight: .infinity, alignment: .center)
+            }
+            .scrollIndicators(.never)
+            if !items.isEmpty {
+                Menu {
+                    ForEach(items) { item in Button(item.title) { model.selectTimelineItem(item) } }
+                } label: { Label("\(items.count)", systemImage: "list.bullet") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                    .labelHelp(String(localized: "События на весь день"))
+                    .fixedSize()
+            }
+            }
+        }
+    }
+
+    private var chips: some View {
+        ForEach(items) { item in AllDayChip(item: item).fixedSize(horizontal: true, vertical: false) }
     }
 }
 

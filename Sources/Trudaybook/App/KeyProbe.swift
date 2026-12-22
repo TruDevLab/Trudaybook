@@ -54,7 +54,37 @@ enum KeyProbe {
         }
         for (index, step) in steps.enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2 + Double(index) * 0.6) {
-                press(step)
+                if step == "remove-draft-attachment", model.options.demo,
+                   model.draft?.attachments.isEmpty == false {
+                    // Действие редактора без зависимости от активности окна в системе.
+                    model.draft?.attachments.removeLast()
+                } else if step == "recover-draft", model.options.demo, let record = model.recoverableDrafts.first {
+                    DebugLog.write("проба восстановления: получателей \(record.mail.to.count), вложений \(record.mail.attachments.count)")
+                    model.recoverDraft(record)
+                } else if step == "paste-note-image", model.options.demo,
+                          let tiff = NSApp.applicationIconImage.tiffRepresentation {
+                    let clipboard = NSPasteboard.withUniqueName()
+                    clipboard.setData(tiff, forType: .tiff)
+                    let result = VisualNoteWebView.focused(in: NSApp.keyWindow)?.editor?.pasteImage(from: clipboard)
+                        ?? (NSApp.keyWindow?.firstResponder as? NoteTextView)?.pasteImage(from: clipboard) ?? false
+                    DebugLog.write("проба картинки в заметку: \(result)")
+                    clipboard.releaseGlobally()
+                } else if model.options.demo, step == "note-test-source" {
+                    model.notesSectionState.sourceMode.toggle()
+                } else if model.options.demo, step == "note-test-reopen", let key = model.notesSectionState.selectedKey {
+                    model.notesSectionState.session.close()
+                    model.notesSectionState.open(key, model: model)
+                } else if model.options.demo, step.hasPrefix("note-test-"),
+                          let editor = VisualNoteWebView.focused(in: NSApp.keyWindow)?.editor {
+                    switch step {
+                    case "note-test-table": editor.table(columns: 2, rows: 2, header: String(localized: "Столбец"))
+                    case "note-test-bold": editor.command("bold")
+                    case "note-test-list": editor.command("insertUnorderedList")
+                    case "note-test-row": editor.command("tableRow")
+                    case "note-test-column": editor.command("tableColumn")
+                    default: break
+                    }
+                } else { press(step) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                     let window = NSApp.keyWindow
                     let responder = window?.firstResponder.map { String(describing: type(of: $0)) } ?? "—"

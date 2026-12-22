@@ -10,7 +10,7 @@ struct PhoneSectionView: View {
     @ViewState private var wide = false
 
     var body: some View {
-        SectionPage(.phone, capsule: capsule) {
+        SectionPage(.phone, capsule: wide ? nil : capsule) {
             GeometryReader { geometry in
                 PhonePanel(phone: model.phone, wide: geometry.size.width >= 980, standalone: true)
                     .onGeometryChange(for: Bool.self) { $0.size.width >= 980 } action: { wide = $0 }
@@ -26,25 +26,23 @@ struct PhoneSectionView: View {
         return SectionCapsule(
             leading: [
                 CapsuleItem(id: "all", title: String(localized: "Все звонки"), symbol: "clock",
-                            selected: wide ? !choice.missedOnly : choice.tab == .recents) { choice.missedOnly = false; choice.tab = .recents },
+                            selected: choice.tab == .recents) { choice.select(.recents) },
                 CapsuleItem(id: "missed", title: String(localized: "Пропущенные"), symbol: "phone.arrow.down.left",
-                            selected: wide ? choice.missedOnly : choice.tab == .missed) { choice.missedOnly = true; choice.tab = .missed },
+                            selected: choice.tab == .missed) { choice.select(.missed) },
             ],
-            trailing: (wide ? [] : [
+            trailing: [
                 CapsuleItem(id: "contacts", title: String(localized: "Номера"), symbol: "person.crop.rectangle",
-                            selected: choice.tab == .contacts) { choice.favoritesOnly = false; choice.tab = .contacts }
-            ]) + [
+                            selected: choice.tab == .contacts) { choice.select(.contacts) },
                 CapsuleItem(id: "favorites", title: String(localized: "Избранные"), symbol: choice.favoritesOnly ? "star.fill" : "star",
-                            selected: wide ? choice.favoritesOnly : choice.tab == .favorites, segment: !wide,
-                            help: wide ? String(localized: "Справа — только избранные номера") : String(localized: "Избранные")) {
-                    choice.favoritesOnly = wide ? !choice.favoritesOnly : true
-                    choice.tab = choice.favoritesOnly ? .favorites : .contacts
+                            selected: choice.tab == .favorites, help: String(localized: "Избранные")) {
+                    choice.select(.favorites)
                 },
                 CapsuleItem(id: "redial", title: String(localized: "Перезвонить"), symbol: "arrow.uturn.left",
                             segment: false,
                             help: lastCall.map { String(localized: "Позвонить: \(phone.book.displayName(for: $0.number, fallback: $0.name))") }
                                 ?? String(localized: "Звонков ещё не было")) {
                     guard let lastCall, phone.isRegistered, !phone.inCall else { return }
+                    phone.dialed = lastCall.number
                     phone.dial(lastCall.number)
                 },
             ]

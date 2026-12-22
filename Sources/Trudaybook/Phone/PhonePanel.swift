@@ -59,18 +59,16 @@ struct PhonePanel: View {
                     }
                 }
             } else if standalone {
-                ScrollView {
-                    VStack(spacing: Space.lg) {
+                VStack(spacing: Space.sm) {
                         top
                         if phone.enabled, phone.account.isComplete {
                             PhoneTodayLine(phone: phone, now: model.now)
-                            if choice.tab == .contacts || choice.tab == .favorites {
-                                contactSearch
-                                contacts
-                            } else { recents }
+                            if choice.tab == .contacts || choice.tab == .favorites { contactSearch.padding(.horizontal, Space.lg) }
+                            lists
+                        } else {
+                            Spacer(minLength: 0)
                         }
-                    }.padding(Space.lg)
-                }.background(Panel())
+                }.padding(Space.lg).background(Panel())
             } else {
                 narrow
             }
@@ -88,10 +86,10 @@ struct PhonePanel: View {
                 if elapsed > 300 { DebugLog.write("телефон: панель открылась за \(elapsed) мс") }
             }
             phone.markMissedSeen()
-            numberFocused = true
+            numberFocused = wide || choice.keypadExpanded
         }
         .onChange(of: phone.dialFocusRequest) { _, _ in
-            if !phone.inCall { numberFocused = true }
+            if !phone.inCall { choice.keypadExpanded = true; numberFocused = true }
         }
     }
 
@@ -104,7 +102,25 @@ struct PhonePanel: View {
             HStack {
                 Text(title).font(.headline)
                 Spacer(minLength: 0)
-                if title == String(localized: "Журнал звонков") { historyMenu }
+                if title == String(localized: "Журнал звонков") {
+                    Menu {
+                        Button("Все звонки") { choice.select(.recents) }
+                        Button("Пропущенные") { choice.select(.missed) }
+                    } label: { Image(systemName: choice.missedOnly ? "phone.arrow.down.left" : "line.3.horizontal.decrease") }
+                        .labelHelp(choice.missedOnly ? String(localized: "Пропущенные") : String(localized: "Все звонки"))
+                        .fixedSize()
+                    if let last = phone.book.calls.first {
+                        BarIconButton(symbol: "arrow.uturn.left", help: String(localized: "Позвонить: \(phone.book.displayName(for: last.number, fallback: last.name))")) {
+                            phone.dialed = last.number
+                            phone.dial(last.number)
+                        }.disabled(!phone.isRegistered || phone.inCall)
+                    }
+                    historyMenu
+                } else {
+                    Button { choice.select(choice.favoritesOnly ? .contacts : .favorites) } label: {
+                        Image(systemName: choice.favoritesOnly ? "star.fill" : "star")
+                    }.labelHelp(String(localized: "Избранные"))
+                }
             }
             .padding(.horizontal, Space.lg)
             .frame(height: AssistantChatView.tabsHeight)
@@ -174,14 +190,12 @@ struct PhonePanel: View {
             }
             if !wide, !standalone, phone.enabled, phone.account.isComplete {
                 // В боковой панели нет нижней капсулы раздела.
-                CapsulePicker("", selection: Binding(get: { choice.tab == .missed ? .recents : choice.tab == .favorites ? .contacts : choice.tab },
-                                              set: { tab in
-                                                  choice.tab = tab
-                                              }), values: [Tab.recents, Tab.contacts]) { value in
+                CapsulePicker("", selection: Binding(get: { choice.tab }, set: choice.select), values: [Tab.recents, Tab.missed, Tab.contacts, Tab.favorites]) { value in
                     switch value {
                     case Tab.recents: Text("Недавние")
                     case Tab.contacts: Text("Номера")
-                    default: Text("Номера")
+                    case Tab.missed: Text("Пропущенные")
+                    case Tab.favorites: Text("Избранные")
                     }
                 }
                 .padding(.horizontal, Space.xl)
@@ -235,8 +249,13 @@ struct PhonePanel: View {
     private var dialer: some View {
         VStack(spacing: Space.lg) {
             HStack(spacing: Space.sm) {
-                // Место под стирание и слева — чтобы номер стоял ровно посередине.
-                Color.clear.frame(width: 28, height: 28)
+                if wide {
+                    // Номер стоит посередине; справа такая же ширина для стирания.
+                    Color.clear.frame(width: 28, height: 28)
+                } else {
+                    BarIconButton(symbol: "circle.grid.3x3.fill", tint: choice.keypadExpanded ? Color.accentColor : nil,
+                                  help: String(localized: "Клавиши набора")) { choice.keypadExpanded.toggle() }
+                }
                 TextField("Номер или добавочный", text: $phone.dialed)
                     .textFieldStyle(GlassTextFieldStyle())
                     .font(.app(.title, weight: .medium))
@@ -255,12 +274,22 @@ struct PhonePanel: View {
                 .opacity(phone.dialed.isEmpty ? 0 : 1)
                 .disabled(phone.dialed.isEmpty)
                 .labelHelp(String(localized: "Стереть цифру"))
+                if !wide {
+                    Button { callDialed() } label: { Image(systemName: "phone.fill") }
+                        .buttonStyle(.borderedProminent).tint(Palette.success)
+                        .labelHelp(String(localized: "Позвонить"))
+                        .disabled(PhoneNumber.dialable(phone.dialed).isEmpty || !phone.isRegistered)
+                }
             }
             .padding(.horizontal, Space.xl)
             matchLine
-            Keypad(phone: phone) { phone.dialed.append($0) }
-            RoundCallButton(symbol: "phone.fill", tint: Palette.success, title: String(localized: "Позвонить")) { callDialed() }
-                .disabled(PhoneNumber.dialable(phone.dialed).isEmpty || !phone.isRegistered)
+            if wide || choice.keypadExpanded {
+                Keypad(phone: phone) { phone.dialed.append($0) }
+            }
+            if wide {
+                RoundCallButton(symbol: "phone.fill", tint: Palette.success, title: String(localized: "Позвонить")) { callDialed() }
+                    .disabled(PhoneNumber.dialable(phone.dialed).isEmpty || !phone.isRegistered)
+            }
         }
         .tourSpot(.phone)
     }
@@ -330,7 +359,7 @@ struct PhonePanel: View {
     }
 
     @ViewBuilder private var recents: some View {
-        let missedOnly = wide ? choice.missedOnly : choice.tab == .missed
+        let missedOnly = choice.missedOnly
         let calls = missedOnly ? phone.book.calls.filter { $0.outcome == .missed } : phone.book.calls
         if calls.isEmpty {
             EmptyState(symbol: "phone.arrow.down.left",
@@ -368,7 +397,7 @@ struct PhonePanel: View {
             .padding(.horizontal, Space.md)
             .padding(.vertical, Space.sm)
         }
-        let favoritesOnly = wide ? choice.favoritesOnly : choice.tab == .favorites
+        let favoritesOnly = choice.favoritesOnly
         let query = wide ? choice.query.trimmingCharacters(in: .whitespaces) : ""
         let digits = PhoneNumber.dialable(query)
         let shown = phone.book.sortedContacts
@@ -442,7 +471,7 @@ private struct CallCard: View {
                     .foregroundStyle(Palette.successText)
             }
         case let .ended(reason):
-            Text(PhoneFormat.ending(reason)).foregroundStyle(PhoneFormat.isTrouble(reason) ? Palette.danger : .secondary)
+            Text(PhoneFormat.ending(reason)).foregroundStyle(PhoneFormat.isTrouble(reason) ? Palette.dangerText : Palette.secondaryText)
         }
     }
 
@@ -609,12 +638,12 @@ private struct RecentRow: View {
     var body: some View {
         HStack(spacing: Space.lg) {
             Image(systemName: record.direction == .incoming ? "phone.arrow.down.left" : "phone.arrow.up.right")
-                .foregroundStyle(record.isMissed ? Palette.danger : .secondary)
+                .foregroundStyle(record.isMissed ? Palette.dangerText : Palette.secondaryText)
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: Space.xxs) {
                 Text(name)
                     .font(.app(.body, weight: record.isMissed ? .semibold : .regular))
-                    .foregroundStyle(record.isMissed ? Palette.danger : .primary)
+                    .foregroundStyle(record.isMissed ? Palette.dangerText : .primary)
                     .lineLimit(1)
                 Text(detail)
                     .font(.app(.label))
@@ -966,6 +995,17 @@ final class PhoneListChoice: ObservableObject {
     @Published var missedOnly = false
     @Published var favoritesOnly = false
     @Published var query = ""
+    @Published var keypadExpanded = false
+
+    func select(_ tab: PhonePanel.Tab) {
+        self.tab = tab
+        switch tab {
+        case .recents: missedOnly = false
+        case .missed: missedOnly = true
+        case .contacts: favoritesOnly = false
+        case .favorites: favoritesOnly = true
+        }
+    }
 }
 
 /// «Звук» под набором в разделе: какой микрофон и динамик у звонков —

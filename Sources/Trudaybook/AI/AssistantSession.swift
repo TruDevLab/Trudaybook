@@ -86,7 +86,23 @@ final class AssistantSession: ObservableObject {
     /// Разговор, в котором модель сейчас пишет: модель одна — и вопрос один.
     @Published private(set) var answeringID: UUID?
     /// Приложено к следующему вопросу.
-    @Published var attachments: [ChatAttachment] = []
+    @Published var attachments: [ChatAttachment] = [] {
+        didSet { dialogAttachments[currentID] = attachments }
+    }
+    private var dialogAttachments: [UUID: [ChatAttachment]] = [:]
+    @Published var inputText = "" { didSet { dialogInputs[currentID] = inputText } }
+    private var dialogInputs: [UUID: String] = [:]
+    @Published private var mutedSelections: [UUID: String] = [:]
+    var selectedContext: TimelineItem? {
+        guard let item = app?.selectedItem, mutedSelections[currentID] != item.id else { return nil }
+        return item
+    }
+
+    func muteSelectedContext() {
+        mutedSelections[currentID] = app?.selectedItem?.id
+    }
+
+    func restoreSelectedContext() { mutedSelections[currentID] = nil }
     /// Модель для чата; `nil` — та же, что у остального ИИ.
     @Published var model: String? {
         didSet {
@@ -122,20 +138,25 @@ final class AssistantSession: ObservableObject {
     /// Новый разговор. Пустой уже есть — к нему: двух пустых вкладок не бывает.
     func newDialog() {
         if let empty = dialogs.first(where: { $0.entries.isEmpty }) {
-            currentID = empty.id
+            select(empty.id)
             return
         }
         if dialogs.count >= Self.maxDialogs, let old = dialogs.first(where: { $0.id != answeringID }) {
             dialogs.removeAll { $0.id == old.id }
+            dialogAttachments[old.id] = nil
+            dialogInputs[old.id] = nil
+            mutedSelections[old.id] = nil
         }
         let dialog = ChatDialog()
         dialogs.append(dialog)
-        currentID = dialog.id
+        select(dialog.id)
     }
 
     func select(_ id: UUID) {
-        guard dialogs.contains(where: { $0.id == id }) else { return }
+        guard id != currentID, dialogs.contains(where: { $0.id == id }) else { return }
         currentID = id
+        attachments = dialogAttachments[id] ?? []
+        inputText = dialogInputs[id] ?? ""
     }
 
     /// Закрыть разговор. Последний не исчезает — становится пустым.
@@ -143,9 +164,12 @@ final class AssistantSession: ObservableObject {
         if answeringID == id { stop() }
         guard let index = dialogs.firstIndex(where: { $0.id == id }) else { return }
         dialogs.remove(at: index)
+        dialogAttachments[id] = nil
+        dialogInputs[id] = nil
+        mutedSelections[id] = nil
         if dialogs.isEmpty { dialogs = [ChatDialog()] }
         if currentID == id || !dialogs.contains(where: { $0.id == currentID }) {
-            currentID = dialogs[min(index, dialogs.count - 1)].id
+            select(dialogs[min(index, dialogs.count - 1)].id)
         }
     }
 
@@ -158,6 +182,12 @@ final class AssistantSession: ObservableObject {
         guard !text.isEmpty || !attachments.isEmpty, !busy, let app else { return }
         let dialogID = currentID
         let attached = attachments
+        // Явно приложенное письмо/встреча имеет приоритет. Выбор в основном
+        // окне может поменяться за время загрузки календаря и ответа модели.
+        let hasExplicitContext = attached.contains { attachment in
+            switch attachment.kind { case .letter, .event: true; default: false }
+        }
+        let selected = hasExplicitContext ? nil : selectedContext
         attachments = []
         let history = current.entries.suffix(Assistant.maxTurns)
         let questionEntry = ChatEntry(role: .user, text: text, attachments: attached)
@@ -173,7 +203,7 @@ final class AssistantSession: ObservableObject {
         task = Task {
             let (prompt, images) = await Self.prompt(text, attached: attached, app: app)
             update(dialogID, questionEntry.id) { $0.prompt = prompt }
-            let context = await Self.context(app: app, question: text)
+            let context = await Self.context(app: app, question: text, selected: selected)
             let now = Format.dayTitle(app.now) + " " + String(app.calendar.component(.year, from: app.now)) + ", " + Format.time(app.now)
             let days = Assistant.days(from: app.now, calendar: app.calendar, language: AppLanguage.code)
             let system = Assistant.systemPrompt(now: now, days: days, context: context, language: AppLanguage.code)
@@ -401,7 +431,7 @@ final class AssistantSession: ObservableObject {
     /// Сколько всего знаков контекста: местная модель на длинном теряет начало.
     static let maxContext = 16_000
 
-    static func context(app: AppModel, question: String) async -> String {
+    static func context(app: AppModel, question: String, selected: TimelineItem?) async -> String {
         let calendar = app.calendar
         let today = calendar.startOfDay(for: app.now)
         // Со вчера — для «что было вчера», на десять дней вперёд — для планов.
@@ -417,7 +447,7 @@ final class AssistantSession: ObservableObject {
         if !me.isEmpty { lines.append("Мои адреса: " + me.joined(separator: ", ")) }
 
         // Открытое сейчас — подробнее: о нём чаще всего и спрашивают.
-        if let item = app.selectedItem {
+        if let item = selected {
             lines.append("\nОткрыто сейчас:")
             switch item.kind {
             case .mail:
@@ -425,7 +455,7 @@ final class AssistantSession: ObservableObject {
                     lines.append("Письмо «\(item.title)» от \(mail.from.formatted), \(Format.dayTitle(item.time)) \(Format.time(item.time))")
                     lines.append("Кому: " + mail.to.map(\.formatted).joined(separator: ", "))
                 }
-                if let body = app.body {
+                if let body = await app.letterBody(of: item.id) {
                     lines.append(String(MailModel.plainText(body).prefix(5000)))
                 }
             case .event:

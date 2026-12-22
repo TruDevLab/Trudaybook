@@ -13,6 +13,10 @@ struct DaySummary: View {
     static let mailLimit = 4
     @ViewState private var showAllMail = false
     @ViewState private var weekExpanded = false
+    @ViewState private var meetingsExpanded = false
+    @ViewState private var remindersExpanded = false
+    var timelineVisible = false
+    var reminderWidgetVisible = false
 
     var body: some View {
         let items = model.dayItems
@@ -25,6 +29,7 @@ struct DaySummary: View {
             .filter { $0.kind == .reminder && !model.status(of: $0).isDone }
             .sorted { $0.time < $1.time }
         let mail = model.inboxUnread
+        let overdue = overdueReminders(reminders)
 
         ScrollView {
             VStack(alignment: .leading, spacing: Space.section) {
@@ -37,11 +42,26 @@ struct DaySummary: View {
                 }
                 section(String(localized: "Непрочитанные"), symbol: "envelope.badge", items: mail,
                         limit: showAllMail ? nil : Self.mailLimit, empty: String(localized: "Всё прочитано"), unread: true)
-                if !reminders.isEmpty {
-                    section(String(localized: "Напоминания"), symbol: "bell", items: reminders, empty: "")
+                if !overdue.isEmpty {
+                    section(String(localized: "Просроченные напоминания"), symbol: "bell.badge", items: overdue, empty: "")
                 }
-                section(String(localized: "Встречи впереди"), symbol: "calendar", items: meetings,
-                        empty: String(localized: "Встреч больше нет"))
+                if reminderWidgetVisible {
+                    if !reminders.isEmpty {
+                        collapsedSection(String(localized: "Напоминания"), symbol: "bell", items: reminders,
+                                         expanded: $remindersExpanded)
+                    }
+                } else {
+                    let overdueIDs = Set(overdue.map(\.id))
+                    let upcoming = reminders.filter { !overdueIDs.contains($0.id) }
+                    if !upcoming.isEmpty { section(String(localized: "Напоминания"), symbol: "bell", items: upcoming, empty: "") }
+                }
+                if timelineVisible, !meetings.isEmpty {
+                    collapsedSection(String(localized: "Встречи впереди"), symbol: "calendar", items: meetings,
+                                     expanded: $meetingsExpanded)
+                } else {
+                    section(String(localized: "Встречи впереди"), symbol: "calendar", items: meetings,
+                            empty: String(localized: "Встреч больше нет"))
+                }
                 DisclosureGroup(isExpanded: $weekExpanded) {
                     WeekAhead().padding(.top, Space.sm)
                 } label: {
@@ -50,6 +70,27 @@ struct DaySummary: View {
             }
             .padding(Space.section)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func overdueReminders(_ reminders: [TimelineItem]) -> [TimelineItem] {
+        var seen = Set<String>()
+        return (reminders + model.overdueReminderItems).filter { item in
+            item.time < model.now && (!item.isAllDayBand || !model.calendar.isDate(item.time, inSameDayAs: model.now))
+                && seen.insert(item.id).inserted
+        }.sorted { $0.time < $1.time }
+    }
+
+    private func collapsedSection(_ title: String, symbol: String, items: [TimelineItem], expanded: Binding<Bool>) -> some View {
+        DisclosureGroup(isExpanded: expanded) {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                ForEach(items) { SummaryRow(item: $0) }
+            }.padding(.top, Space.xs)
+        } label: {
+            HStack(spacing: Space.sm) {
+                Label(title, systemImage: symbol).font(.headline)
+                Tag(text: "\(items.count)", tint: .secondary, style: .neutral, size: .compact)
+            }
         }
     }
 

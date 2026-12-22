@@ -17,10 +17,10 @@ enum ComposeWindow {
     static var current: NSWindow? { windows.values.first }
     static var isKey: Bool { windows.values.contains { $0.isKeyWindow } }
 
-    static func show(_ draft: OutgoingMail, model: AppModel) {
+    static func show(_ draft: OutgoingMail, model: AppModel, replyingTo itemID: String? = nil, item: TimelineItem? = nil, transferred: Bool = false, selection: NSRange? = nil) {
         let id = UUID()
-        let state = ComposeWindowState(draft: draft, model: model) { close(id) }
-        let hosting = NSHostingView(rootView: ComposeWindowView(state: state).environmentObject(model).glassControls())
+        let state = ComposeWindowState(draft: draft, model: model, replyingTo: itemID) { close(id) }
+        let hosting = NSHostingView(rootView: ComposeWindowView(state: state, item: item, transferred: transferred, selection: selection).environmentObject(model).glassControls())
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 720, height: 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -72,11 +72,13 @@ final class ComposeWindowState: ObservableObject {
     @Published private(set) var isSending = false
     @Published var problem: String?
     private weak var model: AppModel?
+    let replyItemID: String?
     private let onClose: () -> Void
 
-    init(draft: OutgoingMail, model: AppModel, onClose: @escaping () -> Void) {
+    init(draft: OutgoingMail, model: AppModel, replyingTo itemID: String? = nil, onClose: @escaping () -> Void) {
         self.draft = draft
         self.model = model
+        replyItemID = itemID
         self.onClose = onClose
     }
 
@@ -85,7 +87,7 @@ final class ComposeWindowState: ObservableObject {
         isSending = true
         problem = nil
         Task {
-            let failure = await model.send(draft)
+            let failure = await model.send(draft, replyingTo: replyItemID)
             isSending = false
             if let failure {
                 problem = failure
@@ -98,6 +100,9 @@ final class ComposeWindowState: ObservableObject {
 
 private struct ComposeWindowView: View {
     @ObservedObject var state: ComposeWindowState
+    let item: TimelineItem?
+    let transferred: Bool
+    let selection: NSRange?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -109,8 +114,8 @@ private struct ComposeWindowView: View {
                     .padding(.horizontal, Space.xxl)
                     .padding(.top, Space.md)
             }
-            ComposerView(item: nil, draft: $state.draft, isSending: state.isSending,
-                         onSend: state.send, onCancel: { state.draft = nil })
+            ComposerView(item: item, draft: $state.draft, isSending: state.isSending,
+                         onSend: state.send, onCancel: { state.draft = nil }, recoveryReplyID: state.replyItemID, transferredDraft: transferred, initialSelection: selection)
         }
         .frame(minWidth: 520, minHeight: 480)
         .background(Color(nsColor: .textBackgroundColor))

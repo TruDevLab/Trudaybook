@@ -449,6 +449,7 @@ struct MailListPanel: View {
     }
 
     @ViewBuilder private var listBody: some View {
+        let items = model.listItems
         if model.relatedTarget != nil { RelatedFilterBar() } else {
         // Где искать — кнопками, а не «от:» руками. Видны, пока ищут.
         if searchFocused || !model.searchText.isEmpty || model.searchScope != .all {
@@ -459,24 +460,32 @@ struct MailListPanel: View {
             LabelFilterBar()
         }
 
-        if let results = model.searchResults {
+        if model.searchResults != nil {
             HStack {
-                Text("В тексте писем найдено: \(results.count)")
+                Text("В тексте писем найдено: \(items.count)")
                 Spacer()
                 Button("Сбросить") { model.searchText = "" }.buttonStyle(.link)
             }
             .font(.caption)
             .foregroundStyle(Palette.secondaryText)
             .padding(.horizontal, Space.sm)
-        } else if !model.searchText.isEmpty, model.searchScope == .all {
-            Button("Искать «\(model.searchText)» в тексте писем на сервере  ⏎") { model.searchOnServer() }
-                .buttonStyle(.link)
-                .font(.caption)
-                .padding(.horizontal, Space.sm)
+        } else if !model.searchText.isEmpty {
+            HStack(spacing: Space.sm) {
+                Text("Найдено: \(items.count)")
+                    .foregroundStyle(Palette.secondaryText)
+                    .fixedSize()
+                Spacer(minLength: 0)
+                if model.searchScope == .all {
+                    Button("В тексте на сервере  ⏎") { model.searchOnServer() }
+                        .buttonStyle(.link)
+                        .help("Искать «\(model.searchText)» в тексте писем на сервере  ⏎")
+                }
+            }
+            .font(.caption)
+            .padding(.horizontal, Space.sm)
         }
 
         }
-        let items = model.listItems
         if items.isEmpty {
             EmptyState(symbol: emptySymbol, text: emptyText,
                        loading: model.isLoadingList || (model.listMode == .inbox && model.isAwaitingFirstMail && model.searchText.isEmpty))
@@ -769,30 +778,39 @@ struct RescheduleSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: Space.md) {
+            VStack(spacing: Space.xs) {
                 ForEach(options) { option in
                     Button {
                         model.reschedule(item, to: option.date)
                         dismiss()
                     } label: {
-                        VStack(alignment: .leading, spacing: Space.xxs) {
+                        HStack(spacing: Space.md) {
                             Text(option.title).font(.body.weight(.medium))
+                            Spacer(minLength: Space.sm)
                             Text(Format.relative(option.date, now: model.now))
-                                .font(.caption).foregroundStyle(Palette.secondaryText)
+                                .font(.callout).foregroundStyle(Palette.secondaryText)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(Space.lg)
+                        .padding(Space.md)
                         .background(RoundedRectangle(cornerRadius: Radius.md).fill(Fill.subtle))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .keyboardFocusRing()
                 }
             }
 
             Divider()
 
+            VStack(alignment: .leading, spacing: Space.sm) {
+                Text("Своё время").font(.callout.weight(.medium))
+                GlassDatePicker("Своё время", selection: $custom,
+                                in: item.kind == .event ? nil : model.now...,
+                                displayedComponents: [.date, .hourAndMinute], stepper: false)
+                    .labelsHidden()
+            }
             HStack {
-                GlassDatePicker("Своё время", selection: $custom, displayedComponents: [.date, .hourAndMinute], stepper: false)
                 Spacer()
                 Button("Отмена", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
@@ -801,6 +819,7 @@ struct RescheduleSheet: View {
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
+                .disabled(item.kind != .event && custom <= model.now)
             }
         }
         .padding(Space.section)
@@ -841,8 +860,8 @@ struct WeekNumberCell: View {
     }
 }
 
-/// Заметка на выбранный день — под календарём месяца. Хранится только на
-/// этом Mac (`ItemStateStore`, таблица `day_notes`), в журнал не пишется.
+/// Заметка на выбранный день — под календарём месяца. Хранится в файле
+/// Markdown выбранной папки, в журнал не пишется.
 /// Оформление — то же, что в окне заметки; кнопки оформления и повестка —
 /// там, здесь для них мало места.
 struct DayNotePanel: View {
@@ -856,7 +875,7 @@ struct DayNotePanel: View {
                 Text("Заметка · \(Format.dayTitle(model.day))")
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Button { NoteWindow.show(model: model, period: .day) } label: {
+                Button { NoteWindow.show(model: model) } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .frame(width: 18, height: 18)
                         .contentShape(Rectangle())
@@ -874,7 +893,7 @@ struct DayNotePanel: View {
                         .padding(.vertical, Space.hairline)
                         .allowsHitTesting(false)
                 }
-                NoteEditorView(controller: session.editor, inset: NSSize(width: 0, height: 1), onAttach: session.attached)
+                VisualNoteEditor(controller: session.visualEditor, compact: true)
             }
             .padding(Space.xs)
             .frame(maxHeight: .infinity)

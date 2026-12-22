@@ -79,13 +79,13 @@ final class PhoneService: ObservableObject {
         self.demo = demo
         let defaults = UserDefaults.standard
         enabled = demo || defaults.bool(forKey: "phoneEnabled")
-        account = defaults.data(forKey: "phoneAccount").flatMap { try? JSONDecoder().decode(SIPAccount.self, from: $0) } ?? SIPAccount()
+        account = demo ? SIPAccount() : defaults.data(forKey: "phoneAccount").flatMap { try? JSONDecoder().decode(SIPAccount.self, from: $0) } ?? SIPAccount()
         ringtone = defaults.string(forKey: "phoneRingtone").flatMap(PhoneTones.Ringtone.init(rawValue:)) ?? .trill
         ringSound = defaults.object(forKey: "phoneRingSound") as? Bool ?? true
         echoCancellation = defaults.object(forKey: "phoneEchoCancellation") as? Bool ?? true
         keySound = defaults.object(forKey: "phoneKeySound") as? Bool ?? true
-        inputDevice = defaults.string(forKey: "phoneInputDevice") ?? ""
-        outputDevice = defaults.string(forKey: "phoneOutputDevice") ?? ""
+        inputDevice = demo ? "" : defaults.string(forKey: "phoneInputDevice") ?? ""
+        outputDevice = demo ? "" : defaults.string(forKey: "phoneOutputDevice") ?? ""
         media.echo = echoCancellation
         media.setDevices(input: inputDevice, output: outputDevice)
         media.onProblem = { [weak self] text in
@@ -94,8 +94,10 @@ final class PhoneService: ObservableObject {
         refreshDevices()
         // Подключили наушники — сразу в списке; отключили — список без них,
         // а звонок продолжается на системных.
-        AudioDevices.observe { [weak self] in
-            MainActor.assumeIsolated { self?.refreshDevices() }
+        if !demo {
+            AudioDevices.observe { [weak self] in
+                MainActor.assumeIsolated { self?.refreshDevices() }
+            }
         }
         if demo {
             account.server = "pbx.demo"
@@ -114,6 +116,15 @@ final class PhoneService: ObservableObject {
     }
 
     func refreshDevices() {
+        if demo {
+            let microphone = String(localized: "Микрофон MacBook Pro")
+            let speakers = String(localized: "Динамики MacBook Pro")
+            inputDevices = [AudioDevice(uid: "demo-input", name: microphone)]
+            outputDevices = [AudioDevice(uid: "demo-output", name: speakers)]
+            defaultInputName = microphone
+            defaultOutputName = speakers
+            return
+        }
         inputDevices = AudioDevices.list(input: true)
         outputDevices = AudioDevices.list(input: false)
         defaultInputName = AudioDevices.defaultName(input: true)
@@ -288,6 +299,26 @@ final class PhoneService: ObservableObject {
         unseenMissed = 0
     }
 
+    func markCallbackHandled(_ call: CallRecord) {
+        guard book.calls.contains(where: { $0.id == call.id && $0.isMissed }) else { return }
+        var handled = book.handledMissedCallIDs ?? []
+        // Если из журнала удалят последний звонок, уже разобранные более
+        // ранние попытки с того же номера не должны снова стать задачами.
+        for earlier in book.calls where earlier.isMissed && earlier.start <= call.start && PhoneNumber.same(earlier.number, call.number) {
+            handled.insert(earlier.id)
+        }
+        setHandledCalls(handled)
+    }
+
+    private func setHandledCalls(_ handled: Set<UUID>?) {
+        let previous = book.handledMissedCallIDs
+        book.handledMissedCallIDs = handled
+        saveBook()
+        model?.registerUndo(String(localized: "Разобрано")) { model in
+            model.phone.setHandledCalls(previous)
+        }
+    }
+
     private func changed(_ new: SIPCall) {
         // Конец чужого, уже забытого звонка — только в журнал.
         if let current = call, current.id != new.id, !current.isEnded, new.isEnded {
@@ -336,9 +367,10 @@ final class PhoneService: ObservableObject {
         case (.outgoing, _): .failed
         }
         let duration = call.answered.map { Date().timeIntervalSince($0) } ?? 0
+        let start = demo ? model?.now ?? call.started : call.started
         book.record(CallRecord(number: call.remoteUser, name: call.remoteName,
                                direction: call.direction == .incoming ? .incoming : .outgoing,
-                               outcome: outcome, start: call.started, duration: duration))
+                               outcome: outcome, start: start, duration: duration))
         saveBook()
         if outcome == .missed, model?.phoneOpen != true { unseenMissed += 1 }
     }
@@ -367,11 +399,13 @@ final class PhoneService: ObservableObject {
 
     func removeCall(_ id: UUID) {
         book.calls.removeAll { $0.id == id }
+        book.handledMissedCallIDs?.remove(id)
         saveBook()
     }
 
     func clearHistory() {
         book.calls.removeAll()
+        book.handledMissedCallIDs = nil
         saveBook()
     }
 

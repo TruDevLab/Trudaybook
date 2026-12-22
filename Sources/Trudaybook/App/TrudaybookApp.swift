@@ -18,9 +18,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: AppModel?
     private var menuBar: MenuBarCalendar?
     private var hotKey: MeetingHotKey?
+    private var mailMCP: MailMCPBridge?
     private var pendingURLs: [URL] = []
 
     static func main() {
+        if let mode = CommandLine.arguments.dropFirst().first, mode == "--mcp" || mode == "--mail-mcp" {
+            MailMCPSocket.runClient(demo: CommandLine.arguments.dropFirst(2).first == "--demo")
+            return
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -66,6 +71,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         self.window = window
+        let bridge = MailMCPBridge(model: model, window: window)
+        mailMCP = bridge
+        do { try bridge.start() } catch { DebugLog.write("MCP: локальный сокет недоступен") }
         EventEditorWindow.attach(model: model) { [weak self] in self?.window }
         // Значок в строке меню — у настоящего приложения; в тестовом режиме
         // только для снимка (`--menubar`), чтобы копии не плодили значков.
@@ -114,6 +122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let version = model.options.updatePreview { model.updates.preview(version: version) }
         Task {
             await model.start()
+            if model.options.demo, CommandLine.arguments.contains("--demo-mail-mcp") { model.setMailMCPAccount(model.mailMCPBoxes.first?.accountID) }
+            if model.options.demo, CommandLine.arguments.contains("--demo-calendar-mcp") { model.calendarMCPEnabled = true }
             if !pendingURLs.isEmpty {
                 model.open(urls: pendingURLs)
                 pendingURLs = []
@@ -200,10 +210,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 WindowSnapshot.write(IncomingCallWindow.current ?? menuBar?.popoverWindow ?? EventEditorWindow.current ?? TourWindow.current
                                      ?? LetterWindow.current ?? ComposeWindow.current ?? NoteWindow.current ?? SettingsWindow.current
                                      ?? ShortcutsWindow.current
-                                     ?? (model.options.demo && ["editor", "senders", "gallery"].contains(model.options.dashboardPreview ?? "") ? window.attachedSheet : nil)
+                                     ?? (model.options.demo ? window.attachedSheet : nil)
                                      ?? window, to: path)
                 // Закрыть тестовый лист, чтобы завершение не ждало его кнопки.
-                if model.options.demo, ["editor", "senders", "gallery"].contains(model.options.dashboardPreview ?? ""), let sheet = window.attachedSheet {
+                if model.options.demo, let sheet = window.attachedSheet {
                     window.endSheet(sheet)
                 }
                 NSApp.terminate(nil)
@@ -215,15 +225,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// (`--agenda`, `--agenda-offline`) или итогами (`--digest`) — ждём
     /// ответа Trunook, а не снимаем «готовит…».
     private static func prepareNoteWindow(model: AppModel, period: NotePeriod) async {
-        if model.options.demo, period != .day { model.seedDemoNotes() }
-        NoteWindow.show(model: model, period: period)
+        NoteWindow.show(model: model)
         try? await Task.sleep(for: .seconds(1))
         let state = NoteWindow.state
         if model.options.agenda || model.options.agendaOffline {
             state.assistant.agenda(model: model, day: model.day, session: state.session, offline: model.options.agendaOffline)
-        } else if model.options.digest, period != .day {
-            let title = NoteWindow.title(period, day: model.day, calendar: model.calendar)
-            state.assistant.digest(model: model, period: period, date: model.day, title: title, session: state.session)
         }
         let deadline = Date().addingTimeInterval(300)
         while state.assistant.isWorking, Date() < deadline {
@@ -261,6 +267,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Архив и корзина ждут секунды отмены; выходят раньше — сначала
     /// отправить их на сервер, иначе письма вернулись бы во Входящие.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if model?.hasMailInFlight == true {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Дождитесь окончания отправки письма")
+            alert.addButton(withTitle: String(localized: "Вернуться"))
+            alert.runModal()
+            return .terminateCancel
+        }
+        if let model, !model.flushDraftRecovery() {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Есть несохранённые черновики")
+            alert.informativeText = String(localized: "Не удалось записать черновик на этот Mac. Вернитесь к работе или завершите приложение без сохранения последних правок.")
+            alert.addButton(withTitle: String(localized: "Вернуться"))
+            alert.addButton(withTitle: String(localized: "Выйти без сохранения"))
+            if alert.runModal() == .alertFirstButtonReturn { return .terminateCancel }
+        }
         guard let model, model.hasPendingServer else { return .terminateNow }
         // Сервер не отвечает — не держать выход дольше нескольких секунд.
         var replied = false
@@ -278,6 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        mailMCP?.stop()
         model?.phone.shutdown()
     }
 }
@@ -385,8 +407,9 @@ enum MainMenu {
             ClosureItem(String(localized: "Напечатать письмо…"), key: "p",
                         enabled: { LetterWindow.key != nil || model.selectedItem?.kind == .mail }) { LetterPrint.run() },
             ClosureItem(String(localized: "Открыть письмо в окне"), key: "o",
-                        enabled: { model.selectedItem?.kind == .mail }) {
-                if let item = model.selectedItem, item.kind == .mail { LetterWindow.show(item, model: model) }
+                        enabled: { !ComposeWindow.isKey && LetterWindow.key == nil && (model.draft != nil || model.selectedItem?.kind == .mail) }) {
+                if model.draft != nil { NotificationCenter.default.post(name: .openDraftInWindow, object: nil) }
+                else if let item = model.selectedItem, item.kind == .mail { LetterWindow.show(item, model: model) }
             },
             // ⌘S занят «Отложить» — сохранение, как «Сохранить как…», с ⇧.
             ClosureItem(String(localized: "Сохранить письмо…"), key: "s", modifiers: [.command, .shift],
@@ -548,6 +571,7 @@ final class UndoMenuTarget: NSObject, NSMenuItemValidation {
     @objc func redo(_ sender: Any?) { run(redo: true, sender) }
 
     private func run(redo: Bool, _ sender: Any?) {
+        if let web = VisualNoteWebView.focused(in: NSApp.keyWindow) { web.editor?.command(redo ? "redo" : "undo"); return }
         // Богатые редакторы хранят собственные шаги изменения атрибутов.
         // Закрываем коалесцирование набора и обращаемся к их менеджеру напрямую.
         if let view = text as? NSTextView, view is PastingTextView || view is NoteTextView {
@@ -579,6 +603,10 @@ final class UndoMenuTarget: NSObject, NSMenuItemValidation {
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let redo = item.action == #selector(redo(_:))
+        if VisualNoteWebView.focused(in: NSApp.keyWindow) != nil {
+            item.title = redo ? String(localized: "Повторить") : String(localized: "menu.undo", defaultValue: "Отменить")
+            return true
+        }
         guard let manager else {
             item.title = redo ? String(localized: "Повторить") : String(localized: "menu.undo", defaultValue: "Отменить")
             return false
@@ -700,7 +728,15 @@ enum WindowSnapshot {
         // Своё окно система отдаёт без разрешения на запись экрана.
         if let window, let image = systemImage(of: window) {
             let rep = NSBitmapImageRep(cgImage: image)
-            if (try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))) != nil {
+            // При погасшем дисплее WindowServer может вернуть целиком прозрачный кадр.
+            // Тогда используем отрисовку слоя, а пустой PNG не выдаём за снимок.
+            let visible = (1...3).contains { column in
+                (1...3).contains { row in
+                    (rep.colorAt(x: rep.pixelsWide * column / 4,
+                                 y: rep.pixelsHigh * row / 4)?.alphaComponent ?? 0) > 0
+                }
+            }
+            if visible, (try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))) != nil {
                 DebugLog.write("снимок: записан системой \(path)")
                 return
             }

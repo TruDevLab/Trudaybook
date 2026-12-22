@@ -13,7 +13,8 @@ struct InspectorView: View {
             if model.draft != nil {
                 // Ответ на выбранное или новое письмо.
                 ComposerView(item: model.draftItem, draft: $model.draft, isSending: model.isSending,
-                             onSend: model.sendDraft, onCancel: model.cancelDraft)
+                             onSend: model.sendDraft, onCancel: model.cancelDraft,
+                             recoveryReplyID: model.draftReplyTo, canOpenInWindow: true)
                     .id(model.draftSerial)
             } else if model.multiSelection.count > 1 {
                 SelectionSummary()
@@ -185,11 +186,19 @@ private struct MailDetail: View {
                                    set: { paperChoice = (item.id, $0) })
         let exposure = MailReadExposure(id: item.id, ready: model.body != nil, mode: model.mailReadMode, seconds: model.readDelaySeconds)
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: Space.lg) {
+            VStack(alignment: .leading, spacing: Space.sm) {
                 InspectorHeader(item: item) {
                     HStack(spacing: Space.xs) {
                         PaperToggle(letter: model.body, paper: paper)
                         PriorityMenu(item: item)
+                        if model.canPinToday(item) || model.todayPinnedDates[item.id] != nil {
+                            Button { model.toggleTodayPin(item) } label: {
+                                Image(systemName: model.todayPinnedDates[item.id] == nil ? "pin" : "pin.fill")
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(model.todayPinnedDates[item.id] == nil ? Color.secondary : Color.accentColor)
+                            .labelHelp(model.todayPinnedDates[item.id] == nil ? String(localized: "Добавить в «Сегодня»") : String(localized: "Убрать из «Сегодня»"))
+                        }
                         if let body = model.body {
                             LetterFileButton(item: item, letter: body)
                         }
@@ -199,13 +208,14 @@ private struct MailDetail: View {
                 Text(item.title)
                     .font(.title2.weight(.semibold))
                     .textSelection(.enabled)
-                LetterFields(item: item, account: model.accountName(of: item))
+                LetterFields(item: item, account: model.accountName(of: item), compact: true)
                 Button {
                     model.findRelated(to: item)
                 } label: {
                     Label("Найти связанные", systemImage: "point.3.connected.trianglepath.dotted")
                 }
                 .buttonStyle(.link)
+                .font(.caption)
 
                 if let invitation = model.invitation {
                     InvitationCard(item: item, invitation: invitation)
@@ -251,7 +261,7 @@ private struct MailDetail: View {
                         .id(item.id)
                 }
             }
-            .padding(Space.xxl)
+            .padding(Space.xl)
             .id(item.id)
 
             Divider()
@@ -368,7 +378,7 @@ struct OpenInWindowButton: View {
 
     var body: some View {
         Button(action: action) {
-            HeaderIcon(symbol: "arrow.up.left.and.arrow.down.right")
+            HeaderIcon(symbol: "macwindow.on.rectangle")
         }
         .buttonStyle(.plain)
         .labelHelp(String(localized: "Открыть письмо в отдельном окне · ⌘O"))
@@ -449,14 +459,50 @@ struct LetterFields: View {
     /// Ящик — когда их несколько; у письма из файла — имя файла.
     var account: String?
     var accountTitle = String(localized: "Ящик")
+    var compact = false
+    @ViewState private var detailsExpanded = false
 
     var body: some View {
         let info = item.mail!
+        if compact {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                HStack(spacing: Space.sm) {
+                    Text("От").foregroundStyle(Palette.secondaryText)
+                    PeopleLine(people: [info.from])
+                    Spacer(minLength: Space.xs)
+                    Button {
+                        detailsExpanded.toggle()
+                    } label: {
+                        Label("Подробности", systemImage: detailsExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.link)
+                    .accessibilityAddTraits(detailsExpanded ? .isSelected : [])
+                }
+                HStack(spacing: Space.sm) {
+                    Text("\(Format.dayTitle(item.time)), \(Format.time(item.time))")
+                    if let account {
+                        Text(account).lineLimit(1).truncationMode(.middle).help(account)
+                    }
+                }.foregroundStyle(Palette.secondaryText).font(.caption)
+                if detailsExpanded {
+                    fields(info, includeSender: false)
+                }
+            }.font(.callout)
+                .onChange(of: item.id) { _, _ in detailsExpanded = false }
+        } else {
+            fields(info, includeSender: true)
+        }
+    }
+
+    private func fields(_ info: MailInfo, includeSender: Bool) -> some View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Space.lg, verticalSpacing: Space.xs) {
-            GridRow {
-                Text("От").foregroundStyle(Palette.secondaryText)
-                PeopleLine(people: [info.from])
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if includeSender {
+                GridRow {
+                    Text("От").foregroundStyle(Palette.secondaryText)
+                    PeopleLine(people: [info.from])
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             if !info.to.isEmpty {
                 GridRow {
@@ -472,11 +518,13 @@ struct LetterFields: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            GridRow {
-                Text("Время").foregroundStyle(Palette.secondaryText)
-                Text("\(Format.dayTitle(item.time)), \(Format.time(item.time))")
+            if includeSender {
+                GridRow {
+                    Text("Время").foregroundStyle(Palette.secondaryText)
+                    Text("\(Format.dayTitle(item.time)), \(Format.time(item.time))")
+                }
             }
-            if let account {
+            if includeSender, let account {
                 GridRow {
                     Text(accountTitle).foregroundStyle(Palette.secondaryText)
                     Text(account)
@@ -501,9 +549,12 @@ struct RemoteImagesNotice: View {
                 Text("Сетевые картинки заблокированы")
                     .font(.caption)
                     .help("Картинки из сети не загружены — так отправитель не узнает, что письмо открыто.")
-                Spacer()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                Spacer(minLength: Space.xs)
                 Button("Загрузить", action: load)
                     .controlSize(.small)
+                    .fixedSize()
             }
             .padding(Space.md)
             .background(RoundedRectangle(cornerRadius: Radius.md).fill(Palette.notice.opacity(Alpha.tint)))
@@ -1321,6 +1372,12 @@ struct ComposerView: View {
     var isSending: Bool
     var onSend: () -> Void
     var onCancel: () -> Void
+    var recoveryReplyID: String? = nil
+    var canOpenInWindow = false
+    var transferredDraft = false
+    var initialSelection: NSRange? = nil
+    @ViewState private var transferring = false
+    @ViewState private var initialFocusPending = true
     @StateObject private var editor = RichTextController()
     @StateObject private var keeper = DraftKeeper()
     /// «Отмена» с правками — спросить, оставить ли черновик.
@@ -1332,6 +1389,7 @@ struct ComposerView: View {
     @ViewState private var to: [Person] = []
     @ViewState private var cc: [Person] = []
     @ViewState private var bcc: [Person] = []
+    @ViewState private var showCc = false
     /// Строка скрытой копии свёрнута, пока её не раскроют (или пока в ней нет адресов).
     @ViewState private var showBcc = false
     /// Набранное в полях адресов и ещё не ставшее плашкой.
@@ -1356,7 +1414,25 @@ struct ComposerView: View {
     }
 
     var body: some View {
-        GeometryReader { available in
+        composerLifecycle
+            .alert("Письмо без темы", isPresented: $askEmptySubject) {
+                Button("Указать тему", role: .cancel) { subjectFocused = true }
+                Button("Отправить без темы") { sendConfirmed() }
+            } message: { Text("Тема письма не указана. Отправить письмо без темы?") }
+            .confirmationDialog(String(localized: "Сохранить письмо в «Черновиках»?"), isPresented: $askKeep) {
+                Button("Сохранить") { keeper.saveAndFinish(); onCancel() }
+                Button("Не сохранять", role: .destructive) { keeper.discard(keepingOpened: openedDraft); onCancel() }
+                Button("Продолжить", role: .cancel) {}
+            } message: {
+                Text(openedDraft ? String(localized: "Не сохранив, вы потеряете правки после последнего сохранения.")
+                                 : String(localized: "Письмо можно будет продолжить из папки «Черновики»."))
+            }
+    }
+
+    private var composerLayout: some View {
+        VStack(spacing: 0) {
+            composerActions
+            GeometryReader { available in
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
                     composerHeader
@@ -1369,55 +1445,78 @@ struct ComposerView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-        }
-        .onAppear {
-            load()
-            keeper.model = model
-            editor.onChange = { keeper.changed() }
-            editor.onPasteFiles = { urls in addAttachments(urls.compactMap(AttachmentFiles.load)) }
-            editor.onRewrite = model.aiEnabled ? { rewrite($0) } : nil
-            if model.options.template, model.options.snapshotPath != nil, let item, item.kind == .mail {
-                requestTemplate(item)
             }
-        }
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            AttachmentFiles.dropped(providers) { addAttachments($0) }
-        }
-        .onChange(of: to) { keeper.changed() }
-        .onChange(of: cc) { keeper.changed() }
-        .onChange(of: bcc) { keeper.changed() }
-        .onChange(of: subject) { keeper.changed() }
-        .onChange(of: includeQuote) { keeper.changed() }
-        .onChange(of: draft?.attachments.count) { keeper.changed() }
-        .onChange(of: draft) { _, new in if let new { base = new } }
-        // Отправка не удалась — окно осталось, правки снова сохраняются.
-        .onChange(of: isSending) { _, sending in if !sending { keeper.sendFailed() } }
-        // Выбрали другое письмо, закрыли окно — письмо остаётся в «Черновиках».
-        .onDisappear { keeper.left() }
-        .alert("Письмо без темы", isPresented: $askEmptySubject) {
-            Button("Указать тему", role: .cancel) { subjectFocused = true }
-            Button("Отправить без темы") { sendConfirmed() }
-        } message: {
-            Text("Тема письма не указана. Отправить письмо без темы?")
-        }
-        .confirmationDialog(String(localized: "Сохранить письмо в «Черновиках»?"), isPresented: $askKeep) {
-            Button("Сохранить") {
-                keeper.saveAndFinish()
-                onCancel()
-            }
-            Button("Не сохранять", role: .destructive) {
-                keeper.discard(keepingOpened: openedDraft)
-                onCancel()
-            }
-            Button("Продолжить", role: .cancel) {}
-        } message: {
-            Text(openedDraft ? String(localized: "Не сохранив, вы потеряете правки после последнего сохранения.")
-                             : String(localized: "Письмо можно будет продолжить из папки «Черновики»."))
         }
     }
 
-    private var composerHeader: some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private var composerLifecycle: some View {
+        composerTrackingRecipients
+            .onChange(of: includeQuote) { keeper.changed() }
+            .onChange(of: draft?.attachments.count) { keeper.changed() }
+            .onChange(of: draft) { _, new in if let new { base = new } }
+            .onChange(of: isSending) { _, sending in if !sending, draft != nil { keeper.sendFailed() } }
+            .onDisappear { keeper.left() }
+    }
+
+    private var composerTrackingRecipients: some View {
+        composerFocus
+            .onChange(of: to) { keeper.changed() }
+            .onChange(of: cc) { keeper.changed() }
+            .onChange(of: bcc) { keeper.changed() }
+            .onChange(of: toText) { keeper.changed() }
+            .onChange(of: ccText) { keeper.changed() }
+            .onChange(of: bccText) { keeper.changed() }
+            .onChange(of: subject) { keeper.changed() }
+    }
+
+    private var composerFocus: some View {
+        composerSetup
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { notification in
+                if let window = notification.object as? NSWindow, window === editor.textView?.window {
+                    focusInitialText()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                focusInitialText()
+            }
+    }
+
+    /// AppKit может назначить первый элемент SwiftUI при активации окна.
+    /// Повторяем начальный фокус после активации, не перехватывая ввод
+    /// пользователя в другом текстовом поле.
+    private func focusInitialText() {
+        guard initialFocusPending, let view = editor.textView, let window = view.window else { return }
+        if !recipientFocused && !subjectFocused { editor.focus() }
+        guard NSApp.isActive, window.isKeyWindow else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            guard initialFocusPending, view.window === window, NSApp.isActive, window.isKeyWindow else { return }
+            if !(window.firstResponder is NSTextView), !recipientFocused, !subjectFocused { editor.focus() }
+            initialFocusPending = false
+        }
+    }
+
+    private var composerSetup: some View {
+        composerLayout
+            .onAppear {
+                load()
+                keeper.model = model
+                editor.onChange = { keeper.changed() }
+                editor.onPasteFiles = { urls in addAttachments(urls.compactMap(AttachmentFiles.load)) }
+                editor.onRewrite = model.aiEnabled ? { rewrite($0) } : nil
+                if model.options.template, model.options.snapshotPath != nil, let item, item.kind == .mail {
+                    requestTemplate(item)
+                }
+            }
+            .disabled(transferring)
+            .onReceive(NotificationCenter.default.publisher(for: .openDraftInWindow)) { _ in
+                if canOpenInWindow { openInWindow() }
+            }
+            .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                AttachmentFiles.dropped(providers) { addAttachments($0) }
+            }
+    }
+
+    private var composerActions: some View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Space.sm) {
                     composerTitle
@@ -1441,7 +1540,10 @@ struct ComposerView: View {
             }
             .padding([.horizontal, .top], Space.xxl)
             .padding(.bottom, Space.lg)
+    }
 
+    private var composerHeader: some View {
+        VStack(alignment: .leading, spacing: 0) {
             if model.accounts.isEmpty || model.options.demo {
                 Text("Отправка тестовая: письмо никуда не уйдёт")
                     .font(.caption)
@@ -1454,9 +1556,19 @@ struct ComposerView: View {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Space.md, verticalSpacing: Space.md) {
                 GridRow {
                     Text("Кому").foregroundStyle(Palette.secondaryText)
-                    PeopleField(people: $to, text: $toText, placeholder: String(localized: "имя или адрес"), inputFocus: $recipientFocused, fieldLabel: String(localized: "Кому"))
+                    HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                        PeopleField(people: $to, text: $toText, placeholder: String(localized: "имя или адрес"), inputFocus: $recipientFocused, fieldLabel: String(localized: "Кому"))
+                        if !showCc {
+                            Button("Копия") { showCc = true }.buttonStyle(.link).font(.caption)
+                                .help("Добавить получателей в копию")
+                        }
+                        if !showCc && !showBcc {
+                            Button("Скрытая") { showBcc = true }.buttonStyle(.link).font(.caption)
+                        }
+                    }
                 }
-                GridRow {
+                if showCc {
+                    GridRow {
                     Text("Копия").foregroundStyle(Palette.secondaryText)
                     HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
                         PeopleField(people: $cc, text: $ccText, placeholder: String(localized: "имя или адрес"), collapseAfter: 3, fieldLabel: String(localized: "Копия"))
@@ -1466,6 +1578,7 @@ struct ComposerView: View {
                                 .font(.caption)
                                 .help("Добавить скрытую копию: эти получатели не видны остальным")
                         }
+                    }
                     }
                 }
                 if showBcc {
@@ -1528,7 +1641,7 @@ struct ComposerView: View {
         GeometryReader { geometry in
             VStack(alignment: .leading, spacing: 0) {
                     // Белый лист — поле письма белое и светлое в любой теме.
-                    RichTextEditorView(controller: editor, onWhite: model.letterOnWhite, autofocus: item != nil || draft?.draftHandle != nil)
+                    RichTextEditorView(controller: editor, onWhite: model.letterOnWhite, autofocus: true)
                         .frame(minHeight: Self.minEditorHeight, maxHeight: .infinity)
                         .glassFieldSurface(multiline: true, whitePaper: model.letterOnWhite)
                         .padding(.horizontal, Space.xxl)
@@ -1561,6 +1674,9 @@ struct ComposerView: View {
         case .failed(let message):
             Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(Palette.warningText)
                 .help(message)
+        case .localOnly(let message):
+            Label("Черновик на этом Mac", systemImage: "internaldrive")
+                .font(.caption).foregroundStyle(Palette.warningText).help(message)
         case .idle:
             EmptyView()
         }
@@ -1606,6 +1722,10 @@ struct ComposerView: View {
 
     private var sendButtons: some View {
         HStack(spacing: Space.sm) {
+            if canOpenInWindow {
+                OpenInWindowButton(action: openInWindow)
+                    .disabled(isSending || transferring)
+            }
             Button("Отмена") { cancel() }
                 .keyboardShortcut(.cancelAction)
             Button {
@@ -1621,6 +1741,18 @@ struct ComposerView: View {
             .help("Отправить · ⌘↩")
         }
         .fixedSize()
+    }
+
+    private func openInWindow() {
+        guard !isSending, !transferring, let current = snapshot() else { return }
+        transferring = true
+        let serial = model.draftSerial
+        let selection = editor.textView?.selectedRange()
+        Task {
+            let moved = await keeper.transfer(current)
+            if model.draftSerial == serial { onCancel() }
+            ComposeWindow.show(moved, model: model, replyingTo: recoveryReplyID, item: item, transferred: true, selection: selection)
+        }
     }
 
     private func sendConfirmed() {
@@ -1778,6 +1910,7 @@ struct ComposerView: View {
         to = draft.to
         cc = draft.cc
         bcc = draft.bcc
+        showCc = !draft.cc.isEmpty
         showBcc = !draft.bcc.isEmpty
         subject = draft.subject
         initialHandle = draft.draftHandle
@@ -1785,15 +1918,29 @@ struct ComposerView: View {
         // Поле текста появляется чуть позже — текст и подпись после него.
         let text = draft.text
         DispatchQueue.main.async {
-            editor.prefill(text)
-            if draft.draftHandle == nil {
+            if let data = draft.recoveryRichText, let rich = NoteRichText.decode(data, type: .rtfd) {
+                editor.load(rich)
+            } else { editor.prefill(text) }
+            if draft.draftHandle == nil, draft.recoveryID == nil, !transferredDraft {
                 applySignature()
             } else {
                 // Продолжаем черновик: подпись в тексте уже есть.
                 appliedSignature = model.richSignatureForDraft(accountID: draft.accountID, isReply: item != nil).string
             }
-            if let start = snapshot() { keeper.start(start, snapshot: snapshot) }
-            if item == nil, draft.draftHandle == nil { recipientFocused = true }
+            if let start = snapshot() {
+                let reply = recoveryReplyID ?? (draft.inReplyTo == nil ? nil : item?.id)
+                keeper.start(start, original: draft, replyID: reply, snapshot: snapshot)
+            }
+            recipientFocused = false
+            if let initialSelection, let view = editor.textView {
+                let length = (view.string as NSString).length
+                let location = min(initialSelection.location, length)
+                let range = NSRange(location: location, length: min(initialSelection.length, length - location))
+                view.setSelectedRange(range)
+                view.scrollRangeToVisible(range)
+            }
+            focusInitialText()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { focusInitialText() }
         }
     }
 
@@ -1810,6 +1957,8 @@ struct ComposerView: View {
         let rendered = RichTextHTML.render(text)
         updated.html = rendered.html
         updated.inlineImages = rendered.images
+        updated.recoveryRichText = NoteRichText.rtf(text, type: .rtfd)
+        updated.recoveryID = keeper.recoveryID
         if !includeQuote { updated.quote = nil }
         updated.draftHandle = keeper.handle
         return updated

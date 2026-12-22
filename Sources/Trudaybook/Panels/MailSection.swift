@@ -23,6 +23,8 @@ struct MailSectionView: View {
 
     var body: some View {
         SectionPage(.mail) {
+            Button { model.showSavedFilters() } label: { Label("Фильтры", systemImage: "line.3.horizontal.decrease") }
+                .disabled(model.draft != nil)
             MailStatus()
                 .glassCapsule()
         } content: {
@@ -30,7 +32,7 @@ struct MailSectionView: View {
                 let width = geometry.size.width
                 let autoHideFolders = width < 940 && !foldersHidden
                 let rail = foldersHidden || autoHideFolders
-                let minColumns = Double(rail ? 44 : 150) + 260 + 320 + MainView.gap * 2
+                let minColumns = Double(rail ? 44 : 150) + 280 + 400 + MainView.gap * 2
                 if width < minColumns {
                     HStack(spacing: MainView.gap) {
                         folderToggleCompact.glassBar().frame(width: 44).frame(maxHeight: .infinity, alignment: .top)

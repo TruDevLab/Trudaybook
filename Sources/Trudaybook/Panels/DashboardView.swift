@@ -134,505 +134,155 @@ extension DashboardFilter {
     }
 }
 
-private struct WorkspaceHeightsKey: PreferenceKey {
-    static let defaultValue: [WorkspaceWidget: CGFloat] = [:]
-    static func reduce(value: inout [WorkspaceWidget: CGFloat], nextValue: () -> [WorkspaceWidget: CGFloat]) {
-        value.merge(nextValue()) { _, new in new }
-    }
-}
-
-/// Домашняя страница с выборками почты и текущим календарём.
-struct DashboardView: View {
+/// Сохранённые выборки — рабочий список внутри «Почты».
+struct SavedFiltersView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var phone: PhoneService
     @ViewState private var editing: DashboardFilter?
-    @AppStorage("workspaceLayout") private var workspaceData = Data()
-    @ViewState private var cachedLayout = WorkspaceLayout()
-    @ViewState private var layoutLoaded = false
-    @ViewState private var editingWorkspace = false
-    @ViewState private var galleryOpen = false
-    @Namespace private var widgetMotion
-    @ViewState private var dropWidget: WorkspaceWidget?
-    @ViewState private var draggedWidget: WorkspaceWidget?
-    @ViewState private var dragPoint: CGPoint?
-    @ViewState private var widgetFrames: [WorkspaceWidget: CGRect] = [:]
-    private static let workspaceSpace = "workspaceWidgets"
-    @ViewState private var widgetHeights: [WorkspaceWidget: CGFloat] = [:]
-    private final class HeightUpdate { var task: Task<Void, Never>? }
-    @ViewState private var heightUpdate = HeightUpdate()
-
-    private var layout: WorkspaceLayout {
-        get { layoutLoaded ? cachedLayout : model.options.demo ? WorkspaceLayout() : WorkspaceLayout.decode(workspaceData) }
-        nonmutating set {
-            cachedLayout = newValue
-            if !layoutLoaded { layoutLoaded = true }
-            if !model.options.demo, let data = try? JSONEncoder().encode(newValue) { workspaceData = data }
-        }
-    }
-    @ViewState private var showAllReminders = false
-    @ViewState private var filterEditorWidth: CGFloat = 850
     @ViewState private var listAnchor: String?
-    @AppStorage("dashboardRightWidth") private var preferredRightWidth: Double = 0
-    @ViewState private var calendarItems: [TimelineItem] = []
+    @ViewState private var anchorOrder: [String] = []
+    @ViewState private var filterEditorWidth: CGFloat = 850
     @FocusState private var focusSearch: Bool
 
-    private struct AgendaKey: Equatable {
-        let day: Date
-        let endDay: Date
-        let revision: Int
-    }
-
     var body: some View {
-        VStack(spacing: MainView.gap) {
-            header
-                .padding(.bottom, CreateButton.labelInset(model.createActionsExpanded))
-                .zIndex(2)
-            GeometryReader { geometry in
-                let compact = geometry.size.width < 780
-                let rightLimit = max(340, geometry.size.width - 210 - MainView.gap)
-                let requested = preferredRightWidth > 0 ? preferredRightWidth : geometry.size.width * 0.48
-                let rightWidth = min(max(requested, 340), rightLimit)
-                let leftWidth = geometry.size.width - rightWidth - MainView.gap
-                HStack(alignment: .top, spacing: 0) {
-                    overview(width: leftWidth, height: geometry.size.height, compact: compact || leftWidth < 320)
-                        .frame(width: leftWidth)
-                        .disabled(model.draft != nil)
-                        .tourSpot(.widgets)
-                        .clipped()
-                    ResizeHandle(value: $preferredRightWidth, current: rightWidth, range: 340...rightLimit,
-                                 dimension: .width, growsTowardStart: true, reset: 0,
-                                 name: String(localized: "ширина правой панели"))
-                    right.frame(width: rightWidth)
-                        .frame(maxHeight: .infinity, alignment: .topLeading)
+        SectionPage(.mail) {
+            Button { model.hideSavedFilters() } label: { Label("К папкам", systemImage: "sidebar.left") }
+                .disabled(model.draft != nil)
+            MailStatus().glassCapsule()
+        } content: {
+            GeometryReader { area in
+                let narrow = area.size.width < 980
+                HStack(spacing: MainView.gap) {
+                    if !narrow || (!model.dashboardListOpen && !model.inspectorHasContent) {
+                        filters.frame(width: narrow ? area.size.width : 245)
+                    }
+                    if model.dashboardListOpen && (!narrow || !model.inspectorHasContent) {
+                        letters.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    if model.inspectorHasContent {
+                        VStack(spacing: Space.xs) {
+                            if model.draft == nil {
+                                Button { model.showDayOverview() } label: { Label("К списку писем", systemImage: "chevron.left") }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            InspectorView()
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .tourSpot(.inspector)
+                    } else if !narrow && !model.dashboardListOpen {
+                        EmptyState(symbol: "line.3.horizontal.decrease", text: String(localized: "Выберите фильтр"))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
             }
         }
-        .padding(MainView.gap)
-        .onGeometryChange(for: CGFloat.self) {
-            min(850, max(560, (($0.size.width - Space.page) / 32).rounded(.down) * 32))
-        } action: { filterEditorWidth = $0 }
-        .onAppear {
-            if !layoutLoaded { cachedLayout = model.options.demo ? WorkspaceLayout() : WorkspaceLayout.decode(workspaceData); layoutLoaded = true }
-        }
-        .onChange(of: workspaceData) { _, data in
-            guard !model.options.demo else { return }
-            let decoded = WorkspaceLayout.decode(data)
-            if cachedLayout != decoded { cachedLayout = decoded }
-        }
-        .onDisappear { heightUpdate.task?.cancel(); model.deactivateDashboard() }
+        .onGeometryChange(for: CGFloat.self) { min(850, max(560, $0.size.width - Space.page)) } action: { filterEditorWidth = $0 }
+        .onDisappear { model.deactivateDashboard() }
         .task {
             await model.loadDashboardFolders()
+            if model.options.demo, model.options.dashboardPreview != nil, !model.dashboardListOpen,
+               let id = model.dashboardSelectedFilter ?? model.dashboardFilters.first?.id {
+                model.openDashboardFilter(id)
+            }
             if model.options.demo {
                 switch model.options.dashboardPreview {
-                case "workspace": editingWorkspace = true
-                case "gallery": editingWorkspace = true; galleryOpen = true
-                case "widgets":
-                    layout.order = [.mail, .calls, .meeting, .reminders, .timeline, .counters, .note]
-                    layout.halfWidth = [.mail, .calls, .meeting, .reminders]
                 case "editor": editing = model.dashboardFilters.first { $0.condition == .direct }
                 case "senders": editing = DashboardFilter(name: "", condition: .all)
                 case "calls":
-                    if let filter = model.dashboardFilters.first(where: { $0.isPhone }) { model.openDashboardFilter(filter.id) }
+                    if let id = model.dashboardFilters.first(where: { $0.isPhone })?.id { model.openDashboardFilter(id) }
                 default: break
                 }
             }
         }
-        .task(id: AgendaKey(day: model.calendar.startOfDay(for: model.now), endDay: model.calendar.startOfDay(for: model.now.addingTimeInterval(10800)), revision: model.calendarRevision)) {
-            let today = await model.dayCalendarItems(on: model.now)
-            let end = model.now.addingTimeInterval(3 * 3600)
-            let nextDay = model.calendar.isDate(end, inSameDayAs: model.now) ? [] : await model.dayCalendarItems(on: end)
-            guard !Task.isCancelled else { return }
-            var seen = Set<String>()
-            calendarItems = (today + nextDay).filter { seen.insert($0.id).inserted }
-            model.registerDashboardAgenda(calendarItems)
-        }
         .onChange(of: model.selectedID) { _, id in
-            if let id { listAnchor = id }
+            if let id { listAnchor = id; anchorOrder = model.dashboardReaderIDs }
         }
-        .onChange(of: model.dashboardSelectedFilter) { listAnchor = nil }
-        .onChange(of: model.dashboardAllUnread) { listAnchor = nil }
-        .onChange(of: editingWorkspace) { _, editing in
-            if !editing { draggedWidget = nil; dragPoint = nil; dropWidget = nil }
-        }
-        .sheet(isPresented: $galleryOpen) {
-            WorkspaceWidgetGallery(available: WorkspaceWidget.allCases.filter { !layout.order.contains($0) }) { widget in
-                withAnimation(Motion.move) { if !layout.order.contains(widget) { layout.order.append(widget) } }
-                galleryOpen = false
-            }
-        }
+        .onChange(of: model.dashboardSelectedFilter) { listAnchor = nil; anchorOrder = [] }
+        .onChange(of: model.dashboardAllUnread) { listAnchor = nil; anchorOrder = [] }
         .sheet(item: $editing) { filter in
             DashboardFilterEditor(filter: filter, phone: phone, width: filterEditorWidth)
         }
     }
 
-    private func overview(width: CGFloat, height: CGFloat, compact: Bool) -> some View {
-        let rows = layout.rows(wide: width >= 580)
-        let autoHeight = timelineHeight(height, rows: rows)
-        let measureHeights = layout.order.contains(.timeline) && layout.heights[WorkspaceWidget.timeline.rawValue] == nil
-        return ScrollView {
-            VStack(spacing: MainView.gap) {
-                if editingWorkspace { workspaceTools }
-                ForEach(rows, id: \.self) { row in
-                    let half = width >= 580 && row.first.map { layout.halfWidth?.contains($0) == true } == true
-                    let available = width - Space.xs * 2
-                    let blockWidth = half ? (available - MainView.gap) / 2 : available
-                    HStack(alignment: .top, spacing: MainView.gap) {
-                        ForEach(row) { widget in
-                            measuredWidget(widget, width: blockWidth, timelineHeight: autoHeight,
-                                           compact: compact || half, measureHeight: measureHeights && widget != .timeline)
-                        }
-                        if half && row.count == 1 { Spacer(minLength: 0) }
-                    }
+    private var filters: some View {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            HStack {
+                Text("Сохранённые фильтры").font(.headline)
+                Spacer(minLength: Space.xs)
+                BarIconButton(symbol: "plus", help: String(localized: "Добавить фильтр")) {
+                    editing = DashboardFilter(name: "", condition: .all)
                 }
-                if layout.order.isEmpty {
-                    if editingWorkspace {
-                        Button { galleryOpen = true } label: {
-                            Label("Добавить виджет", systemImage: "plus")
-                                .frame(maxWidth: .infinity, minHeight: 100)
-                                .background(RoundedRectangle(cornerRadius: Radius.lg).strokeBorder(Fill.stroke, style: StrokeStyle(lineWidth: 1, dash: [4])))
-                        }.buttonStyle(.plain)
-                    } else {
-                        Button("Добавить виджет") { editingWorkspace = true; galleryOpen = true }.padding(Space.xl)
-                    }
+                .disabled(model.draft != nil)
+            }
+            ScrollView {
+                VStack(spacing: Space.xs) {
+                    ForEach(model.dashboardFilters) { filter in filterRow(filter) }
                 }
             }
-            .padding(Space.xs)
         }
-        .coordinateSpace(name: Self.workspaceSpace)
-        .onPreferenceChange(WorkspaceHeightsKey.self) { heights in
-            guard widgetHeights != heights else { return }
-            heightUpdate.task?.cancel()
-            // Изменение высоты таймлайна запускает ещё один проход раскладки.
-            // Дождаться остановки изменения размеров, чтобы не делать его на каждом кадре.
-            heightUpdate.task = Task {
-                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
-                if widgetHeights != heights { widgetHeights = heights }
-            }
-        }
-        .overlay(alignment: .topLeading) {
-            if let widget = draggedWidget, let point = dragPoint {
-                WorkspaceWidgetPreview(widget: widget)
-                    .frame(width: 210, height: 130)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.lg))
-                    .overlay(RoundedRectangle(cornerRadius: Radius.lg).strokeBorder(Fill.accentStrong))
-                    .position(x: max(105, min(width - 105, point.x + 95)), y: max(65, point.y + 35))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
+        .padding(Space.lg)
         .background(Panel())
     }
 
-    @ViewBuilder private func measuredWidget(_ widget: WorkspaceWidget, width: CGFloat, timelineHeight: CGFloat,
-                                             compact: Bool, measureHeight: Bool) -> some View {
-        let block = workspaceBlock(widget, width: width, timelineHeight: timelineHeight, compact: compact)
-            .frame(width: width)
-            .background {
-                if measureHeight {
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: WorkspaceHeightsKey.self,
-                                               value: [widget: (proxy.size.height / 2).rounded(.up) * 2])
-                    }
-                }
-            }
-        if editingWorkspace {
-            block.matchedGeometryEffect(id: widget, in: widgetMotion)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.workspaceSpace)) } action: {
-                    if widgetFrames[widget] != $0 { widgetFrames[widget] = $0 }
-                }
-        } else {
-            block
-        }
-    }
-
-    private func workspaceBlock(_ widget: WorkspaceWidget, width: CGFloat, timelineHeight: CGFloat, compact: Bool) -> some View {
-        VStack(spacing: Space.xs) {
-            if editingWorkspace { widgetControls(widget) }
-            widgetContent(widget, width: width, timelineHeight: timelineHeight, compact: compact)
-            if editingWorkspace && (widget == .timeline || widget == .note) {
-                let defaultHeight = widget == .timeline ? timelineHeight : 220
-                ResizeHandle(value: widgetHeight(widget, defaultHeight: defaultHeight),
-                             current: layout.heights[widget.rawValue] ?? defaultHeight,
-                             range: 180...900, dimension: .height, reset: 0,
-                             name: String(localized: "Высота виджета"), alwaysVisible: true)
-            }
-        }
-        .padding(editingWorkspace ? Space.xs : 0)
-        .background(RoundedRectangle(cornerRadius: Radius.lg).fill(dropWidget == widget ? Fill.accentFaint : .clear))
-        .overlay(RoundedRectangle(cornerRadius: Radius.lg).strokeBorder(dropWidget == widget ? Color.accentColor : .clear, lineWidth: 2).allowsHitTesting(false))
-        .opacity(draggedWidget == widget ? 0.45 : 1)
-        .animation(Motion.move, value: draggedWidget)
-    }
-
-    private func timelineHeight(_ height: CGFloat, rows: [[WorkspaceWidget]]) -> Double {
-        let otherRows = rows.filter { !$0.contains(.timeline) }
-        let occupied = otherRows.reduce(0.0) { total, row in
-            total + (row.compactMap { widgetHeights[$0] }.max() ?? 100) + MainView.gap
-        }
-        return max(180, height - occupied - Space.xs * 2)
-    }
-
-    private func widgetHeight(_ widget: WorkspaceWidget, defaultHeight: Double) -> Binding<Double> {
-        Binding(get: { layout.heights[widget.rawValue] ?? defaultHeight }, set: { value in
-            if value == 0 { layout.heights.removeValue(forKey: widget.rawValue) }
-            else { layout.heights[widget.rawValue] = value }
-        })
-    }
-
-    private var workspaceTools: some View {
-        HStack {
-            Button { galleryOpen = true } label: { Label("Добавить виджет", systemImage: "plus") }
-                .buttonStyle(.borderedProminent)
-            Spacer(minLength: 0)
-            Button("Восстановить раскладку") { withAnimation(Motion.move) { layout = WorkspaceLayout() } }
-        }.padding(Space.sm)
-    }
-
-    private func widgetControls(_ widget: WorkspaceWidget) -> some View {
-        HStack(spacing: Space.xs) {
-            HStack(spacing: Space.xs) {
-                Image(systemName: "line.3.horizontal").padding(Space.sm)
-                Text(widget.title).font(.caption.weight(.semibold)).lineLimit(1)
-            }
-            .contentShape(Rectangle())
-            .help("Перетащите для изменения порядка")
-            .gesture(DragGesture(minimumDistance: Space.xs, coordinateSpace: .named(Self.workspaceSpace))
-                .onChanged { value in
-                    draggedWidget = widget
-                    dragPoint = value.location
-                    let target = layout.order.first { $0 != widget && widgetFrames[$0]?.contains(value.location) == true }
-                    if dropWidget != target { withAnimation(Motion.move) { dropWidget = target } }
-                }
-                .onEnded { _ in
-                    withAnimation(Motion.move) {
-                        if let target = dropWidget { layout.place(widget, at: target) }
-                        dragPoint = nil
-                        draggedWidget = nil
-                        dropWidget = nil
-                    }
-                })
-            Spacer(minLength: 0)
-            if widget == .counters { filterAddButton }
-            Button { moveWidget(widget, by: -1) } label: { Image(systemName: "chevron.up") }
-                .labelHelp(String(localized: "Переместить вверх"))
-                .disabled(layout.order.first == widget)
-            Button { moveWidget(widget, by: 1) } label: { Image(systemName: "chevron.down") }
-                .labelHelp(String(localized: "Переместить вниз"))
-                .disabled(layout.order.last == widget)
-            Button {
-                var half = layout.halfWidth ?? []
-                if half.contains(widget) { half.remove(widget) } else { half.insert(widget) }
-                layout.halfWidth = half
-            } label: { Image(systemName: layout.halfWidth?.contains(widget) == true ? "rectangle.split.2x1" : "rectangle") }
-                .labelHelp(String(localized: "Изменить ширину виджета"))
-            Button { layout.order.removeAll { $0 == widget } } label: { Image(systemName: "xmark.circle") }
-                .labelHelp(String(localized: "Убрать виджет"))
-        }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, Space.xs)
-
-    }
-
-    private func moveWidget(_ widget: WorkspaceWidget, by step: Int) {
-        guard let index = layout.order.firstIndex(of: widget), layout.order.indices.contains(index + step) else { return }
-        withAnimation(Motion.move) { layout.order.swapAt(index, index + step) }
-    }
-
-    @ViewBuilder private func widgetContent(_ widget: WorkspaceWidget, width: CGFloat, timelineHeight: CGFloat, compact: Bool) -> some View {
-        switch widget {
-        case .counters:
-            VStack(spacing: Space.xs) {
-                if !editingWorkspace {
-                    HStack {
-                        Text("Фильтры").font(.headline)
-                        Spacer()
-                        filterAddButton
-                    }.padding(.horizontal, Space.xs)
-                }
-                cards(width: width, compact: compact)
-            }.tourSpot(.mailList)
-        case .meeting: nearestMeeting
-        case .timeline:
-            DayCalendarPanel(embedded: true)
-                .frame(height: min(900, max(180, layout.heights[widget.rawValue] ?? timelineHeight)))
-                .tourSpot(.timeline)
-        case .reminders: remindersPanel(compact: compact)
-        case .mail: mailWidget
-        case .calls: missedWidget
-        case .note: DayNotePanel().frame(height: min(900, max(180, layout.heights[widget.rawValue] ?? 220)))
-        }
-    }
-
-    private var mailWidget: some View {
-        let filters = model.dashboardFilters.filter { !$0.isPhone }
-        let filter = filters.first { $0.id == layout.mailFilter }
-        let items = (filter.map { model.dashboardItems(for: $0) } ?? model.inboxUnread).sorted { $0.time > $1.time }
-        return VStack(alignment: .leading, spacing: Space.sm) {
-            HStack {
-                if !editingWorkspace { Text("Список писем").font(.headline) }
-                Spacer(minLength: 0)
-                Button("Все") { if let filter { model.openDashboardFilter(filter.id) } else { model.openDashboardUnread() } }
-            }
-            if editingWorkspace {
-                Picker("Фильтр", selection: Binding(get: { layout.mailFilter }, set: { layout.mailFilter = $0 })) {
-                    Text("Все непрочитанные").tag(UUID?.none)
-                    ForEach(filters) { Text($0.title).tag(Optional($0.id)) }
-                }
-            }
-            Text(filter?.title ?? String(localized: "Все непрочитанные")).font(.caption).foregroundStyle(Palette.secondaryText)
-            ForEach(items.prefix(4)) { item in
-                ItemRow(item: item, onSelect: { model.assistantOpen = false })
-            }
-            if items.isEmpty { Text("Нет писем по фильтру").foregroundStyle(Palette.secondaryText) }
-        }.padding(Space.lg)
-    }
-
-    private var missedWidget: some View {
-        let days = layout.callDays ?? 7
-        let filter = DashboardFilter(name: "", condition: .missedCalls, days: days)
-        let calls = calls(for: filter)
-        return VStack(alignment: .leading, spacing: Space.sm) {
-            HStack {
-                if !editingWorkspace { Text("Пропущенные звонки").font(.headline) }
-                Spacer(minLength: 0)
-                Tag(text: String(calls.count), tint: .secondary, style: .neutral, size: .compact)
-                Button("Все") {
-                    model.openDashboardMissedCalls(days: days)
-                }
-            }
-            if editingWorkspace {
-                Picker("Период", selection: Binding(get: { layout.callDays ?? 7 }, set: { layout.callDays = $0 })) {
-                    Text("За день").tag(1)
-                    Text("За 7 дней").tag(7)
-                    Text("За 30 дней").tag(30)
-                }
-            }
-            Text(filter.periodTitle).font(.caption).foregroundStyle(Palette.secondaryText)
-            ForEach(calls.prefix(4)) { call in
-                Button {
-                    model.phoneOpen = true
-                    phone.dialed = call.number
-                } label: {
-                    HStack {
-                        Image(systemName: "phone.arrow.down.left").foregroundStyle(Palette.dangerText)
-                        Text(phone.book.displayName(for: call.number, fallback: call.name)).lineLimit(1)
-                        Spacer(minLength: 0)
-                        Text(Format.time(call.start)).font(.caption).foregroundStyle(Palette.secondaryText)
-                    }
-                }.buttonStyle(.plain)
-            }
-            if calls.isEmpty { Text("Нет пропущенных звонков").foregroundStyle(Palette.secondaryText) }
-        }.padding(Space.lg)
-    }
-
-    private var header: some View {
-        headerContents
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, MainView.barLeading + Space.sm)
-        .padding(.trailing, Space.sm)
-        .frame(height: MainView.barHeight)
-        .background(Color.clear.windowDragArea())
-    }
-
-    private var headerContents: some View {
-        HStack(spacing: Space.lg) {
-            HomeScreenSwitcher()
-            if !model.createActionsExpanded {
-                Text(Format.dayTitle(model.now)).foregroundStyle(Palette.secondaryText).font(.callout).lineLimit(1)
-            }
-            Spacer(minLength: Space.xs)
-            Button { editingWorkspace.toggle() } label: {
-                Image(systemName: editingWorkspace ? "checkmark" : "slider.horizontal.3")
-            }
-            .labelHelp(editingWorkspace ? String(localized: "Готово") : String(localized: "Настроить рабочее пространство"))
-            .tourSpot(.workspace)
-            if !model.createActionsExpanded { MailStatus().glassCapsule() }
-            CreateButton().tourSpot(.create)
-        }
-    }
-
-    private var filterAddButton: some View {
-        BarIconButton(symbol: "plus", tint: Color.accentColor, help: String(localized: "Добавить фильтр")) {
-            editing = DashboardFilter(name: "", condition: .all)
-        }
-        .focusEffectDisabled()
-    }
-
-    private func cards(width: CGFloat, compact: Bool) -> some View {
-        let count = compact ? 1 : max(1, min(3, Int(width / 172)))
-        let columns = Array(repeating: GridItem(.flexible(), spacing: Space.md), count: count)
-        return LazyVGrid(columns: columns, spacing: compact ? Space.xs : Space.md) {
-            ForEach(model.dashboardFilters) { filter in
-                card(filter, compact: compact || width < 360)
-            }
-            if model.dashboardFilters.isEmpty {
-                Button { editing = DashboardFilter(name: "", condition: .all) } label: {
-                    Label("Добавить фильтр", systemImage: "plus.circle")
-                }
-                .padding(Space.xxl)
-                .background(Panel())
-            }
-        }
-        .padding(Space.xs)
-    }
-
-    private func card(_ filter: DashboardFilter, compact: Bool) -> some View {
+    private func filterRow(_ filter: DashboardFilter) -> some View {
         let selected = model.dashboardListOpen && !model.dashboardAllUnread && model.relatedTarget == nil && model.dashboardFilter?.id == filter.id
+        let state = dataState(for: filter)
         let count = filter.isPhone ? calls(for: filter).count : model.dashboardItems(for: filter).count
-        let failed = !filter.isPhone && (filter.folderID.map { model.dashboardFolderErrors.contains($0) } ?? (model.dashboardNeedsHistory(filter) && model.dashboardHistoryError))
-        let pending = !filter.isPhone && (filter.folderID.map { model.dashboardFolderItems[$0] == nil } ?? (model.isAwaitingFirstMail || (model.dashboardNeedsHistory(filter) && model.dashboardFolderLoading)))
-        return Button {
-            model.openDashboardFilter(filter.id)
-        } label: {
-            VStack(alignment: .leading, spacing: Space.xs) {
-                HStack(alignment: .center, spacing: Space.sm) {
-                    Image(systemName: (filter.cardAppearance ?? filter.primaryCondition).symbol)
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(filter.cardAppearance?.tint ?? (filter.primaryCondition == .unread ? Color.accentColor : filter.primaryCondition == .important || filter.isPhone ? Palette.danger : Color.secondary))
-                    Text(filter.title)
-                        .font(.callout.weight(.semibold))
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .layoutPriority(1)
+        return Button { model.openDashboardFilter(filter.id) } label: {
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                HStack(spacing: Space.sm) {
+                    Image(systemName: (filter.cardAppearance ?? filter.primaryCondition).symbol).foregroundStyle(Palette.secondaryText)
+                    Text(filter.title).font(.callout.weight(.medium)).lineLimit(2)
                     Spacer(minLength: Space.xxs)
-                    if failed { Image(systemName: "exclamationmark.triangle").foregroundStyle(Palette.warningText) }
-                    Text(pending ? "—" : String(count))
-                        .font(.system(compact ? .headline : .title2, design: .rounded).weight(.semibold))
-                        .monospacedDigit()
-                        .fixedSize()
+                    if state.failed { Image(systemName: "exclamationmark.triangle").foregroundStyle(Palette.warningText) }
+                    Text((state.loading || state.failed) && !state.hasData ? "—" : String(count)).monospacedDigit().foregroundStyle(Palette.secondaryText)
                 }
-                if !compact {
-                    Text(filter.ruleTitle)
-                        .font(.caption)
-                        .foregroundStyle(Palette.secondaryText)
-                        .lineLimit(1)
-                }
-                Text(filter.conditions == [.snoozed] ? cardScope(filter) : cardScope(filter) + " · " + filter.periodTitle)
-                    .lineLimit(1)
-                    .font(.caption)
-                    .foregroundStyle(Palette.secondaryText)
+                Text(cardScope(filter) + " · " + filter.periodTitle).font(.caption).foregroundStyle(Palette.secondaryText).lineLimit(1)
             }
-            .padding(compact ? Space.xs : Space.md)
+            .padding(Space.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(minHeight: compact ? 44 : 76)
-            .overlay(alignment: .leading) {
-                if selected { Capsule().fill(Color.accentColor).frame(width: 3).padding(.vertical, Space.sm).allowsHitTesting(false) }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: Radius.lg))
+            .background(RoundedRectangle(cornerRadius: Radius.sm).fill(selected ? Fill.accentFaint : .clear))
+            .contentShape(Rectangle())
         }
-        .help(filter.detailTitle + " " + cardScope(filter) + " · " + filter.periodTitle)
         .buttonStyle(.plain)
+        .keyboardFocusRing()
+        .disabled(model.draft != nil)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu {
             Button("Изменить фильтр") { editing = filter }
-            Button("Переместить влево") { move(filter, by: -1) }
-            Button("Переместить вправо") { move(filter, by: 1) }
+            Button("Переместить вверх") { move(filter, by: -1) }
+            Button("Переместить вниз") { move(filter, by: 1) }
             Button("Удалить фильтр", role: .destructive) {
+                if selected { model.closeDashboardList() }
                 model.dashboardFilters.removeAll { $0.id == filter.id }
                 Task { await model.loadDashboardFolders() }
             }
         }
+    }
+
+    private struct FilterDataState {
+        var loading = false
+        var failed = false
+        var hasData = true
+        var updated: Date?
+    }
+
+    private func dataState(for filter: DashboardFilter?) -> FilterDataState {
+        guard filter?.isPhone != true else { return FilterDataState() }
+        if let folder = filter?.folderID {
+            let hasData = model.dashboardFolderItems[folder] != nil
+            let failed = model.dashboardFolderErrors.contains(folder) || !model.folders.contains { $0.id == folder }
+            return FilterDataState(loading: !hasData && !failed && model.dashboardFolderLoading,
+                                   failed: failed, hasData: hasData,
+                                   updated: model.dashboardFolderUpdated[folder])
+        }
+        let status = filter?.accountID.flatMap { model.syncStatuses[$0] } ?? model.mailStatus
+        let accountMissing = !model.options.demo && (filter?.accountID.map { id in !model.accounts.contains { $0.id == id } } ?? false)
+        let needsHistory = filter.map(model.dashboardNeedsHistory) ?? false
+        let failure = accountMissing || status?.error != nil || (needsHistory && model.dashboardHistoryError)
+        return FilterDataState(loading: model.isAwaitingFirstMail || (needsHistory && model.dashboardFolderLoading),
+                               failed: failure, hasData: !accountMissing && (status?.lastSync != nil || model.hasKnownDashboardMail || model.options.demo),
+                               updated: needsHistory ? model.dashboardHistoryUpdated : status?.lastSync)
     }
 
     private func cardScope(_ filter: DashboardFilter) -> String {
@@ -664,7 +314,7 @@ struct DashboardView: View {
                     if model.relatedTarget != nil { model.exitRelated() }
                     else { model.closeDashboardList() }
                 } label: { Image(systemName: "chevron.left") }
-                    .labelHelp(model.relatedTarget == nil ? String(localized: "Дашборд") : String(localized: "Назад"))
+                    .labelHelp(model.relatedTarget == nil ? String(localized: "К фильтрам") : String(localized: "Назад"))
                 VStack(alignment: .leading, spacing: Space.xxs) {
                     Text(model.dashboardListTitle)
                         .font(.title3.weight(.semibold))
@@ -692,7 +342,7 @@ struct DashboardView: View {
                 RelatedFilterBar(showTitle: false)
                 mailList
             } else {
-                ListSearchField(text: $model.dashboardSearch, focus: $focusSearch)
+                ListSearchField(text: $model.dashboardSearch, focus: $focusSearch, prompt: "Поиск по фильтру")
                     .onAppear { if model.consumeSearchFocusRequest() { focusSearch = true } }
                     .onChange(of: model.searchFocusRequest) { if model.consumeSearchFocusRequest() { focusSearch = true } }
                 if let filter = model.dashboardFilter, filter.isPhone {
@@ -707,18 +357,23 @@ struct DashboardView: View {
     }
 
     @ViewBuilder private var mailList: some View {
-        if model.relatedTarget == nil, let folder = model.dashboardFilter?.folderID {
-            if model.dashboardFolderErrors.contains(folder) {
-                Label("Папка не обновилась", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(Palette.warningText)
-            } else if model.dashboardFolderLoading {
+        let state = dataState(for: model.dashboardFilter)
+        if model.relatedTarget == nil {
+            if state.failed {
+                HStack {
+                    InlineNotice(state.hasData ? String(localized: "Частичные данные") : String(localized: "Не удалось обновить"))
+                    Spacer(minLength: Space.xs)
+                    if let updated = state.updated { Text(Format.time(updated)).font(.caption).foregroundStyle(Palette.secondaryText) }
+                    Button("Обновить") { model.refreshMail(); Task { await model.loadDashboardFolders() } }
+                }
+            } else if state.loading {
                 ProgressView().controlSize(.small)
             }
         }
         let items = model.dashboardVisibleItems
         if items.isEmpty {
-            EmptyState(symbol: "tray", text: model.dashboardSearch.isEmpty ? String(localized: "Нет писем по фильтру") : String(localized: "Ничего не найдено"),
-                       loading: model.relatedLoading || (model.relatedTarget == nil && (model.dashboardFolderLoading || model.isAwaitingFirstMail)))
+            EmptyState(symbol: "tray", text: state.failed && model.relatedTarget == nil ? String(localized: "Не удалось обновить") : model.dashboardSearch.isEmpty ? String(localized: "Нет писем по фильтру") : String(localized: "Ничего не найдено"),
+                       loading: model.relatedLoading || (model.relatedTarget == nil && state.loading && !state.failed))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollViewReader { proxy in
@@ -731,13 +386,18 @@ struct DashboardView: View {
                     }
                 }
                 .task {
-                    if let anchor = listAnchor, items.contains(where: { $0.id == anchor }) {
-                        proxy.scrollTo(anchor, anchor: .center)
+                    if let anchor = listAnchor {
+                        let available = Set(items.map(\.id))
+                        let next = anchorOrder.firstIndex(of: anchor).flatMap { index in
+                            anchorOrder.dropFirst(index).first(where: available.contains)
+                                ?? anchorOrder.prefix(index).reversed().first(where: available.contains)
+                        }
+                        if let target = available.contains(anchor) ? anchor : next { proxy.scrollTo(target, anchor: .center) }
                     }
                 }
             }
         }
-        if model.relatedTarget == nil {
+        if model.relatedTarget == nil, !items.isEmpty || !state.loading && !state.failed {
             Text("Писем: \(items.count)").font(.caption).foregroundStyle(Palette.secondaryText)
         }
     }
@@ -770,8 +430,8 @@ struct DashboardView: View {
                             Text(PhoneFormat.when(call.start, now: model.now))
                                 .font(.caption).foregroundStyle(Palette.secondaryText)
                             Button {
+                                model.show(.phone, restore: false)
                                 phone.dialed = call.number
-                                model.phoneOpen = true
                                 phone.dial(call.number)
                             } label: {
                                 Label("Перезвонить", systemImage: "phone")
@@ -787,118 +447,6 @@ struct DashboardView: View {
         Text("Звонков: \(shown.count)").font(.caption).foregroundStyle(Palette.secondaryText)
     }
 
-    @ViewBuilder private var right: some View {
-        if model.assistantOpen {
-            AssistantChatView(session: model.assistant, ai: model.ai)
-                .background(Panel())
-        } else if model.phoneOpen {
-            PhonePanel(phone: model.phone)
-                .background(Panel())
-        } else if model.dayCalendarOpen {
-            DayCalendarPanel()
-                .background(Panel())
-        } else if model.dashboardListOpen && !model.inspectorHasContent {
-            letters
-                .frame(maxHeight: .infinity, alignment: .topLeading)
-        } else {
-            InspectorView()
-                .clipShape(RoundedRectangle(cornerRadius: Panel.radius))
-        }
-    }
-
-    private var nearestMeeting: some View {
-        let meetings = calendarItems.filter {
-            $0.kind == .event && $0.event?.isCancelled != true && $0.event?.myResponse != .declined && !model.status(of: $0).isDone
-        }
-        let next = NearestMeeting.pick(meetings, now: model.now, needsLink: false)
-        return VStack(alignment: .leading, spacing: Space.md) {
-            if !editingWorkspace { Label("Ближайшая встреча", systemImage: "calendar.badge.clock").font(.headline) }
-            if let next {
-                Button { model.assistantOpen = false; model.selectedID = next.id } label: {
-                    Text(next.title).font(.title3.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
-                }.buttonStyle(.plain)
-                Text(Format.range(next.time, next.end) + " · " + meetingCountdown(next)).foregroundStyle(Palette.secondaryText)
-                if let link = next.event?.link {
-                    Button { if !model.options.demo { MeetingOpener.open(link) } } label: {
-                        Label("Подключиться", systemImage: "video").frame(maxWidth: .infinity)
-                    }.modifier(MeetingJoinStyle(imminent: next.time.timeIntervalSince(model.now) <= 600))
-                }
-            } else { Text("Встреч больше нет").foregroundStyle(Palette.secondaryText) }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(Space.xxl)
-    }
-
-    private func remindersPanel(compact: Bool) -> some View {
-        let reminders = calendarItems.filter { $0.kind == .reminder && !model.status(of: $0).isDone }
-        let limit = compact ? 2 : 3
-        return VStack(alignment: .leading, spacing: Space.sm) {
-            HStack {
-                if !editingWorkspace { Text("Напоминания").font(.headline) }
-                Tag(text: "\(reminders.count)", tint: .secondary, style: .neutral, size: .compact)
-                Spacer(minLength: 0)
-                if reminders.count > limit {
-                    Button { showAllReminders.toggle() } label: {
-                        if showAllReminders {
-                            Text("Свернуть")
-                        } else {
-                            Text("Все")
-                        }
-                    }.buttonStyle(.borderless)
-                }
-            }
-            if reminders.isEmpty {
-                Text("Нет напоминаний").foregroundStyle(Palette.secondaryText)
-            } else {
-                ForEach(reminders.prefix(showAllReminders ? reminders.count : limit)) { reminder in
-                    agendaRow(reminder, compact: compact)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(compact ? Space.lg : Space.xl)
-    }
-
-    private func meetingCountdown(_ item: TimelineItem) -> String {
-        let minutes = Int(ceil(item.time.timeIntervalSince(model.now) / 60))
-        if minutes <= 0 { return String(localized: "Идёт сейчас") }
-        return String(localized: "Через \(minutes) мин.")
-    }
-
-    private func agendaRow(_ item: TimelineItem, compact: Bool) -> some View {
-        Button {
-            model.assistantOpen = false
-            model.selectedID = item.id
-        } label: {
-            HStack(spacing: Space.md) {
-                if !compact {
-                    Text(item.isAllDay ? String(localized: "Весь день") : Format.time(item.time))
-                        .font(.caption.monospacedDigit()).foregroundStyle(Palette.secondaryText)
-                        .frame(width: 72, alignment: .leading)
-                }
-                RoundedRectangle(cornerRadius: Radius.xs)
-                    .fill(item.swiftUIColor)
-                    .frame(width: Space.xs, height: 22)
-                VStack(alignment: .leading, spacing: Space.xxs) {
-                    Text(item.title).font(.callout.weight(.medium)).lineLimit(2)
-                    if compact { Text(item.isAllDay ? String(localized: "Весь день") : Format.time(item.time)).font(.caption).foregroundStyle(Palette.secondaryText) }
-                }
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(Palette.secondaryText)
-            }
-            .padding(.vertical, Space.xxs)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-private struct MeetingJoinStyle: ViewModifier {
-    let imminent: Bool
-    @ViewBuilder func body(content: Content) -> some View {
-        if imminent { content.buttonStyle(.borderedProminent) }
-        else { content.buttonStyle(.bordered) }
-    }
 }
 
 private struct DashboardFilterEditor: View {

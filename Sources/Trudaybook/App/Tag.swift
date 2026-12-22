@@ -108,9 +108,9 @@ struct InlineNotice: View {
     /// Строка — через `String(localized:)`, как у всех своих компонентов.
     private let text: Text
     var symbol = "exclamationmark.triangle.fill"
-    var tint = Palette.warning
+    var tint = Palette.warningText
 
-    init<S: StringProtocol>(_ string: S, symbol: String = "exclamationmark.triangle.fill", tint: Color = Palette.warning) {
+    init<S: StringProtocol>(_ string: S, symbol: String = "exclamationmark.triangle.fill", tint: Color = Palette.warningText) {
         text = Text(string)
         self.symbol = symbol
         self.tint = tint

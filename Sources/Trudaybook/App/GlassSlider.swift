@@ -94,11 +94,11 @@ private struct SliderLens: View {
     let dragging: Bool
 
     var body: some View {
-        if dragging, #available(macOS 26, *) {
+        if dragging, #available(macOS 26, *), !SystemLook.reduceTransparency {
             Capsule()
                 .fill(Color.clear)
                 .glassEffect(.regular.tint(Color.accentColor.opacity(Alpha.tint)).interactive(), in: Capsule())
-                .scaleEffect(1.12)
+                .scaleEffect(SystemLook.reduceMotion ? 1 : 1.12)
                 .transition(.opacity)
         } else {
             Capsule()

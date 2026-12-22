@@ -34,6 +34,19 @@ enum KeyNavigation {
         // ⇧ со стрелкой — растянуть выделение в списке.
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let extend = arrow && modifiers == .shift
+        // Пока инструмент закрывает основную рабочую область, клавиши
+        // списка не должны менять скрытое письмо или помечать другое прочитанным.
+        if event.type == .keyDown, let window, event.window === window, window.attachedSheet == nil,
+           model.dayCalendarOpen || model.assistantOpen || model.phoneOpen {
+            if escape, modifiers.isEmpty, !model.createKeyboardFocused, !model.chatInputFocused {
+                if model.dayCalendarOpen { model.dayCalendarOpen = false }
+                else if model.assistantOpen { model.assistantOpen = false }
+                else { model.phoneOpen = false }
+                return true
+            }
+            let width = window.contentView?.bounds.width ?? window.frame.width
+            if width < (model.section == .mail ? 1308 : 1108) { return false }
+        }
         guard event.type == .keyDown, arrow || priority != nil || erase || escape || open,
               let window, event.window === window, window.attachedSheet == nil,
               modifiers.isEmpty || extend || (erase && modifiers == .command),
@@ -43,6 +56,9 @@ enum KeyNavigation {
               model.section == .home || model.section == .mail || (escape && model.section == .calendar)
         else { return false }
         if let responder = window.firstResponder, isTextOrWeb(responder) { return false }
+        // В очереди «Сегодня» фокус принадлежит её кнопкам. Стрелки не
+        // должны выбирать невидимую строку обычной почты или таймлайна.
+        if model.showsTodayQueue && (!escape || model.selectedID == nil) { return false }
         if escape {
             // Как щелчок по пустому месту: к сводке дня.
             if model.selectedID != nil || !model.multiSelection.isEmpty {
@@ -53,6 +69,8 @@ enum KeyNavigation {
                 model.dashboardSearch = ""
             } else if model.showsDashboard, model.dashboardListOpen {
                 model.closeDashboardList()
+            } else if model.showsDashboard {
+                model.hideSavedFilters()
             } else if !model.searchText.isEmpty {
                 model.searchText = ""
             } else {

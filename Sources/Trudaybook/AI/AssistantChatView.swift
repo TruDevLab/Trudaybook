@@ -17,7 +17,11 @@ struct AssistantChatView: View {
     @ObservedObject var session: AssistantSession
     @ObservedObject var ai: LocalAI
     @StateObject private var voice = VoiceInput()
-    @ViewState private var question = ""
+    private var question: String {
+        get { session.inputText }
+        nonmutating set { session.inputText = newValue }
+    }
+    @ViewState private var headerHeight: CGFloat = AssistantChatView.tabsHeight
     /// Что было в поле до голоса: распознанное дописывается после него.
     @ViewState private var beforeVoice = ""
     @FocusState private var focused: Bool
@@ -42,7 +46,7 @@ struct AssistantChatView: View {
                 // Прокрутка разговора на macOS 26 растягивает свою рамку до верха
                 // окна и забирает щелчки у всего, что над ней в той же стопке:
                 // кнопки шапки не нажимались. Нарисованное позже — выше неё.
-                Color.clear.frame(height: Self.tabsHeight)
+                Color.clear.frame(height: headerHeight)
                 Divider()
                 conversation
                     .transition(.opacity)
@@ -52,7 +56,7 @@ struct AssistantChatView: View {
         }
         .overlay(alignment: .top) {
             if open {
-                header
+                header.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
             }
         }
         .environment(\.chatTextSize, CGFloat(textSize))
@@ -76,13 +80,33 @@ struct AssistantChatView: View {
         // Раскрыли кнопкой или ⌥⌘A — сразу писать; свернули — клавиатура
         // снова у окна.
         .onChange(of: open) { _, now in focused = now }
-        .onDisappear { voice.stop() }
+        .onChange(of: session.currentID) { _, _ in
+            pendingTile = nil
+            popupClosed = false
+            voice.stop()
+        }
+        .onDisappear { voice.stop(); model.chatInputFocused = false }
     }
 
     /// Вкладки и предупреждение «Ollama не отвечает» — у раскрытого чата.
     private var header: some View {
         VStack(spacing: 0) {
             tabs.frame(height: Self.tabsHeight)
+            if let item = session.selectedContext {
+                HStack(spacing: Space.sm) {
+                    Image(systemName: item.symbol).foregroundStyle(Palette.secondaryText)
+                    Text(item.title).font(.callout.weight(.medium)).lineLimit(1)
+                    Spacer(minLength: Space.xs)
+                    Button { session.muteSelectedContext() } label: { Image(systemName: "xmark.circle") }
+                        .labelHelp(String(localized: "Исключить открытый объект из контекста"))
+                }
+                .padding(.horizontal, Space.lg).padding(.bottom, Space.sm)
+                .background(Panel())
+            } else if model.selectedItem != nil {
+                Button("Использовать открытый объект") { session.restoreSelectedContext() }
+                    .font(.caption).buttonStyle(.link)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Space.lg)
+            }
             if let problem = ai.problem {
                 Divider()
                 HStack(spacing: Space.md) {
@@ -198,12 +222,12 @@ struct AssistantChatView: View {
     /// Начало разговора: плитки готовых просьб — нажали, и дальше минимум.
     private var intro: some View {
         VStack(alignment: .leading, spacing: Space.lg) {
-            Text("Выберите, с чего начать, или спросите сами. Отвечает модель на этом Mac; письмо, встречу и запись в заметку вы подтверждаете сами. Приложить письмо или встречу — /mail или /cal и слова из темы.")
+            Text("Модель работает на этом Mac. Действия с письмами, встречами и заметками вы подтверждаете сами.")
                 .font(.chat(CGFloat(textSize), -2))
                 .foregroundStyle(Palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-            AssistantTilesView(openLetter: model.selectedItem.flatMap { $0.kind == .mail ? $0.title : nil },
-                               openEvent: model.selectedItem.flatMap { $0.kind == .event ? $0.title : nil },
+            AssistantTilesView(openLetter: session.selectedContext.flatMap { $0.kind == .mail ? $0.title : nil },
+                               openEvent: session.selectedContext.flatMap { $0.kind == .event ? $0.title : nil },
                                disabled: ai.problem != nil || session.busy,
                                run: run)
         }
@@ -215,7 +239,7 @@ struct AssistantChatView: View {
     /// письма или встречи — команда в поле, и после выбора вопрос уходит сам.
     private func run(_ tile: AssistantTile) {
         guard !session.busy else { return }
-        let selected = model.selectedItem
+        let selected = session.selectedContext
         switch tile.run {
         case .ask(let prompt):
             session.send(prompt, title: tile.title)
@@ -232,11 +256,14 @@ struct AssistantChatView: View {
                 session.send(prompt, title: tile.title)
                 return
             }
+            let dialogID = session.currentID
             Task {
                 if let next = await nextMeeting() {
+                    guard session.currentID == dialogID else { return }
                     session.attachEvent(next)
                     session.send(prompt, title: tile.title)
                 } else {
+                    guard session.currentID == dialogID else { return }
                     choose(.cal, for: tile)
                 }
             }
@@ -311,7 +338,7 @@ struct AssistantChatView: View {
                     expandButton
                 }
                 TextField(voice.state == .listening ? String(localized: "Говорите…") : String(localized: "Спросите ассистента…"),
-                          text: $question, axis: .vertical)
+                          text: $session.inputText, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...10)
                     .focused($focused)

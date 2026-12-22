@@ -69,7 +69,7 @@ struct CalendarSectionView: View {
         InspectorView()
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .clipShape(RoundedRectangle(cornerRadius: Panel.radius, style: .continuous))
-            .transition(.move(edge: .trailing).combined(with: .opacity))
+            .transition(Motion.panelTransition)
     }
 
     private var capsule: SectionCapsule {
@@ -261,6 +261,7 @@ struct MonthGridView: View {
             Divider()
             GeometryReader { geometry in
                 let height = geometry.size.height / CGFloat(rows)
+                let columnWidth = (geometry.size.width - (numbers ? Self.weekColumn : 0)) / 7
                 VStack(spacing: 0) {
                     ForEach(0..<rows, id: \.self) { row in
                         HStack(spacing: 0) {
@@ -273,7 +274,7 @@ struct MonthGridView: View {
                                 let index = row * 7 + column
                                 Group {
                                     if index < days.count, let day = days[index] {
-                                        MonthDayCell(day: day, items: items(on: day), height: height)
+                                        MonthDayCell(day: day, items: items(on: day), height: height, compact: columnWidth < 112)
                                     } else {
                                         Color.clear
                                     }
@@ -316,6 +317,7 @@ private struct MonthDayCell: View {
     let day: Date
     let items: [TimelineItem]
     let height: CGFloat
+    var compact = false
     @ViewState private var targeted = false
 
     var body: some View {
@@ -325,7 +327,13 @@ private struct MonthDayCell: View {
         // Сколько строк помещается под числом; не влезают все — последняя
         // строка уходит под «ещё N».
         let room = max(Int((height - MonthGridView.numberHeight - Space.xs) / (MonthGridView.chipHeight + Space.xxs)), 0)
-        let shown = items.count > room ? max(room - 1, 0) : items.count
+        let prioritized = compact ? items.sorted {
+            let first = ($0.isAllDayBand ? 0 : 1, model.status(of: $0).isDone ? 1 : 0, $0.time)
+            let second = ($1.isAllDayBand ? 0 : 1, model.status(of: $1).isDone ? 1 : 0, $1.time)
+            return first < second
+        } : items
+        let fitting = compact ? min(room, 3) : room
+        let shown = items.count > fitting ? max(fitting - 1, 0) : items.count
         VStack(alignment: .leading, spacing: Space.xxs) {
             HStack {
                 // Погода дня — значком и максимумом, как в шапке недели;
@@ -345,14 +353,20 @@ private struct MonthDayCell: View {
                     }
             }
             .frame(height: MonthGridView.numberHeight)
-            ForEach(items.prefix(shown)) { item in
-                MonthEventChip(item: item, day: day)
+            ForEach(prioritized.prefix(shown)) { item in
+                MonthEventChip(item: item, day: day, showTime: !compact)
             }
             if items.count > shown {
-                Text("ещё \(items.count - shown)")
-                    .font(.app(.small, weight: .medium))
-                    .foregroundStyle(Palette.secondaryText)
-                    .padding(.leading, Space.xs)
+                Button {
+                    model.showDayOverview()
+                    model.show(day: day)
+                    model.showCalendar(.day)
+                } label: {
+                    Text("ещё \(items.count - shown)").font(.app(.small, weight: .medium))
+                }
+                .buttonStyle(.link)
+                .labelHelp(String(localized: "Открыть все события дня"))
+                .padding(.leading, Space.xs)
             }
             Spacer(minLength: 0)
         }
@@ -467,6 +481,7 @@ private struct MonthEventChip: View {
     @EnvironmentObject private var model: AppModel
     let item: TimelineItem
     let day: Date
+    var showTime = true
     @ViewState private var hovered = false
 
     var body: some View {
@@ -481,7 +496,7 @@ private struct MonthEventChip: View {
             } else if !band {
                 Circle().fill(selected ? .white : color).frame(width: Space.sm, height: Space.sm)
             }
-            if !band, !item.isAllDay, model.calendar.isDate(item.time, inSameDayAs: day) {
+            if showTime, !band, !item.isAllDay, model.calendar.isDate(item.time, inSameDayAs: day) {
                 Text(Format.time(item.time))
                     .monospacedDigit()
                     .foregroundStyle(selected ? Color.white.opacity(Alpha.edge) : .secondary)

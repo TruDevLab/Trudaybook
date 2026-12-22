@@ -9,7 +9,7 @@ import TrudaybookMail
 @MainActor
 enum SettingsWindow {
     enum Tab: String, CaseIterable, Identifiable {
-        case mail, autoReply, calendars, notifications, phone, ai, trunook, appearance, updates
+        case mail, autoReply, calendars, notifications, phone, ai, mcp, trunook, appearance, updates
         var id: String { rawValue }
 
         var title: String {
@@ -20,6 +20,7 @@ enum SettingsWindow {
             case .notifications: String(localized: "Уведомления")
             case .phone: String(localized: "Телефон")
             case .ai: String(localized: "ИИ")
+            case .mcp: String(localized: "Интеграции MCP")
             case .trunook: "Trunook"
             case .appearance: String(localized: "Оформление")
             case .updates: String(localized: "Обновления")
@@ -34,6 +35,7 @@ enum SettingsWindow {
             case .notifications: "bell.badge.fill"
             case .phone: "phone.fill"
             case .ai: "sparkles"
+            case .mcp: "link"
             case .trunook: "rectangle.topthird.inset.filled"
             case .appearance: "paintpalette.fill"
             case .updates: "arrow.down.circle.fill"
@@ -106,6 +108,7 @@ struct SettingsView: View {
                     case .notifications: NotificationSettingsView(notifier: model.notifier)
                     case .phone: PhoneSettingsView(phone: model.phone)
                     case .ai: AISettingsView(ai: model.ai)
+                    case .mcp: MailMCPSettingsView()
                     case .trunook: TrunookSettingsView(bridge: model.trunook)
                     case .appearance: AppearanceSettingsView()
                     case .updates: UpdateSettingsView(updates: model.updates)
@@ -157,6 +160,7 @@ struct SettingsView: View {
         case .notifications: String(localized: "Уведомления звук оповещения")
         case .phone: String(localized: "Телефон SIP звонки микрофон динамик")
         case .ai: String(localized: "ИИ модель Ollama ассистент разметка")
+        case .mcp: String(localized: "MCP интеграции доступ ассистент агенты Codex Claude Orca")
         case .trunook: String(localized: "Trunook вырез интеграция")
         case .appearance: String(localized: "Оформление дашборд таймлайн тема фон язык погода")
         case .updates: String(localized: "Обновления версия")
@@ -652,7 +656,7 @@ struct AppearanceSettingsView: View {
             SettingsCard(title: String(localized: "Главный экран"), icon: "house") {
                 CapsulePicker("", selection: $model.dashboardHome, values: [true, false]) { value in
                     switch value {
-                    case true: Text("Дашборд")
+                    case true: Text("Сегодня")
                     case false: Text("Таймлайн дня")
                     }
                 }

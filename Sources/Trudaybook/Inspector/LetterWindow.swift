@@ -76,7 +76,9 @@ enum LetterWindow {
 
     /// Письмо из ящика: тело подгружается уже в окне.
     static func show(_ item: TimelineItem, model: AppModel) {
-        guard item.kind == .mail, !raise(item.id) else { return }
+        guard item.kind == .mail else { return }
+        if model.isDraft(item) { model.continueDraft(item, inWindow: true); return }
+        guard !raise(item.id) else { return }
         model.beginLetterExposure(item.id)
         let document = LetterDocument(item: item)
         // Выбранное письмо уже загружено — не просить его у сервера второй раз.

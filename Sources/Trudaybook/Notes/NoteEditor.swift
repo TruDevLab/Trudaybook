@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import TrudaybookCore
 
 /// Оформленная заметка: блоки повестки — в текст, текст — в RTF и обратно.
@@ -101,6 +102,58 @@ enum NoteRichText {
         return plain(text)
     }
 
+    /// Перенос старых заметок: заголовки, списки, начертания и ссылки
+    /// представляются стандартными конструкциями Markdown. RTF остаётся в базе.
+    static func markdown(text: String, rich: Data?) -> String {
+        guard let rich, let value = decode(rich) else { return markdownMarkers(text) }
+        let source = value.string as NSString
+        var result = ""
+        source.enumerateSubstrings(in: NSRange(location: 0, length: source.length), options: [.byLines, .substringNotRequired]) { _, range, enclosing, _ in
+            var line = ""
+            value.enumerateAttributes(in: range) { attributes, span, _ in
+                var part = source.substring(with: span)
+                if let link = attributes[.link] { part = "[\(part)](\(link))" }
+                if let font = attributes[.font] as? NSFont {
+                    let traits = NSFontManager.shared.traits(of: font)
+                    if traits.contains(.italicFontMask) { part = "*" + part + "*" }
+                    if traits.contains(.boldFontMask), font.pointSize < 16 { part = "**" + part + "**" }
+                }
+                if (attributes[.strikethroughStyle] as? Int ?? 0) != 0 { part = "~~" + part + "~~" }
+                line += part
+            }
+            if range.length > 0, let font = value.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont,
+               font.pointSize >= 16 { line = (font.pointSize >= 20 ? "# " : "## ") + line }
+            result += markdownMarkers(line)
+            if enclosing.length > range.length { result += source.substring(with: NSRange(location: NSMaxRange(range), length: NSMaxRange(enclosing) - NSMaxRange(range))) }
+        }
+        return result
+    }
+
+    private static func markdownMarkers(_ text: String) -> String {
+        text.components(separatedBy: "\n").map { line in
+            for (marker, replacement) in [(NoteMarkers.unchecked, "- [ ] "), (NoteMarkers.checked, "- [x] "), (NoteMarkers.bullet, "- ")] where line.hasPrefix(marker) {
+                return replacement + line.dropFirst(marker.count)
+            }
+            return line
+        }.joined(separator: "\n")
+    }
+
+    static func markdown(_ blocks: [NoteBlock]) -> String {
+        blocks.map { block in
+            switch block {
+            case .title(let text): "# " + text
+            case .heading(let text): "## " + text
+            case .subheading(let text): "### " + text
+            case .label(let text): "**" + text + "**"
+            case .text(let text), .detail(let text): text
+            case .bullet(let text): "- " + text
+            case .numbered(let number, let text): "\(number). " + text
+            case .check(let text, let done): (done ? "- [x] " : "- [ ] ") + text
+            case .spacer: ""
+            }
+        }.joined(separator: "\n") + "\n"
+    }
+
     private static func isTextColor(_ color: NSColor) -> Bool {
         color.type == .catalog && color.catalogNameComponent == NSColor.textColor.catalogNameComponent
     }
@@ -117,6 +170,7 @@ struct NoteEditorView: NSViewRepresentable {
     /// Белый лист: поле светлое и в тёмной теме — системный цвет текста
     /// становится тёмным сам.
     var paper = false
+    var onImage: ((Data) -> String?)?
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
@@ -134,7 +188,10 @@ struct NoteEditorView: NSViewRepresentable {
         text.autoresizingMask = [.width]
         text.textContainer?.widthTracksTextView = true
         text.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
-        text.isRichText = true
+        text.isRichText = false
+        text.isAutomaticQuoteSubstitutionEnabled = false
+        text.isAutomaticDashSubstitutionEnabled = false
+        text.isAutomaticTextReplacementEnabled = false
         text.importsGraphics = false
         text.allowsUndo = true
         // ⌘F — строка поиска над заметкой (`FindMenuTarget`).
@@ -146,7 +203,13 @@ struct NoteEditorView: NSViewRepresentable {
         text.typingAttributes = [.font: RichTextController.bodyFont, .foregroundColor: NSColor.textColor]
         text.linkTextAttributes = [.foregroundColor: NSColor.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue]
         text.delegate = controller
-        text.onCheckbox = { [weak controller] index in controller?.toggleCheckbox(at: index) ?? false }
+        text.onImage = onImage
+        text.registerForDraggedTypes(text.registeredDraggedTypes + [.fileURL, .png, .tiff])
+        text.onCheckbox = { [weak controller] index in
+            guard let controller, let string = controller.textView?.string as NSString?, index < string.length else { return false }
+            let character = string.substring(with: NSRange(location: index, length: 1))
+            return controller.replace(NSRange(location: index, length: 1), expected: character, with: character == " " ? "x" : " ")
+        }
         scroll.documentView = text
         controller.textView = text
         DispatchQueue.main.async {
@@ -157,6 +220,7 @@ struct NoteEditorView: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSScrollView, context: Context) {
+        (view.documentView as? NoteTextView)?.onImage = onImage
         let appearance = paper ? NSAppearance(named: .aqua) : nil
         if view.appearance != appearance { view.appearance = appearance }
     }
@@ -165,6 +229,44 @@ struct NoteEditorView: NSViewRepresentable {
 final class NoteTextView: NSTextView {
     /// Щелчок по знаку в этом месте текста: `true` — это была галочка.
     var onCheckbox: ((Int) -> Bool)?
+    var onImage: ((Data) -> String?)?
+
+    override func paste(_ sender: Any?) {
+        if !pasteImage(from: .general) { super.paste(sender) }
+    }
+
+    @discardableResult
+    func pasteImage(from pasteboard: NSPasteboard) -> Bool {
+        guard let onImage, isEditable, let image = NoteImage.png(from: pasteboard) else { return false }
+        if let path = onImage(image) { insertText("\n![](\(path))\n", replacementRange: selectedRange()) }
+        return true
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if isEditable, onImage != nil, NoteImage.canRead(sender.draggingPasteboard) { return .copy }
+        return super.draggingEntered(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if isEditable, onImage != nil, NoteImage.canRead(sender.draggingPasteboard) {
+            let point = convert(sender.draggingLocation, from: nil)
+            setSelectedRange(NSRange(location: characterIndexForInsertion(at: point), length: 0))
+            return pasteImage(from: sender.draggingPasteboard)
+        }
+        return super.performDragOperation(sender)
+    }
+
+    override func insertNewline(_ sender: Any?) {
+        let source = string as NSString
+        let selection = selectedRange()
+        let range = source.paragraphRange(for: selection)
+        let line = source.substring(with: range).trimmingCharacters(in: .newlines)
+        let markers = ["- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "+ "]
+        if let marker = markers.first(where: { line.hasPrefix($0) }) {
+            if line == marker { insertText("", replacementRange: NSRange(location: range.location, length: marker.count)) }
+            else { insertText("\n" + (marker.hasPrefix("- [") ? "- [ ] " : marker), replacementRange: selection) }
+        } else { super.insertNewline(sender) }
+    }
 
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 1, event.modifierFlags.intersection([.shift, .command, .option]).isEmpty,
@@ -184,7 +286,139 @@ final class NoteTextView: NSTextView {
         guard rect.insetBy(dx: -2, dy: -1).contains(local) else { return nil }
         let index = layoutManager.characterIndexForGlyph(at: glyph)
         guard index < storage.length else { return nil }
-        let character = (storage.string as NSString).substring(with: NSRange(location: index, length: 1))
-        return character == "☐" || character == "☑" ? index : nil
+        let source = storage.string as NSString
+        let line = source.lineRange(for: NSRange(location: index, length: 0))
+        let text = source.substring(with: line)
+        guard text.hasPrefix("- [ ] ") || text.hasPrefix("- [x] ") || text.hasPrefix("- [X] "),
+              (line.location + 2...line.location + 4).contains(index) else { return nil }
+        return line.location + 3
+    }
+}
+
+/// Команды вставляют непосредственно разметку, поэтому форматирование
+/// читается и в других Markdown-редакторах.
+struct MarkdownNoteControls: View {
+    @ObservedObject var editor: RichTextController
+    var visual: VisualNoteController?
+    var onImage: ((Data) -> String?)?
+    @ViewState private var tableOpen = false
+    @ViewState private var tableColumns = 3
+    @ViewState private var tableRows = 2
+    @ViewState private var linkOpen = false
+    @ViewState private var linkAddress = ""
+
+    var body: some View {
+        HStack(spacing: Space.xs) {
+            BarIconButton(symbol: "bold", help: String(localized: "Жирный")) { wrap("**") }
+            BarIconButton(symbol: "italic", help: String(localized: "Курсив")) { wrap("*") }
+            BarIconButton(symbol: "strikethrough", help: String(localized: "Зачёркнутый")) { wrap("~~") }
+            Menu {
+                Button("Заголовок 1") { prefix("# ") }
+                Button("Заголовок 2") { prefix("## ") }
+                Button("Заголовок 3") { prefix("### ") }
+                if let visual { Button("Обычный текст") { visual.command("heading", "p") } }
+            } label: { Image(systemName: "textformat.size") }.menuStyle(.borderlessButton).fixedSize()
+                .labelHelp(String(localized: "Заголовок"))
+            BarIconButton(symbol: "list.bullet", help: String(localized: "Маркированный список")) { prefix("- ") }
+            BarIconButton(symbol: "list.number", help: String(localized: "Нумерованный список")) { prefix("1. ") }
+            BarIconButton(symbol: "checklist", help: String(localized: "Список дел")) { prefix("- [ ] ") }
+            Menu {
+                Button("Цитата") { prefix("> ") }
+                Button("Код") { wrap("`") }
+                Button("Блок кода") { if let visual { visual.command("heading", "pre") } else { insert("\n```\n\n```\n", caretOffset: 5) } }
+                Button("Ссылка") {
+                    if visual != nil { linkAddress = "https://"; linkOpen = true }
+                    else { insert("[" + String(localized: "Текст") + "](https://)") }
+                }
+                Button("Разделитель") { if let visual { visual.command("hr") } else { insert("\n---\n") } }
+                Button("Тег") { insert(" #") }
+                if let visual {
+                    Divider()
+                    Button("Добавить строку таблицы") { visual.command("tableRow") }
+                    Button("Добавить столбец таблицы") { visual.command("tableColumn") }
+                    Button("Удалить строку таблицы") { visual.command("deleteTableRow") }
+                    Button("Удалить столбец таблицы") { visual.command("deleteTableColumn") }
+                }
+            } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).fixedSize()
+                .labelHelp(String(localized: "Больше форматирования"))
+            BarIconButton(symbol: "tablecells", help: String(localized: "Вставить таблицу")) { tableOpen = true }
+                .popover(isPresented: $tableOpen) {
+                    VStack(alignment: .leading, spacing: Space.md) {
+                        Stepper("Столбцы: \(tableColumns)", value: $tableColumns, in: 2...12)
+                        Stepper("Строки: \(tableRows)", value: $tableRows, in: 1...20)
+                        HStack { Spacer(); Button("Вставить") { table(); tableOpen = false }.buttonStyle(.borderedProminent) }
+                    }.padding(Space.lg).frame(width: 230)
+                }
+            if let onImage {
+                BarIconButton(symbol: "photo", help: String(localized: "Вставить изображение")) {
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = [.image]
+                    guard panel.runModal() == .OK, let url = panel.url, let image = NoteImage.png(from: url) else { return }
+                    if let visual { _ = visual.insertImage(image) }
+                    else if let path = onImage(image) { insert("\n![](\(path))\n") }
+                }
+            }
+        }
+        .buttonStyle(.borderless)
+        .alert("Ссылка", isPresented: $linkOpen) {
+            TextField("URL", text: $linkAddress)
+            Button("Отмена", role: .cancel) {}
+            Button("Вставить") { visual?.command("link", linkAddress) }
+        }
+    }
+
+    private func insert(_ text: String, caretOffset: Int? = nil) {
+        if let visual { visual.command("pasteText", text); return }
+        guard let view = editor.textView else { return }
+        let range = view.selectedRange()
+        let selected = (view.string as NSString).substring(with: range)
+        if editor.replace(range, expected: selected, with: text) {
+            view.setSelectedRange(NSRange(location: range.location + (caretOffset ?? (text as NSString).length), length: 0))
+            editor.focus()
+        }
+    }
+
+    private func table() {
+        let column = String(localized: "Столбец")
+        if let visual { visual.table(columns: tableColumns, rows: tableRows, header: column); return }
+        let header = "| " + (1...tableColumns).map { "\(column) \($0)" }.joined(separator: " | ") + " |"
+        let separator = "| " + Array(repeating: "---", count: tableColumns).joined(separator: " | ") + " |"
+        let row = "| " + Array(repeating: " ", count: tableColumns).joined(separator: " | ") + " |"
+        insert("\n" + ([header, separator] + Array(repeating: row, count: tableRows)).joined(separator: "\n") + "\n")
+    }
+
+    private func wrap(_ marker: String) {
+        if let visual {
+            let command = ["**": "bold", "*": "italic", "~~": "strikeThrough", "`": "code"][marker] ?? "bold"
+            visual.command(command, String(localized: "Текст")); return
+        }
+        guard let view = editor.textView else { return }
+        let range = view.selectedRange()
+        let selected = (view.string as NSString).substring(with: range)
+        if editor.replace(range, expected: selected, with: marker + selected + marker) {
+            view.setSelectedRange(NSRange(location: range.location + marker.count, length: range.length))
+            editor.focus()
+        }
+    }
+
+    private func prefix(_ marker: String) {
+        if let visual {
+            switch marker {
+            case "- ": visual.command("insertUnorderedList")
+            case "1. ": visual.command("insertOrderedList")
+            case "- [ ] ": visual.command("check")
+            case "> ": visual.command("heading", "blockquote")
+            default: visual.command("heading", "h\(marker.filter { $0 == "#" }.count)")
+            }; return
+        }
+        guard let view = editor.textView else { return }
+        let source = view.string as NSString
+        let range = source.paragraphRange(for: view.selectedRange())
+        let selected = source.substring(with: range)
+        let lines = selected.components(separatedBy: "\n")
+        let changed = lines.enumerated().map { index, line in
+            index == lines.count - 1 && line.isEmpty && lines.count > 1 ? line : (marker == "1. " ? "\(index + 1). " : marker) + line
+        }.joined(separator: "\n")
+        if editor.replace(range, expected: selected, with: changed) { editor.focus() }
     }
 }

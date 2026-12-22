@@ -41,7 +41,7 @@ extension View {
             // Двойной щелчок: встреча — в редактор (если её можно менять),
             // письмо — в отдельное окно, как в списке.
             .onTapGesture(count: 2) {
-                model.selectedID = item.id
+                model.selectTimelineItem(item)
                 if item.kind == .event, item.event?.canEdit == true {
                     model.startEditing(item)
                 } else if item.kind == .event {
@@ -51,8 +51,13 @@ extension View {
                     LetterWindow.show(item, model: model)
                 }
             }
-            .onTapGesture { model.selectedID = item.id }
-            .actsAsRow(String(localized: "Выбрать")) { model.selectedID = item.id }
+            .onTapGesture { model.selectTimelineItem(item) }
+            .actsAsRow(String(localized: "Выбрать")) { model.selectTimelineItem(item) }
+            .accessibilityLabel(Text(item.title + " · " + Format.when(item)))
+            .accessibilityAddTraits(model.selectedID == item.id ? .isSelected : [])
+            .focusable()
+            .keyboardFocusRing()
+            .onKeyPress(.space) { model.selectTimelineItem(item); return .handled }
             .itemDraggable(item)
             .contextMenu { ItemContextMenu(item: item).environmentObject(model) }
     }

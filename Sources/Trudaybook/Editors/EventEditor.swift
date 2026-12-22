@@ -52,7 +52,7 @@ struct EventEditorSheet: View {
     let request: EventEditorRequest
     @StateObject private var state: EventEditorState
     @FocusState private var locationFocused: Bool
-    @ViewState private var plannerExpanded = true
+    @ViewState private var plannerExpanded = false
 
     init(request: EventEditorRequest) {
         self.request = request
@@ -213,7 +213,9 @@ struct EventEditorSheet: View {
                 DisclosureGroup(isExpanded: $plannerExpanded) {
                     planner.padding(.top, Space.sm)
                 } label: { Label("Планировщик", systemImage: "calendar.day.timeline.left").font(.headline) }
+                if !plannerExpanded { availabilitySummary.padding(.top, Space.xs) }
             }
+                .task(id: plannerKey) { await loadAvailability() }
                 .transition(.opacity.combined(with: .move(edge: .top)))
         }
         EditorCard {
@@ -485,7 +487,19 @@ struct EventEditorSheet: View {
             }
             grid
             HStack(spacing: Space.sm) {
-                if state.loadedKey != plannerKey {
+                availabilitySummary
+                Spacer()
+                Text("Щёлкните по сетке, чтобы выбрать время")
+                    .foregroundStyle(.tertiary)
+            }
+            .font(.caption)
+        }
+    }
+
+    private var availabilitySummary: some View {
+        let grid = SchedulingGrid(rows: rows, day: state.draft.start, start: startBinding, duration: state.draft.duration)
+        return HStack(spacing: Space.sm) {
+            if state.loadedKey != plannerKey {
                     ProgressView().controlSize(.small)
                     Text("Загружаю занятость…")
                 } else if grid.busyPeople.isEmpty, !grid.hasUnknown {
@@ -499,13 +513,8 @@ struct EventEditorSheet: View {
                     Text("\(Format.range(state.draft.start, state.draft.end)) заняты: \(grid.busyPeople.joined(separator: ", "))")
                         .lineLimit(2)
                 }
-                Spacer()
-                Text("Щёлкните по сетке, чтобы выбрать время")
-                    .foregroundStyle(.tertiary)
-            }
-            .font(.caption)
         }
-        .task(id: plannerKey) { await loadAvailability() }
+        .font(.caption)
     }
 
     private func loadAvailability() async {

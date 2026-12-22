@@ -144,9 +144,9 @@ struct AssistantTilesView: View {
     private func detail(_ tile: AssistantTile) -> String {
         switch tile.run {
         case .letter:
-            return openLetter.map { String(localized: "открытое: «\($0)»") } ?? tile.detail
+            return tile.detail
         case .event:
-            return openEvent.map { String(localized: "открытая: «\($0)»") } ?? String(localized: "ближайшая встреча")
+            return openEvent != nil ? tile.detail : String(localized: "ближайшая встреча")
         case .ask, .template:
             return tile.detail
         }

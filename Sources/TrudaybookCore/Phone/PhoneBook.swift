@@ -58,6 +58,9 @@ public struct CallRecord: Codable, Identifiable, Equatable, Sendable {
 public struct PhoneBook: Codable, Equatable, Sendable {
     public var contacts: [PhoneContact] = []
     public var calls: [CallRecord] = []
+    /// Отдельно от просмотра журнала: пользователь закрыл задачу перезвонить.
+    /// Необязательное поле позволяет читать журналы прежних версий.
+    public var handledMissedCallIDs: Set<UUID>?
 
     /// Журнал не растёт бесконечно: старые звонки уходят первыми.
     public static let maxCalls = 500
@@ -82,6 +85,7 @@ public struct PhoneBook: Codable, Equatable, Sendable {
     public mutating func record(_ call: CallRecord) {
         calls.insert(call, at: 0)
         if calls.count > Self.maxCalls { calls.removeLast(calls.count - Self.maxCalls) }
+        handledMissedCallIDs?.formIntersection(Set(calls.map(\.id)))
     }
 
     /// Сохранить номер или поправить имя у сохранённого.

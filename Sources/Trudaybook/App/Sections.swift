@@ -57,10 +57,17 @@ enum AppSection: String, CaseIterable, Identifiable {
 extension AppModel {
     /// Перейти в раздел. Телефон открыли — пропущенные увидены, как и
     /// в панели справа.
-    func show(_ section: AppSection) {
+    func show(_ section: AppSection, restore: Bool = true) {
         guard section != self.section else { return }
+        rememberSectionSelection()
         clearRelated()
-        withAnimation(Motion.quick) { self.section = section }
+        withAnimation(Motion.quick) {
+            cancelDraft()
+            selectedID = nil
+            if self.section == .mail { savedFiltersOpen = false }
+            self.section = section
+            if restore { restoreSectionSelection() }
+        }
         if section == .phone { phone.markMissedSeen() }
         DebugLog.write("раздел: \(section.rawValue)")
     }
@@ -85,7 +92,17 @@ struct SectionSidebar: View {
     static let column: CGFloat = width + MainView.gap
 
     var body: some View {
-        VStack(spacing: Space.lg) {
+        GeometryReader { area in
+            sidebar(compact: area.size.height < 850)
+        }
+        .frame(width: Self.width)
+        .padding(.leading, MainView.gap)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color.clear.windowDragArea())
+    }
+
+    private func sidebar(compact: Bool) -> some View {
+        VStack(spacing: compact ? Space.xs : Space.lg) {
             ProfileButton(card: ProfileCard.shared)
             GlassSlider(axis: .vertical, selection: model.section, showsRestingLens: false, select: { model.show($0) }) {
                 VStack(spacing: Self.inset) {
@@ -98,9 +115,9 @@ struct SectionSidebar: View {
             .frame(width: Self.width)
             .background(Panel())
             .tourSpot(.sections)
-            NowCapsule(phone: model.phone)
+            NowCapsule(phone: model.phone, compact: compact)
             Spacer(minLength: 0)
-            ConnectionCapsule(phone: model.phone)
+            ConnectionCapsule(phone: model.phone, compact: compact)
             DayCalendarCircle()
             AssistantCircle()
             SettingsCircle()
@@ -109,9 +126,7 @@ struct SectionSidebar: View {
         .padding(.top, MainView.barHeight + MainView.gap * 2)
         .padding(.bottom, MainView.gap)
         .frame(width: Self.width)
-        .padding(.leading, MainView.gap)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color.clear.windowDragArea())
     }
 }
 
@@ -126,8 +141,9 @@ private struct SectionButton: View {
         let home = section == .home
         let size = SectionSidebar.button
         Button {
+            let sameSection = model.section == section
             model.show(section)
-            if section == .home, model.dashboardHome {
+            if sameSection, section == .home, model.dashboardHome {
                 model.closeDashboardList()
                 model.assistantOpen = false
                 model.phoneOpen = false
@@ -139,7 +155,10 @@ private struct SectionButton: View {
                 .foregroundStyle(selected ? Color.accentColor : .primary)
                 .frame(width: size, height: size)
                 // Активный раздел виден по акцентному цвету и заполненному значку.
-                .background(Circle().fill(hovered && !selected ? Fill.hover : .clear))
+                .background(Circle().fill(selected ? Fill.accentFaint : hovered ? Fill.hover : .clear))
+                .overlay(alignment: .leading) {
+                    if selected { Capsule().fill(Color.accentColor).frame(width: Space.xxs, height: Space.xl).allowsHitTesting(false) }
+                }
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -149,7 +168,17 @@ private struct SectionButton: View {
         .overlay(alignment: .topTrailing) { badge.offset(x: -Space.xxs, y: Space.xxs) }
         .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
         .labelHelp("\(section.title) (⌃⌘\(section.key))")
+        .accessibilityValue(Text(accessibilityStatus))
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var accessibilityStatus: String {
+        if section == .mail { return String(localized: "Непрочитанные во Входящих: \(model.inboxUnread.count)") }
+        if section == .phone {
+            if phone.inCall { return String(localized: "Идёт разговор") }
+            return String(localized: "Новых пропущенных звонков: \(phone.unseenMissed)")
+        }
+        return ""
     }
 
     /// У почты — сколько непрочитанных во Входящих; у телефона — идёт разговор (зелёная
@@ -230,14 +259,16 @@ struct ProfileButton: View {
     }
 
     var body: some View {
-        avatar
-            .frame(width: Self.size, height: Self.size)
-            .modifier(GlassCircle())
-            .overlay(Circle().strokeBorder(hovered ? Color.accentColor : .clear, lineWidth: 2))
-            .contentShape(Circle())
+        Button(action: showMenu) {
+            avatar.frame(width: Self.size, height: Self.size)
+                .modifier(GlassCircle())
+                .overlay(Circle().strokeBorder(hovered ? Color.accentColor : .clear, lineWidth: 2))
+                .contentShape(Circle())
+        }
+            .buttonStyle(.plain)
+            .keyboardFocusRing()
             .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
-            .onTapGesture(perform: showMenu)
-            .actsAsButton(String(localized: "Профиль"), action: showMenu)
+            .accessibilityLabel(Text("Профиль"))
             .help(String(localized: "Профиль: почта, сочетания клавиш, обучение"))
             .onAppear { card.load(demo: model.options.demo) }
     }
@@ -287,9 +318,22 @@ struct ProfileButton: View {
         }
         // Настройки — шестерёнкой внизу панели, здесь их не повторяем.
         menu.addItem(.separator())
+        let sections = NSMenu()
+        for section in AppSection.byKey {
+            let item = ClosureItem(section.title, key: "") { model.show(section) }
+            item.state = model.section == section ? .on : .off
+            sections.addItem(item)
+        }
+        let sectionItem = NSMenuItem(title: String(localized: "Разделы"), action: nil, keyEquivalent: "")
+        sectionItem.submenu = sections
+        menu.addItem(sectionItem)
         menu.addItem(ClosureItem(String(localized: "Сочетания клавиш"), key: "") { ShortcutsWindow.show() })
         menu.addItem(ClosureItem(String(localized: "Обучение Trudaybook"), key: "") { TourWindow.show(main: model) })
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        let location: NSPoint
+        if NSApp.currentEvent?.type == .keyDown, let window = NSApp.keyWindow {
+            location = NSPoint(x: window.frame.minX + SectionSidebar.column, y: window.frame.maxY - MainView.barHeight - SectionSidebar.button)
+        } else { location = NSEvent.mouseLocation }
+        menu.popUp(positioning: nil, at: location, in: nil)
     }
 }
 
@@ -308,6 +352,7 @@ private struct NowCapsule: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var phone: PhoneService
     @ViewState private var meeting: TimelineItem?
+    var compact = false
 
     private static let weekday = AppLanguage.formatter(ru: "EE", template: "EE")
 
@@ -317,11 +362,36 @@ private struct NowCapsule: View {
     }
 
     var body: some View {
-        VStack(spacing: SectionSidebar.inset) {
-            dateTile
-            weatherTile
-            meetingTile
-            missedTile
+        Group {
+            if compact {
+                Menu {
+                    Button("Сегодня в календаре") { openToday() }
+                    if let hour = model.weatherHours(on: model.now).last(where: { $0.time <= model.now }) {
+                        Text(WeekWeather.title(hour.code) + " · " + WeekWeather.degrees(hour.temperature))
+                    }
+                    if let meeting {
+                        Button("\(Format.time(meeting.time)) · \(meeting.title)") {
+                            openMeeting(meeting)
+                        }
+                    }
+                    if phone.unseenMissed > 0 {
+                        Button("Новых пропущенных звонков: \(phone.unseenMissed)") { openMissed() }
+                    }
+                } label: {
+                    Text(verbatim: "\(model.calendar.component(.day, from: model.now))")
+                        .font(.title3.weight(.semibold).monospacedDigit()).foregroundStyle(Palette.dangerText)
+                        .frame(width: SectionSidebar.button, height: SectionSidebar.button)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                .labelHelp(Format.dayTitle(model.now) + " · " + String(localized: "Сейчас"))
+            } else {
+                VStack(spacing: SectionSidebar.inset) {
+                    dateTile
+                    weatherTile
+                    meetingTile
+                    missedTile
+                }
+            }
         }
         .padding(.vertical, SectionSidebar.inset)
         .frame(width: SectionSidebar.width)
@@ -332,17 +402,32 @@ private struct NowCapsule: View {
     }
 
     private var dateTile: some View {
-        NowTile(help: Format.dayTitle(model.now) + "\n" + String(localized: "Сегодня в календаре")) {
-            model.showToday()
-            if model.section != .home { model.show(.calendar) }
-        } label: {
-            VStack(spacing: 0) {
-                Text(Self.weekday.string(from: model.now).capitalized)
-                    .font(.app(.small, weight: .semibold))
-                    .foregroundStyle(Palette.now)
-                Text(verbatim: "\(model.calendar.component(.day, from: model.now))")
-                    .font(.title3.weight(.semibold).monospacedDigit())
-            }
+        NowTile(help: Format.dayTitle(model.now) + "\n" + String(localized: "Сегодня в календаре"), action: openToday) {
+            dateLabel
+        }
+    }
+
+    private var dateLabel: some View {
+        VStack(spacing: 0) {
+            Text(Self.weekday.string(from: model.now).capitalized)
+                .font(.app(.small, weight: .semibold)).foregroundStyle(Palette.dangerText)
+            Text(verbatim: "\(model.calendar.component(.day, from: model.now))")
+                .font(.title3.weight(.semibold).monospacedDigit())
+        }
+    }
+
+    private func openToday() {
+        if model.section != .home { model.show(.calendar, restore: false) }
+        model.showToday()
+        model.showDayCalendarToday()
+    }
+
+    private func openMeeting(_ meeting: TimelineItem) {
+        if meeting.time <= model.now.addingTimeInterval(NearestMeeting.lead), let link = meeting.event?.link {
+            if !model.options.demo { MeetingOpener.open(link) }
+        } else {
+            model.selectTimelineItem(meeting)
+            model.show(day: meeting.time)
         }
     }
 
@@ -371,13 +456,7 @@ private struct NowCapsule: View {
             NowTile(tint: joinable ? Palette.success : nil,
                     help: "\(meeting.title)\n\(Format.range(meeting.time, meeting.end))"
                         + (joinable ? "\n" + String(localized: "Нажмите — подключиться") : "")) {
-                if joinable, let link {
-                    MeetingOpener.open(link)
-                } else {
-                    model.show(day: meeting.time)
-                    model.selectedID = meeting.id
-                    if model.section != .home { model.show(.calendar) }
-                }
+                openMeeting(meeting)
             } label: {
                 VStack(spacing: Space.xxs) {
                     Image(systemName: joinable ? "video.fill" : "calendar.badge.clock")
@@ -393,14 +472,17 @@ private struct NowCapsule: View {
 }
 
 extension NowCapsule {
+    fileprivate func openMissed() {
+        PhoneListChoice.shared.select(.missed)
+        model.show(.phone)
+    }
+
     @ViewBuilder fileprivate var missedTile: some View {
         if phone.unseenMissed > 0 {
             let count = phone.unseenMissed
             NowTile(tint: Palette.danger,
                     help: String(localized: "Новых пропущенных звонков: \(count)") + "\n" + String(localized: "Нажмите — открыть пропущенные")) {
-                PhoneListChoice.shared.tab = .recents
-                PhoneListChoice.shared.missedOnly = true
-                model.show(.phone)
+                openMissed()
             } label: {
                 VStack(spacing: Space.xxs) {
                     Image(systemName: "phone.arrow.down.left")
@@ -426,6 +508,7 @@ extension NowCapsule {
 private struct ConnectionCapsule: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var phone: PhoneService
+    var compact = false
 
     enum Health {
         case ok, busy, problem, off
@@ -450,9 +533,25 @@ private struct ConnectionCapsule: View {
     }
 
     var body: some View {
-        VStack(spacing: SectionSidebar.inset) {
-            mailTile
-            if phone.enabled { phoneTile }
+        Group {
+            if compact {
+                Menu {
+                    Button("Почта · \(mailState.0.word)") { openMailStatus() }
+                    if phone.enabled { Button("Телефон · \(phoneState.0.word)") { openPhoneStatus() } }
+                } label: {
+                    let problem = mailState.0 == .problem || phoneState.0 == .problem
+                    Image(systemName: problem ? "exclamationmark.triangle" : "tray")
+                        .font(.title3).foregroundStyle(problem ? Palette.dangerText : mailState.0.color)
+                        .frame(width: SectionSidebar.button, height: SectionSidebar.button)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                .labelHelp(mailState.1 + (phone.enabled ? "\n" + phoneState.1 : ""))
+            } else {
+                VStack(spacing: SectionSidebar.inset) {
+                    mailTile
+                    if phone.enabled { phoneTile }
+                }
+            }
         }
         .padding(.vertical, SectionSidebar.inset)
         .frame(width: SectionSidebar.width)
@@ -462,24 +561,30 @@ private struct ConnectionCapsule: View {
     private var mailTile: some View {
         let (health, text) = mailState
         let away = health == .ok && !model.activeAutoReplies.isEmpty
-        return NowTile(help: text) {
-            if away { return SettingsWindow.show(model: model, tab: .autoReply) }
-            switch health {
-            case .ok, .busy where !model.accounts.isEmpty: model.refreshMail()
-            default: SettingsWindow.show(model: model, tab: .mail)
-            }
-        } label: {
+        return NowTile(help: text, action: openMailStatus) {
             ConnectionIcon(symbol: away ? "airplane" : (model.accounts.count > 1 ? "tray.2" : "tray"), health: health,
                            word: away ? String(localized: "автоответ") : nil)
         }
         .accessibilityLabel(Text(text))
     }
 
+    private func openMailStatus() {
+        let health = mailState.0
+        if health == .ok && !model.activeAutoReplies.isEmpty { return SettingsWindow.show(model: model, tab: .autoReply) }
+        switch health {
+        case .ok, .busy where !model.accounts.isEmpty: model.refreshMail()
+        default: SettingsWindow.show(model: model, tab: .mail)
+        }
+    }
+
+    private func openPhoneStatus() {
+        let health = phoneState.0
+        if health == .ok || health == .busy { model.show(.phone) } else { SettingsWindow.show(model: model, tab: .phone) }
+    }
+
     private var phoneTile: some View {
         let (health, text) = phoneState
-        return NowTile(help: text) {
-            if health == .ok || health == .busy { model.show(.phone) } else { SettingsWindow.show(model: model, tab: .phone) }
-        } label: {
+        return NowTile(help: text, action: openPhoneStatus) {
             ConnectionIcon(symbol: "phone", health: health)
         }
         .accessibilityLabel(Text(text))
@@ -570,8 +675,9 @@ private struct NowTile<Label: View>: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .keyboardFocusRing()
         .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
-        .help(help)
+        .labelHelp(help)
     }
 }
 
@@ -591,6 +697,7 @@ private struct DayCalendarCircle: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .keyboardFocusRing()
         .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
         .labelHelp(model.dayCalendarOpen ? String(localized: "Закрыть календарь дня")
                                          : String(localized: "Календарь дня"))
@@ -613,6 +720,7 @@ private struct AssistantCircle: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .keyboardFocusRing()
         .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
         .labelHelp(model.assistantOpen ? String(localized: "Закрыть чат с ассистентом (⌥⌘A)")
                                        : String(localized: "Чат с ассистентом (⌥⌘A)"))
@@ -635,6 +743,7 @@ private struct SettingsCircle: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .keyboardFocusRing()
         .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
         .labelHelp(String(localized: "Настройки (⌘,)"))
     }
@@ -685,7 +794,7 @@ struct SectionPage<Content: View, Trailing: View>: View {
                     .font(.title2.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                if !model.createActionsExpanded { trailing }
+                trailing
                 CreateButton().tourSpot(.create)
             }
             .padding(.horizontal, Space.sm)
@@ -693,13 +802,12 @@ struct SectionPage<Content: View, Trailing: View>: View {
             .frame(height: MainView.barHeight)
             // Пустые места строки двигают окно — как заголовок.
             .background(Color.clear.windowDragArea())
-            .padding(.bottom, CreateButton.labelInset(model.createActionsExpanded))
             .zIndex(2)
             GeometryReader { area in
                 let sidePanelOpen = model.assistantOpen || model.dayCalendarOpen
-                let narrow = area.size.width < 950
-                let width = narrow ? min(340, area.size.width * 0.43) : Self.assistantWidth
-                HStack(spacing: MainView.gap) {
+                let narrow = area.size.width < (section == .mail ? 1240 : 1040)
+                let width = narrow ? area.size.width : Self.assistantWidth
+                ZStack(alignment: .trailing) {
                     VStack(spacing: Space.sm) {
                         content
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -708,21 +816,27 @@ struct SectionPage<Content: View, Trailing: View>: View {
                             capsule.padding(.vertical, Space.xs)
                         }
                     }
+                    .padding(.trailing, sidePanelOpen && !narrow ? width + MainView.gap : 0)
+                    .allowsHitTesting(!sidePanelOpen || !narrow)
+                    .accessibilityHidden(sidePanelOpen && narrow)
+                    .opacity(sidePanelOpen && narrow ? 0 : 1)
                     if sidePanelOpen {
                         if model.assistantOpen {
                             AssistantChatView(session: model.assistant, ai: model.ai)
+                                .background(narrow ? Color(nsColor: .windowBackgroundColor) : .clear)
                                 .background(Panel())
                                 .clipShape(RoundedRectangle(cornerRadius: Panel.radius, style: .continuous))
                                 .frame(width: width)
                                 .tourSpot(.assistant)
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                                .transition(Motion.panelTransition)
                         }
                         if model.dayCalendarOpen {
                             DayCalendarPanel()
+                                .background(narrow ? Color(nsColor: .windowBackgroundColor) : .clear)
                                 .background(Panel())
                                 .clipShape(RoundedRectangle(cornerRadius: Panel.radius, style: .continuous))
                                 .frame(width: width)
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                                .transition(Motion.panelTransition)
                         }
                     }
                 }

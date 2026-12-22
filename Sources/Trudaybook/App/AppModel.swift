@@ -5,6 +5,7 @@ import TrudaybookMail
 extension Notification.Name {
     /// Заметку правили: в `userInfo["key"]` — её ключ, отправитель — редактор.
     static let noteEdited = Notification.Name("TrudaybookNoteEdited")
+    static let openDraftInWindow = Notification.Name("TrudaybookOpenDraftInWindow")
 }
 
 /// Параметры запуска. Отладочные — для проверки интерфейса без аккаунтов.
@@ -28,6 +29,9 @@ struct LaunchOptions {
     var snapshotPath: String?
     /// Дашборд для снимка: --dashboard-preview workspace|widgets|editor|calls.
     var dashboardPreview: String?
+    var todayPreview: String?
+    var notesPreview: String?
+    var demoDraftFailure = false
     /// Выбрать первый элемент этого вида перед снимком: `--select mail|event|reminder`.
     var select: ItemKind?
     /// Открыть редактор ответа на выбранный элемент.
@@ -107,7 +111,6 @@ struct LaunchOptions {
     /// `--note day --agenda`, `--note week --digest`. `--agenda-offline` —
     /// повестка без Trunook (снимок раскладки).
     var agenda = false
-    var digest = false
     var agendaOffline = false
     /// Выбранное письмо — в отдельном окне перед снимком: `--select mail --letter`.
     var letter = false
@@ -181,6 +184,7 @@ struct LaunchOptions {
         while let argument = iterator.next() {
             switch argument {
             case "--demo": options.demo = true
+            case "--notes-preview": options.notesPreview = iterator.next()
             case "--reply": options.reply = true
             case "--two-boxes": options.twoBoxes = true
             case "--edit": options.edit = true
@@ -230,11 +234,10 @@ struct LaunchOptions {
             case "--scroll-probe": options.scrollProbe = iterator.next()
             case "--search-scope": options.searchScope = iterator.next().flatMap(MailSearchQuery.Scope.init(rawValue:))
             case "--label-mail": options.labelMail = true
-            case "--note": options.note = iterator.next().flatMap(NotePeriod.init(rawValue:)) ?? .day
+            case "--note": _ = iterator.next(); options.note = .day
             case "--agenda": options.agenda = true
             case "--season": options.season = iterator.next().flatMap(SkyScene.Season.init(rawValue:))
             case "--sky-weather": options.skyWeather = iterator.next().flatMap(SkyScene.Weather.init(rawValue:))
-            case "--digest": options.digest = true
             case "--agenda-offline": options.agendaOffline = true
             case "--letter": options.letter = true
             case "--compose-window": options.composeWindow = true
@@ -263,6 +266,8 @@ struct LaunchOptions {
                 }
             case "--snapshot": options.snapshotPath = iterator.next()
             case "--dashboard-preview": options.dashboardPreview = iterator.next()
+            case "--today-preview": options.todayPreview = iterator.next()
+            case "--draft-failure": options.demoDraftFailure = true
             case "--select": options.select = iterator.next().flatMap(ItemKind.init(rawValue:))
             case "--list": options.list = iterator.next()
             case "--search": options.search = iterator.next()
@@ -306,6 +311,7 @@ final class AppModel: ObservableObject {
     @Published var selectedID: String? {
         didSet {
             guard selectedID != oldValue else { return }
+            pendingSectionSelection = nil
             if clickedSelectionID != selectedID { clickedSelectionID = nil }
             if showsDashboard, dashboardListOpen, oldValue == nil, let selectedID {
                 let order = visibleListItems.map(\.id)
@@ -410,6 +416,52 @@ final class AppModel: ObservableObject {
     /// Таймлайн под списком писем, месяцем и заметкой, а не над ними.
     /// Каждый запуск начинается с выбранного главного экрана.
     @Published var section: AppSection = .home
+    private var sectionSelections: [AppSection: String] = [:]
+    private var sectionDays: [AppSection: Date] = [:]
+    private var sectionMailContexts: [AppSection: (list: ListMode, search: String, scope: MailSearchQuery.Scope, label: MailLabel?)] = [:]
+    private var pendingSectionSelection: (section: AppSection, id: String)?
+
+    func rememberSectionSelection() {
+        sectionSelections[section] = selectedID
+        pendingSectionSelection = nil
+        if section == .home || section == .calendar { sectionDays[section] = day }
+        if section == .mail || (section == .home && !dashboardHome) {
+            sectionMailContexts[section] = (listMode, searchText, searchScope, labelFilter)
+        }
+    }
+
+    func restoreSectionSelection() {
+        if let day = sectionDays[section] { show(day: day) }
+        if let context = sectionMailContexts[section], section == .mail || (section == .home && !dashboardHome) {
+            show(list: context.list)
+            searchText = context.search
+            searchScope = context.scope
+            labelFilter = context.label
+        }
+        guard let id = sectionSelections[section] else { return }
+        pendingSectionSelection = (section, id)
+        restorePendingSelection()
+    }
+
+    private func restorePendingSelection() {
+        guard let pending = pendingSectionSelection, pending.section == section,
+              selectedID == nil, draft == nil, let item = item(pending.id) else { return }
+        guard section == .home || (section == .mail && item.kind == .mail)
+                || (section == .calendar && item.kind != .mail) else { return }
+        selectedID = pending.id
+    }
+
+    /// Явный выбор из общей шкалы открывает раздел, где объекту есть место.
+    func selectTimelineItem(_ item: TimelineItem) {
+        if section != .home {
+            let target: AppSection = item.kind == .mail ? .mail : .calendar
+            if target != section {
+                show(target, restore: false)
+                if target == .calendar { dayCalendarOpen = false; show(day: item.time) }
+            }
+        }
+        selectedID = item.id
+    }
     @Published var dashboardHome = UserDefaults.standard.object(forKey: "dashboardHome") == nil || UserDefaults.standard.bool(forKey: "dashboardHome") {
         didSet {
             if !options.demo { UserDefaults.standard.set(dashboardHome, forKey: "dashboardHome") }
@@ -422,7 +474,123 @@ final class AppModel: ObservableObject {
             }
         }
     }
-    var showsDashboard: Bool { section == .home && dashboardHome }
+    var showsTodayQueue: Bool { section == .home && dashboardHome }
+    @Published var savedFiltersOpen = false
+    /// Сохранённые почтовые выборки теперь открываются внутри «Почты».
+    var showsDashboard: Bool { section == .mail && savedFiltersOpen }
+
+    func showSavedFilters() {
+        guard draft == nil else { return }
+        if section != .mail { show(.mail, restore: false) }
+        closeDashboardList()
+        savedFiltersOpen = true
+    }
+
+    func hideSavedFilters() {
+        guard draft == nil else { return }
+        closeDashboardList()
+        savedFiltersOpen = false
+        deactivateDashboard()
+    }
+
+    @Published private(set) var todayAgenda: [TimelineItem] = []
+    @Published private(set) var todayAgendaDate: Date?
+    private var todayAgendaGeneration = 0
+    @Published private(set) var todayPinnedHistory: [TimelineItem] = []
+    @Published private(set) var todayHistoryError = false
+    @Published private(set) var todayHistoryLoading = false
+    @Published private(set) var todayPinnedDates: [String: Date] = [:]
+    @Published private(set) var todayInvitations: [String: Invitation] = [:]
+    private var seededTodayDemo = false
+    private static let todayPinsKey = "today_mail_pins"
+
+    func loadTodayAgenda() async {
+        todayAgendaGeneration += 1
+        let generation = todayAgendaGeneration
+        let start = calendar.startOfDay(for: now)
+        let end = calendar.date(byAdding: .day, value: 7, to: start) ?? start
+        let items = decorate(await calendarSource.items(from: start, to: end))
+        guard !Task.isCancelled, todayAgendaGeneration == generation, calendar.isDate(start, inSameDayAs: now) else { return }
+        todayAgenda = items
+        todayAgendaDate = start
+        rebuildItemIndex()
+        // Старую закреплённую корреспонденцию догружаем отдельно, чтобы
+        // единичное дело не расширяло постоянную синхронизацию всей почты.
+        guard let from = todayPinnedSince, let loadedMailFrom, from < loadedMailFrom else {
+            todayPinnedHistory = []
+            todayHistoryError = false
+            todayHistoryLoading = false
+            rebuildItemIndex()
+            return
+        }
+        todayHistoryLoading = true
+        defer { if todayAgendaGeneration == generation { todayHistoryLoading = false } }
+        do {
+            let history = try await mail.dashboardMessages(from: from, to: loadedMailFrom)
+            guard !Task.isCancelled, todayAgendaGeneration == generation else { return }
+            todayPinnedHistory = history.filter { todayPinnedDates[$0.id] != nil }
+            todayHistoryError = false
+            rebuildItemIndex()
+        } catch {
+            guard !Task.isCancelled, todayAgendaGeneration == generation else { return }
+            todayHistoryError = true
+        }
+    }
+
+    func todayQueue(phone: PhoneService) -> [TodayQueue.Entry] {
+        if options.demo, options.todayPreview == "empty" {
+            return TodayQueue.entries(now: now, calendar: calendar, calendarItems: [], mail: [], states: [:])
+        }
+        let marked = Set(priorities.filter { $0.value == .high }.map(\.key))
+            .union(labels.filter { $0.value.label == .important && $0.value.source == .user }.map(\.key))
+        let agenda = todayAgenda.map { item -> TimelineItem in
+            guard let response = eventResponses[item.id], var info = item.event,
+                  let index = info.attendees.firstIndex(where: \.isMe) else { return item }
+            info.attendees[index].response = EventResponseBlock.attendeeResponse(response)
+            var updated = item
+            updated.detail = .event(info)
+            return updated
+        }
+        return TodayQueue.entries(now: now, calendar: calendar,
+                                  calendarItems: agenda + overdue,
+                                  mail: (allMail + todayPinnedHistory.filter { todayPinnedDates[$0.id] != nil }).filter { !trashed.contains($0.id) }, states: states,
+                                  pinnedMail: Set(todayPinnedDates.keys), markedMail: marked,
+                                  invitations: todayInvitations, cancellations: todayInvitations.values.filter { $0.method == .cancel } + Array(cancellations.values),
+                                  ownAddresses: mail.ownAddresses, calls: phone.enabled ? phone.book.calls : [],
+                                  handledCalls: phone.book.handledMissedCallIDs ?? [])
+    }
+
+    func canPinToday(_ item: TimelineItem) -> Bool {
+        guard let info = item.mail, !info.movedAway, !isMine(info.from), !EmailFile.isFileItem(item.id) else { return false }
+        return status(of: item) == .open && !canReopen(item)
+    }
+
+    func toggleTodayPin(_ item: TimelineItem) {
+        guard todayPinnedDates[item.id] != nil || canPinToday(item) else { return }
+        let previous = todayPinnedDates[item.id]
+        setTodayPin(previous == nil ? item.time : nil, id: item.id)
+    }
+
+    private func setTodayPin(_ date: Date?, id: String) {
+        let previous = todayPinnedDates[id]
+        var pins = todayPinnedDates
+        pins[id] = date
+        do {
+            let data = try JSONEncoder().encode(pins)
+            try store.setMeta(Self.todayPinsKey, String(decoding: data, as: UTF8.self))
+            todayPinnedDates = pins
+            registerUndo(String(localized: "Сегодня")) { $0.setTodayPin(previous, id: id) }
+            if showsTodayQueue, let date, loadedMailFrom.map({ date < $0 }) == true { Task { await loadTodayAgenda() } }
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    private var todayPinnedSince: Date? {
+        todayPinnedDates.filter { id, _ in
+            let state = states[id]
+            let available = options.demo || (accounts.isEmpty ? id.hasPrefix("mail:demo:") : accounts.contains { id.hasPrefix("mail:\($0.id):") })
+            return available && state?.archivedAt == nil && state?.answeredAt == nil && state?.doneAt == nil
+        }.values.min()
+    }
 
     @Published var dashboardFilters: [DashboardFilter] = DashboardDefaults.load() {
         didSet {
@@ -449,6 +617,8 @@ final class AppModel: ObservableObject {
     private var dashboardLoadGeneration = 0
     private var dashboardLoadTask: Task<Void, Never>?
     @Published private(set) var dashboardHistoryError = false
+    @Published private(set) var dashboardHistoryUpdated: Date?
+    @Published private(set) var dashboardFolderUpdated: [String: Date] = [:]
     private var dashboardInboxHistory: [TimelineItem] = []
     private var loadedMailFrom: Date?
     private var detachedDashboardItem: TimelineItem?
@@ -459,6 +629,8 @@ final class AppModel: ObservableObject {
         if let dashboardWidgetCallFilter { return dashboardWidgetCallFilter }
         return dashboardFilters.first { $0.id == dashboardSelectedFilter } ?? dashboardFilters.first
     }
+
+    var hasKnownDashboardMail: Bool { !allMail.isEmpty || !dashboardInboxHistory.isEmpty }
 
     var dashboardListTitle: String {
         if relatedTarget != nil { return String(localized: "Связанные письма") }
@@ -593,12 +765,15 @@ final class AppModel: ObservableObject {
         var errors = dashboardFolderErrors.intersection(ids)
         var history = needsHistory ? oldHistory : []
         var historyError = false
+        var updated = dashboardFolderUpdated.filter { ids.contains($0.key) }
+        var historyUpdated = dashboardHistoryUpdated
         let loading = !ids.isEmpty || needsHistory
         if dashboardFolderLoading != loading { dashboardFolderLoading = loading }
         defer { if generation == dashboardLoadGeneration, dashboardFolderLoading { dashboardFolderLoading = false } }
         if needsHistory {
             do {
                 history = try await mail.dashboardMessages(from: historyFrom, to: loadedMailFrom)
+                historyUpdated = now
             } catch {
                 // Недоступная история не мешает показывать уже известные письма.
                 historyError = true
@@ -613,12 +788,15 @@ final class AppModel: ObservableObject {
                 guard generation == dashboardLoadGeneration, showsDashboard, !Task.isCancelled else { return }
                 folders[id] = items
                 errors.remove(id)
+                updated[id] = now
             } catch {
                 guard generation == dashboardLoadGeneration, showsDashboard, !Task.isCancelled else { return }
                 errors.insert(id)
             }
         }
         if dashboardHistoryError != historyError { dashboardHistoryError = historyError }
+        if dashboardFolderUpdated != updated { dashboardFolderUpdated = updated }
+        if dashboardHistoryUpdated != historyUpdated { dashboardHistoryUpdated = historyUpdated }
         if oldHistory != history { objectWillChange.send() }
         if oldFolders != folders { dashboardFolderItems = folders }
         if dashboardFolderErrors != errors { dashboardFolderErrors = errors }
@@ -636,10 +814,11 @@ final class AppModel: ObservableObject {
         dashboardLoadTask?.cancel()
         dashboardLoadTask = nil
         if dashboardHistoryError { dashboardHistoryError = false }
+        dashboardHistoryUpdated = nil
+        dashboardFolderUpdated = [:]
         detachedDashboardItem = selectedItem
         detachedDashboardInbox = dashboardInboxHistory.contains { $0.id == selectedID }
         dashboardInboxHistory.removeAll()
-        dashboardAgendaItems.removeAll()
         dashboardSelections.removeAll()
         if !dashboardFolderItems.isEmpty { dashboardFolderItems = [:] }
         if !dashboardFolderErrors.isEmpty { dashboardFolderErrors = [] }
@@ -669,6 +848,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var noteDays: Set<String> = []
     /// Заметку дня поправили снаружи (в Trunook) — открытому полю перечитать.
     @Published private(set) var noteRevision = 0
+    @Published private(set) var notesFolder: URL?
+    @Published private(set) var dailyNotesFolder: URL?
+    @Published var noteDailyTemplate = "" { didSet { if !options.demo { UserDefaults.standard.set(noteDailyTemplate, forKey: "noteDailyTemplate") } } }
+    @Published var noteFreeTemplate = "" { didSet { if !options.demo { UserDefaults.standard.set(noteFreeTemplate, forKey: "noteFreeTemplate") } } }
+    @Published var noteAITitles = false { didSet { if !options.demo { UserDefaults.standard.set(noteAITitles, forKey: "noteAITitles") } } }
     /// Приоритеты, выбранные человеком (см. `Priority`).
     @Published private(set) var priorities: [String: Priority] = [:]
     /// Метки для разбора: от человека и от Trunook. Метки по правилу
@@ -1189,6 +1373,8 @@ final class AppModel: ObservableObject {
     /// Дни месяца, в которые есть встречи.
     @Published private(set) var busyDays: Set<Date> = []
     @Published private(set) var isSending = false
+    private var sendingInWindows = 0
+    var hasMailInFlight: Bool { isSending || sendingInWindows > 0 }
 
     /// Подключённые ящики в порядке подключения; пусто — почта тестовая.
     @Published private(set) var accounts: [MailAccount] = []
@@ -1259,6 +1445,11 @@ final class AppModel: ObservableObject {
     private var mail: MailProvider
     private var providers: [String: any AccountMailProvider] = [:]
     private var mailCache: MailCache?
+    private var recoveryStore = DraftRecoveryStore()
+    private var recoveryDurable = false
+    private var activeRecoveries: [UUID: () -> Void] = [:]
+    private var unwrittenRecoveries: [UUID: DraftRecoveryStore.Record] = [:]
+    @Published private(set) var recoverableDrafts: [DraftRecoveryStore.Record] = []
     /// Пароли ящиков: из Связки ключей — один раз за запуск.
     private let passwords = PasswordCache()
     private let clock: @Sendable () -> Date
@@ -1278,7 +1469,15 @@ final class AppModel: ObservableObject {
 
     init(options: LaunchOptions) {
         self.options = options
+        if !options.demo {
+            mailMCPAccountID = UserDefaults.standard.string(forKey: Self.mailMCPAccountKey)
+            calendarMCPEnabled = UserDefaults.standard.bool(forKey: Self.calendarMCPKey)
+        }
         if let section = options.section { self.section = section }
+        if options.demo, let preview = options.dashboardPreview, ["editor", "senders", "calls", "history"].contains(preview) {
+            self.section = .mail
+            savedFiltersOpen = true
+        }
         if options.tour { dashboardHome = true }
         if options.demo {
             var filters = DashboardDefaults.standard()
@@ -1318,6 +1517,9 @@ final class AppModel: ObservableObject {
         states = store.allStates()
         priorities = store.allPriorities()
         labels = store.allLabels()
+        if let stored = store.meta(Self.todayPinsKey) {
+            todayPinnedDates = (try? JSONDecoder().decode([String: Date].self, from: Data(stored.utf8))) ?? [:]
+        }
         noteDays = store.daysWithNotes()
         autoJoinOverrides = store.allAutoJoin()
         eventColorOverrides = store.allEventColors().compactMapValues { RGB(hex: $0) }
@@ -1353,6 +1555,7 @@ final class AppModel: ObservableObject {
             updates = UpdateService(defaults: UserDefaults(suiteName: "com.trudaybook.Trudaybook.demo-updates") ?? .standard,
                                     pretendVersion: options.pretendVersion, firstCheckDelay: 1)
         }
+        configureNotes()
         trunook.model = self
         autoJoin.model = self
         assistant.app = self
@@ -1372,7 +1575,7 @@ final class AppModel: ObservableObject {
                 .appendingPathComponent("Library/Caches/TrudaybookDemo/trunook-inbox", isDirectory: true)
             // Пересказ и разметка по флагу — настоящая просьба к местной модели
             // (тестовые письма вымышленные); сводка и заметки остаются в кэше.
-            let asksModel = options.summary || options.labelMail || options.agenda || options.digest || options.template
+            let asksModel = options.summary || options.labelMail || options.agenda || options.template
             ai.enabled = true
             ai.autoLabel = false
         }
@@ -1426,7 +1629,12 @@ final class AppModel: ObservableObject {
         if options.demo, options.twoBoxes {
             useDemoBoxes()
         } else if !options.demo {
-            for saved in AccountStore.load() {
+            let savedAccounts = AccountStore.load()
+            if savedAccounts.isEmpty, let path = try? SQLiteDatabase.applicationSupportURL("DraftRecovery"),
+               FileManager.default.fileExists(atPath: path.path), let key = Keychain.cacheKey() {
+                configureDraftRecovery(key: key)
+            }
+            for saved in savedAccounts {
                 guard let provider = makeProvider(for: saved) else { break }
                 providers[saved.id] = provider
                 accounts.append(saved)
@@ -1511,6 +1719,7 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 let before = self.now
                 let wasToday = self.showsToday
+                let panelWasToday = self.calendar.isDate(self.dayCalendarDay, inSameDayAs: before)
                 self.now = Date().addingTimeInterval(self.clockOffset)
                 // Наступил новый день (или Mac проснулся назавтра), а на
                 // экране было «сегодня» — перейти на новый и вернуть шкалу
@@ -1518,6 +1727,7 @@ final class AppModel: ObservableObject {
                 if wasToday, !self.calendar.isDate(before, inSameDayAs: self.now) {
                     self.showToday()
                 }
+                if panelWasToday, !self.calendar.isDate(before, inSameDayAs: self.now) { self.showDayCalendarToday() }
                 self.recompute()
                 self.loadWeather()
                 if !self.options.tour {
@@ -1540,7 +1750,12 @@ final class AppModel: ObservableObject {
 
     // MARK: - Данные
 
+    private var reloadGeneration = 0
+
     func reload() async {
+        reloadGeneration += 1
+        let generation = reloadGeneration
+        let requestedDay = day
         now = Date().addingTimeInterval(clockOffset)
         let dayEnd = calendar.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)
         // Почта — от порога «Не разобрано» (или от выбранного дня, если он
@@ -1554,23 +1769,41 @@ final class AppModel: ObservableObject {
         let mailFrom = min(spanStart ?? day, mailCutoff, reopenedSince ?? mailCutoff)
         let mailTo = max(spanEnd ?? dayEnd, now.addingTimeInterval(60))
         do {
-            allMail = try await mail.messages(from: mailFrom, to: mailTo)
+            let loaded = try await mail.messages(from: mailFrom, to: mailTo)
+            guard reloadGeneration == generation, day == requestedDay else { return }
+            allMail = loaded
             loadedMailFrom = mailFrom
+            if options.demo, !seededTodayDemo {
+                seededTodayDemo = true
+                if let example = loaded.filter({ item in
+                    guard let info = item.mail else { return false }
+                    return !info.isBulk && !info.isAutomatic && !info.isInvitation && !isMine(info.from) && status(of: item) == .open
+                }).max(by: { $0.time < $1.time }) {
+                    todayPinnedDates[example.id] = example.time
+                }
+            }
             clearFalseArchiveMarks()
             applyReopened()
             noticeNewMail()
         } catch {
+            guard reloadGeneration == generation, day == requestedDay else { return }
             errorMessage = String(localized: "Почта не загрузилась: \(error.localizedDescription)")
         }
         if let first = spanStart, let spanEnd {
             // Все дни одним запросом; выбранный — из них же.
-            weekItems = await calendarSource.items(from: first, to: spanEnd)
+            let loaded = await calendarSource.items(from: first, to: spanEnd)
+            guard reloadGeneration == generation, day == requestedDay else { return }
+            weekItems = loaded
             events = weekItems.filter { $0.overlaps(from: day, to: dayEnd) }
         } else {
             weekItems = []
-            events = await calendarSource.items(from: day, to: dayEnd)
+            let loaded = await calendarSource.items(from: requestedDay, to: dayEnd)
+            guard reloadGeneration == generation, day == requestedDay else { return }
+            events = loaded
         }
-        overdue = await calendarSource.overdueReminders(before: now)
+        let loadedOverdue = await calendarSource.overdueReminders(before: now)
+        guard reloadGeneration == generation, day == requestedDay else { return }
+        overdue = loadedOverdue
         weekItems = decorate(weekItems)
         events = decorate(events)
         recompute()
@@ -1622,8 +1855,9 @@ final class AppModel: ObservableObject {
         // Письма из папок и найденное тоже открываются в правой панели.
         let retained = detachedDashboardItem.flatMap { $0.id == selectedID ? $0 : nil }.map { [$0] } ?? []
         let listed = folderItems + (searchResults ?? []) + liveMatches + relatedResults + dayCalendarPanelItems + retained
-        let dashboardItems = showsDashboard ? dashboardAgendaItems + dashboardInboxHistory + dashboardFolderItems.values.flatMap { $0 } : []
-        byID = Dictionary((allMail + events + weekItems + overdue + listed + monthItems + dashboardItems).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let dashboardItems = showsDashboard ? dashboardInboxHistory + dashboardFolderItems.values.flatMap { $0 } : []
+        byID = Dictionary((allMail + events + weekItems + overdue + listed + monthItems + dashboardItems + todayAgenda + todayPinnedHistory).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        restorePendingSelection()
     }
 
     /// Непрочитанные письма Входящих — число у раздела «Почта», в сводке дня,
@@ -1642,6 +1876,10 @@ final class AppModel: ObservableObject {
         .sorted { $0.time > $1.time }
         unreadSelection = MailSelection(source: allMail, items: items)
         return items
+    }
+
+    var overdueReminderItems: [TimelineItem] {
+        overdue.filter { !status(of: $0).isDone }
     }
 
     /// Письма Входящих за день, на который приходится `date`, — по времени
@@ -1764,7 +2002,9 @@ final class AppModel: ObservableObject {
             do {
                 // Ключ — из Связки; не дала — временный: письма тогда не
                 // лягут на диск читаемыми, а после перезапуска скачаются заново.
-                let key = Keychain.cacheKey() ?? {
+                let durableKey = Keychain.cacheKey()
+                if let durableKey { configureDraftRecovery(key: durableKey) }
+                let key = durableKey ?? {
                     DebugLog.write("почта: ключ кэша недоступен — кэш на время запуска")
                     return DataSealer.newKeyData()
                 }()
@@ -1798,13 +2038,49 @@ final class AppModel: ObservableObject {
         dashboardLoadTask?.cancel()
         dashboardLoadTask = nil
         dashboardHistoryError = false
+        dashboardHistoryUpdated = nil
+        dashboardFolderUpdated = [:]
         dashboardFolderItems = [:]
         dashboardInboxHistory = []
+        todayAgendaGeneration += 1
+        todayPinnedHistory = []
+        todayHistoryLoading = false
+        todayHistoryError = false
         loadedMailFrom = nil
         detachedDashboardItem = nil
         dashboardFolderErrors = []
         dashboardFolderLoading = false
         Task { await refreshAutoReplies() }
+    }
+
+    private static let mailMCPAccountKey = "mailMCPAccountID"
+    private static let calendarMCPKey = "calendarMCPEnabled"
+    @Published private(set) var mailMCPAccountID: String?
+    @Published var calendarMCPEnabled = false {
+        didSet {
+            if !options.demo { UserDefaults.standard.set(calendarMCPEnabled, forKey: Self.calendarMCPKey) }
+        }
+    }
+
+    func setMailMCPAccount(_ id: String?) {
+        guard id != mailMCPAccountID else { return }
+        if let id, !mailMCPBoxes.contains(where: { $0.accountID == id }) { return }
+        mailMCPAccountID = id
+        guard !options.demo else { return }
+        if let id {
+            UserDefaults.standard.set(id, forKey: Self.mailMCPAccountKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.mailMCPAccountKey)
+        }
+    }
+
+    /// MCP выбирает конкретный ящик, без общих папок по нескольким аккаунтам.
+    var mailMCPBoxes: [CombinedMailProvider.Box] {
+        if let combined = mail as? CombinedMailProvider { return combined.boxes }
+        if options.demo, let demo = mail as? DemoMailProvider {
+            return [.init(accountID: demo.accountID, name: demo.displayName, provider: demo)]
+        }
+        return []
     }
 
     // MARK: - Автоответ
@@ -2029,6 +2305,7 @@ final class AppModel: ObservableObject {
     /// Отключить ящик: пароль из Связки ключей и кэш его писем удаляются.
     func disconnect(_ accountID: String) async {
         guard let account = accounts.first(where: { $0.id == accountID }) else { return }
+        if mailMCPAccountID == accountID { setMailMCPAccount(nil) }
         if let provider = providers[accountID] { await provider.stop() }
         Keychain.deletePassword(for: accountID)
         passwords.forget(accountID)
@@ -2039,6 +2316,10 @@ final class AppModel: ObservableObject {
         providers[accountID] = nil
         syncStatuses[accountID] = nil
         accounts = remaining
+        let pins = todayPinnedDates.filter { !$0.key.hasPrefix("mail:\(accountID):") }
+        if let data = try? JSONEncoder().encode(pins), (try? store.setMeta(Self.todayPinsKey, String(decoding: data, as: UTF8.self))) != nil {
+            todayPinnedDates = pins
+        }
         rebuildMail()
         rebuildCalendars()
         loadCalendarSources()
@@ -2212,6 +2493,7 @@ final class AppModel: ObservableObject {
         clearRelated()
         let mode: ListMode = if case .folder(let id) = requested, id == inboxFolderID { .inbox } else { requested }
         guard mode != listMode else { return }
+        showDayOverview()
         multiSelection = []
         listMode = mode
         searchResults = nil
@@ -2347,7 +2629,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var relatedLoading = false
     @Published private(set) var relatedIncomplete = false
     private var relatedTask: Task<Void, Never>?
-    private var dashboardAgendaItems: [TimelineItem] = []
     private var dayCalendarPanelItems: [TimelineItem] = []
 
     func registerDayCalendarItems(_ items: [TimelineItem]) {
@@ -2355,12 +2636,8 @@ final class AppModel: ObservableObject {
         for item in items { byID[item.id] = item }
     }
 
-    func registerDashboardAgenda(_ items: [TimelineItem]) {
-        dashboardAgendaItems = items
-        for item in items { byID[item.id] = item }
-    }
-
     func findRelated(to item: TimelineItem) {
+        if showsTodayQueue { show(.mail, restore: false) }
         let openedFromSummary = showsDashboard && (!dashboardListOpen || relatedOpenedFromSummary)
         clearRelated()
         relatedOpenedFromSummary = openedFromSummary
@@ -2586,6 +2863,7 @@ final class AppModel: ObservableObject {
     /// Что видно в списке: без писем свёрнутых разделов и свёрнутых диалогов —
     /// по ним ходят стрелки.
     var visibleListItems: [TimelineItem] {
+        if showsTodayQueue { return [] }
         if showsDashboard { return rows(of: dashboardThreads).map(\.item) }
         guard let sections = listSections else { return rows(of: listThreads).map(\.item) }
         return sections.filter { !collapsedSections.contains($0.section.key) }
@@ -2634,52 +2912,176 @@ final class AppModel: ObservableObject {
 
     // MARK: - Заметки на день
 
-    /// Заметка на день — только на этом Mac, в базе отметок. Текст заметки
-    /// в журнал не пишется (правило безопасности приложения).
-    func note(for day: Date) -> String {
-        store.note(for: ItemStateStore.dayKey(day, calendar: calendar))
-    }
+    private var noteFiles: MarkdownNoteStore? { notesFolder.map(MarkdownNoteStore.init(root:)) }
+    private var dailyNoteFiles: MarkdownNoteStore? { dailyNotesFolder.map(MarkdownNoteStore.init(root:)) }
 
-    func setNote(_ text: String, for day: Date) {
-        saveNote(text, rich: nil, key: ItemStateStore.dayKey(day, calendar: calendar))
-    }
+    func noteStore(for key: String) -> MarkdownNoteStore? { NoteKeys.isDayKey(key) ? dailyNoteFiles : noteFiles }
+    func noteFolder(for key: String) -> URL? { noteStore(for: key)?.root }
 
-    /// Все заметки — для раздела «Заметки». Текст не логируется.
-    func allNotes() -> [StoredNote] { store.allNotes() }
-
-    /// Заметка дня, недели или месяца: текст и оформление (RTF).
-    func noteContent(_ key: String) -> (text: String, rich: Data?) {
-        (store.note(for: key), store.richNote(for: key))
-    }
-
-    /// Записать заметку. `origin` — редактор, который её правит: соседний
-    /// (панель под календарём или окно заметки) перечитает её, а сам он — нет,
-    /// иначе у него сбился бы курсор.
-    func saveNote(_ text: String, rich: Data?, key: String, origin: AnyObject? = nil) {
+    private func configureNotes() {
         do {
-            try store.setNote(text, rich: rich, for: key, now: now)
+            let root: URL
+            if options.demo {
+                root = FileManager.default.temporaryDirectory.appendingPathComponent("TrudaybookNotes-" + UUID().uuidString).appendingPathComponent("Notes")
+            } else if let path = UserDefaults.standard.string(forKey: "notesFolder") {
+                root = URL(fileURLWithPath: path, isDirectory: true)
+            } else {
+                root = try ItemStateStore.defaultURL().deletingLastPathComponent().appendingPathComponent("Notes", isDirectory: true)
+            }
+            // Выбранную человеком папку не создаём заново, если диск отключён.
+            if options.demo || UserDefaults.standard.string(forKey: "notesFolder") == nil {
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            }
+            notesFolder = root
+            if options.demo {
+                dailyNotesFolder = root.appendingPathComponent("Daily", isDirectory: true)
+                if let dailyNotesFolder { try FileManager.default.createDirectory(at: dailyNotesFolder, withIntermediateDirectories: true) }
+            } else {
+                // Старый каталог уже может содержать ежедневные файлы. Сохраняем
+                // его как исходный путь, пока человек не выберет отдельную папку.
+                dailyNotesFolder = UserDefaults.standard.string(forKey: "dailyNotesFolder").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? root
+                noteDailyTemplate = UserDefaults.standard.string(forKey: "noteDailyTemplate") ?? ""
+                noteFreeTemplate = UserDefaults.standard.string(forKey: "noteFreeTemplate") ?? ""
+                noteAITitles = UserDefaults.standard.bool(forKey: "noteAITitles")
+                if UserDefaults.standard.string(forKey: "dailyNotesFolder") == nil {
+                    UserDefaults.standard.set(root.path, forKey: "dailyNotesFolder")
+                }
+            }
+            if !options.demo, store.meta("notesMarkdownMigrated") == nil {
+                for note in store.allNotes() {
+                    let files = noteStore(for: note.key) ?? MarkdownNoteStore(root: root)
+                    let markdown = NoteRichText.markdown(text: note.text, rich: store.richNote(for: note.key))
+                    let key: String
+                    if NoteKeys.isFreeKey(note.key) {
+                        let title = (NoteKeys.title(of: note.text) ?? String(localized: "Новая заметка"))
+                            .replacingOccurrences(of: "/", with: "-")
+                            .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+                        let name = title.isEmpty ? "Note" : String(title.prefix(45))
+                        key = files.key(for: name + (NoteKeys.parse(name) == nil ? "" : " - Note") + ".md")
+                    } else { key = note.key }
+                    if let existing = try files.read(key) {
+                        if existing.text == markdown { continue }
+                        let original = try files.url(for: key).deletingPathExtension().lastPathComponent
+                        let suffix = note.key.replacingOccurrences(of: NoteKeys.freePrefix, with: "")
+                        let imported = files.key(for: original + " - " + suffix + ".md")
+                        if (try files.read(imported))?.text == markdown { continue }
+                        try files.write(markdown, key: imported, at: note.updated, createOnly: true)
+                    } else { try files.write(markdown, key: key, at: note.updated, createOnly: true) }
+                }
+                try store.setMeta("notesMarkdownMigrated", "1")
+            }
+            refreshNoteDays()
+        } catch { errorMessage = String(localized: "Папка заметок недоступна: \(error.localizedDescription)") }
+    }
+
+    func chooseNotesFolder(daily: Bool = false) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.directoryURL = daily ? dailyNotesFolder : notesFolder
+        panel.prompt = String(localized: "Выбрать папку")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            _ = try MarkdownNoteStore(root: url).entries(in: "")
+            if daily { dailyNotesFolder = url } else { notesFolder = url }
+            if !options.demo { UserDefaults.standard.set(url.path, forKey: daily ? "dailyNotesFolder" : "notesFolder") }
+            refreshNoteDays()
+            noteRevision += 1
+        } catch { errorMessage = String(localized: "Папка заметок недоступна: \(error.localizedDescription)") }
+    }
+
+    func refreshNoteDays() {
+        let notes = (try? dailyNoteFiles?.entries(in: ""))?.notes ?? []
+        noteDays = Set(notes.filter { NoteKeys.isDayKey($0.key) && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map(\.key))
+    }
+
+    func noteURL(_ key: String) -> URL? { try? noteStore(for: key)?.url(for: key) }
+
+    func readNote(_ key: String) throws -> StoredNote? {
+        guard let files = noteStore(for: key) else { throw CocoaError(.fileReadNoSuchFile) }
+        return try files.read(key)
+    }
+
+    /// Шаблон применяется только при первом открытии записи, которую ещё
+    /// не создали. Просмотр календаря или запрос ассистента файл не создают.
+    func prepareDailyNote(_ key: String) {
+        guard NoteKeys.isDayKey(key), !noteDailyTemplate.isEmpty, let parsed = NoteKeys.parse(key, calendar: calendar) else { return }
+        do {
+            guard let files = dailyNoteFiles, try files.read(key) == nil else { return }
+            let text = MarkdownNotes.template(noteDailyTemplate, date: key, title: Format.dayTitle(parsed.date))
+            _ = saveNote(text.hasSuffix("\n") ? text : text + "\n", key: key, expected: "")
+        } catch { errorMessage = String(localized: "Заметка не сохранилась: \(error.localizedDescription)") }
+    }
+
+    func note(for day: Date) -> String { noteContent(noteKey(.day, for: day)) }
+
+    func setNote(_ text: String, for day: Date) { saveNote(text, key: noteKey(.day, for: day)) }
+
+    func noteContent(_ key: String) -> String { (try? readNote(key))?.text ?? "" }
+
+    /// Сохраняем исходный Markdown без преобразования; при изменении файла
+    /// другим редактором текущая правка остаётся в поле и показывается ошибка.
+    @discardableResult
+    func saveNote(_ text: String, key: String, origin: AnyObject? = nil, expected: String? = nil) -> Bool {
+        do {
+            guard let noteFiles = noteStore(for: key) else { throw CocoaError(.fileWriteNoPermission) }
+            let previous = try noteFiles.read(key)
+            if let expected, (previous?.text ?? "") != expected {
+                errorMessage = String(localized: "Файл заметки изменён вне приложения. Скопируйте свои правки и обновите список.")
+                return false
+            }
+            try noteFiles.write(text, key: key, createOnly: previous == nil)
         } catch {
             errorMessage = String(localized: "Заметка не сохранилась: \(error.localizedDescription)")
-            return
+            return false
         }
         NotificationCenter.default.post(name: .noteEdited, object: origin, userInfo: ["key": key])
-        // Отметки в календаре и общая с Trunook заметка — только у дней.
-        guard NoteKeys.isDayKey(key) else { return }
-        let has = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if has != noteDays.contains(key) {
-            if has { noteDays.insert(key) } else { noteDays.remove(key) }
+        if NoteKeys.isDayKey(key) {
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { noteDays.remove(key) }
+            else { noteDays.insert(key) }
+            trunook.noteChanged(key)
         }
-        trunook.noteChanged(key)
+        return true
+    }
+
+    func createNote(in folder: String) -> String? {
+        guard let noteFiles else { return nil }
+        let title = String(localized: "Новая заметка")
+        let content = MarkdownNotes.template(noteFreeTemplate, date: noteKey(.day, for: now), title: title)
+        let template = content.isEmpty || content.hasSuffix("\n") ? content : content + "\n"
+        var index = 1
+        while true {
+            let name = title + (index == 1 ? "" : " (\(index))") + ".md"
+            let key = noteFiles.fileKey(for: folder.isEmpty ? name : folder + "/" + name)
+            do {
+                try noteFiles.write(template, key: key, createOnly: true)
+                return key
+            } catch let error as CocoaError where error.code == .fileWriteFileExists { index += 1 }
+            catch { errorMessage = String(localized: "Заметка не сохранилась: \(error.localizedDescription)"); return nil }
+        }
+    }
+
+    func renameNote(_ key: String, title: String, expected: String) -> String? {
+        do {
+            guard !NoteKeys.isDayKey(key), let files = noteFiles, try files.read(key)?.text == expected else { return nil }
+            let finalTitle = NoteKeys.isDayKey(title) && noteURL(key)?.deletingLastPathComponent().path == dailyNoteFiles?.root.path ? title + " - " + String(localized: "Заметка") : title
+            return try files.rename(key, to: finalTitle)
+        } catch { errorMessage = String(localized: "Заметка не сохранилась: \(error.localizedDescription)"); return nil }
+    }
+
+    func deleteNote(_ key: String) -> Bool {
+        do {
+            guard let files = noteStore(for: key) else { throw CocoaError(.fileWriteNoPermission) }
+            try files.trash(key)
+            refreshNoteDays()
+            noteRevision += 1
+            return true
+        } catch { errorMessage = String(localized: "Заметка не сохранилась: \(error.localizedDescription)"); return false }
     }
 
     func noteKey(_ period: NotePeriod, for date: Date) -> String {
         NoteKeys.key(period, for: date, calendar: calendar)
-    }
-
-    /// Тексты заметок дней периода — для итогов недели и месяца.
-    func dayNotes(_ period: NotePeriod, containing date: Date) -> [NoteDigest.Note] {
-        let keys = NoteKeys.days(period, containing: date, calendar: calendar).map { noteKey(.day, for: $0) }
-        return NoteDigest.notes(store.notes(for: keys), days: keys)
     }
 
     /// Что пойдёт в повестку дня: встречи и напоминания этого дня (из всех
@@ -2695,19 +3097,38 @@ final class AppModel: ObservableObject {
     /// Тестовый режим: заметки рабочих дней месяца — для снимка итогов.
     func seedDemoNotes() {
         guard options.demo else { return }
-        for (key, text) in Demo.dayNotes(around: now, calendar: calendar) where store.note(for: key).isEmpty {
-            try? store.setNote(text, for: key, now: now)
-            noteDays.insert(key)
+        guard let noteFiles, let dailyNoteFiles, !demoNotesSeeded else { return }
+        demoNotesSeeded = true
+        for (key, text) in Demo.dayNotes(around: now, calendar: calendar) {
+            try? dailyNoteFiles.write(text, key: key, createOnly: true)
         }
-        // Свои заметки — для раздела «Заметки».
-        let free = [
-            ("demo-1", String(localized: "Идеи к квартальному плану\nСократить согласования до двух кругов\nЗапросить бюджет на подрядчиков")),
-            ("demo-2", String(localized: "Список покупок\n• Хлеб\n• Молоко\n• Кофе")),
-        ]
-        for (index, (id, text)) in free.enumerated() where store.note(for: NoteKeys.freePrefix + id).isEmpty {
-            try? store.setNote(text, for: NoteKeys.freePrefix + id, now: now.addingTimeInterval(Double(-3600 * (index + 1))))
+        let folder = String(localized: "Проекты")
+        if let url = try? noteFiles.directory(folder) {
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         }
+        let planKey = noteFiles.fileKey(for: folder + "/" + String(localized: "План.md"))
+        let heading = String(localized: "План проекта")
+        let first = String(localized: "Согласовать сроки")
+        let second = String(localized: "Собрать требования")
+        let step = String(localized: "Задача")
+        let status = String(localized: "Статус")
+        var plan = ["---", "tags: [project, work]", "---", "# " + heading, "", "- [ ] " + first, "- [x] " + second,
+                    "  - " + String(localized: "Следующий шаг"), "", "| \(step) | \(status) |", "| --- | --- |",
+                    "| **\(first)** | " + String(localized: "В работе") + " |", "| \(second) | " + String(localized: "Готово") + " |", "", "#project"].joined(separator: "\n")
+        if let source = NSApp.applicationIconImage.tiffRepresentation, let rep = NSBitmapImageRep(data: source),
+           let png = rep.representation(using: .png, properties: [:]), let path = try? noteFiles.saveImage(png, noteKey: planKey) {
+            plan += "\n\n![Trudaybook](\(path))\n"
+        }
+        let ideas = ["# " + String(localized: "Идеи к квартальному плану"), String(localized: "Сократить согласования до двух кругов"), "#ideas"].joined(separator: "\n")
+        try? noteFiles.write(plan, key: planKey, createOnly: true)
+        try? noteFiles.write(ideas, key: noteFiles.fileKey(for: String(localized: "Идеи.md")), createOnly: true)
+        let nested = folder + "/" + String(localized: "Материалы")
+        if let url = try? noteFiles.directory(nested) { try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        try? noteFiles.write("# " + String(localized: "Материалы") + "\n#project", key: noteFiles.fileKey(for: nested + "/" + String(localized: "План.md")), createOnly: true)
+        refreshNoteDays()
     }
+
+    private var demoNotesSeeded = false
 
     // MARK: - Виджеты
 
@@ -2743,18 +3164,20 @@ final class AppModel: ObservableObject {
 
     /// Заметка дня по ключу `ГГГГ-ММ-ДД`: текст и когда правили.
     func dayNote(_ key: String) -> (text: String, updated: Date?) {
-        (store.note(for: key), store.noteUpdated(for: key))
+        let note = try? readNote(key)
+        return (note?.text ?? "", note?.updated)
     }
 
     /// Заметку дня поправили в Trunook — забрать с его временем правки.
     func importNote(_ text: String, dayKey key: String, at date: Date) {
         do {
-            try store.setNote(text, for: key, now: date)
+            guard let dailyNoteFiles else { return }
+            try dailyNoteFiles.write(text, key: key, at: date)
             let has = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             if has { noteDays.insert(key) } else { noteDays.remove(key) }
             noteRevision += 1
         } catch {
-            DebugLog.write("Trunook: заметка дня не забралась — \(error.localizedDescription)")
+            DebugLog.write("Trunook: заметка дня не забралась")
         }
     }
 
@@ -3134,7 +3557,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var removingCancelled: String?
     /// Приглашения, уже проверенные на отмену: тело каждого — один раз.
     private var checkedInvitations: Set<String> = []
-    private var checkingCancellations = false
+    @Published private(set) var checkingCancellations = false
 
     /// Найти отмены среди неразобранных приглашений. Тело письма берётся из
     /// кэша, а нет его — с сервера; по одному письму, без спешки.
@@ -3142,7 +3565,10 @@ final class AppModel: ObservableObject {
         let open = Set(unresolved.map(\.id))
         let gone = cancellations.keys.filter { !open.contains($0) }
         if !gone.isEmpty {
-            for id in gone { cancellations[id] = nil }
+            for id in gone { cancellations[id] = nil; checkedInvitations.remove(id) }
+            // Снятие локальной отмены требует исходных данных календаря.
+            calendarRevision += 1
+            Task { await reload() }
         }
         let pending = unresolved.filter { $0.kind == .mail && isInvitation($0) && !checkedInvitations.contains($0.id) }
         guard !checkingCancellations, !pending.isEmpty else { return }
@@ -3151,17 +3577,18 @@ final class AppModel: ObservableObject {
             var found = false
             for letter in pending.prefix(20) {
                 checkedInvitations.insert(letter.id)
-                guard let invitation = await invitation(in: letter.id), invitation.method == .cancel else { continue }
+                guard let invitation = await invitation(in: letter.id) else { continue }
+                if invitation.method == .request || invitation.method == .cancel { todayInvitations[letter.id] = invitation }
+                guard invitation.method == .cancel else { continue }
                 cancellations[letter.id] = invitation
                 found = true
             }
             checkingCancellations = false
             if found {
                 DebugLog.write("отмены встреч: писем об отмене \(cancellations.count)")
-                weekItems = decorate(weekItems, fresh: false)
-                events = decorate(events, fresh: false)
-                recompute()
+                refreshCalendarDecorations()
             }
+            refreshCancellations()
         }
     }
 
@@ -3184,6 +3611,16 @@ final class AppModel: ObservableObject {
             }
             return marked
         }
+    }
+
+    private func refreshCalendarDecorations() {
+        weekItems = decorate(weekItems, fresh: false)
+        events = decorate(events, fresh: false)
+        monthItems = decorate(monthItems, fresh: false)
+        dayCalendarPanelItems = decorate(dayCalendarPanelItems, fresh: false)
+        todayAgenda = decorate(todayAgenda, fresh: false)
+        recompute()
+        calendarRevision += 1
     }
 
     // MARK: - Свой цвет встречи
@@ -3224,9 +3661,7 @@ final class AppModel: ObservableObject {
             errorMessage = String(localized: "Цвет встречи не сохранился: \(error.localizedDescription)")
             return false
         }
-        weekItems = decorate(weekItems, fresh: false)
-        events = decorate(events, fresh: false)
-        recompute()
+        refreshCalendarDecorations()
         return true
     }
 
@@ -3308,6 +3743,7 @@ final class AppModel: ObservableObject {
               let found = ICalendar.invitation(from: ics, timeZone: MailTimeZones.zone(named:)) else { return }
         invitation = found
         knownInvitations.insert(itemID)
+        if found.method == .request || found.method == .cancel { todayInvitations[itemID] = found }
         let dayStart = calendar.startOfDay(for: found.start)
         let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86_400)
         let events = await calendarSource.items(from: dayStart, to: dayEnd).filter { $0.kind == .event }
@@ -3592,14 +4028,9 @@ final class AppModel: ObservableObject {
         }
         switch (action, item.kind) {
         case (.archive, .mail):
-            let order = visibleListItems.map(\.id)
             // Первое письмо диалога уходит в архив вместе со всей цепочкой.
             let chain = threadTail(ofHead: id)
-            let before = snapshot([id] + chain.map(\.id))
-            archiveLetter(item)
-            for letter in chain { archiveLetter(letter) }
-            selectNeighbour(of: id, leaving: order, gone: Set(chain.map(\.id)))
-            registerUndo(String(localized: "В архив"), notice: .archive, count: chain.count + 1) { $0.restore(before, select: id) }
+            archiveMail(item, accompanying: chain)
             if !chain.isEmpty { DebugLog.write("в архив диалогом: \(chain.count + 1)") }
         case (.archive, .event):
             let before = snapshot([id])
@@ -3661,14 +4092,15 @@ final class AppModel: ObservableObject {
             return
         }
         let replyTo = draftReplyTo
+        let serial = draftSerial
         isSending = true
         Task {
             defer { isSending = false }
             do {
                 try await mail.send(draft, replyingTo: replyTo)
                 if let replyTo { mark(replyTo) { $0.answeredAt = self.now } }
-                self.draft = nil
-                draftReplyTo = nil
+                if draftSerial == serial { self.draft = nil; draftReplyTo = nil }
+                if let id = draft.recoveryID { removeDraftRecovery(id) }
                 if let handle = draft.draftHandle { await deleteDraft(handle) }
             } catch {
                 errorMessage = String(localized: "Письмо не отправлено: \(MailAccounts.describe(error))")
@@ -3742,7 +4174,7 @@ final class AppModel: ObservableObject {
         guard let info = item.mail, !EmailFile.isFileItem(item.id), !isMine(info.from) else { return false }
         // Письмо таймлайна лежит в кэше Входящих — даже унесённое в архив:
         // по этой копии сервер его не найдёт. Переносят его из папки архива.
-        if allMail.contains(where: { $0.id == item.id }) || dashboardInboxHistory.contains(where: { $0.id == item.id }) ||
+        if allMail.contains(where: { $0.id == item.id }) || dashboardInboxHistory.contains(where: { $0.id == item.id }) || todayPinnedHistory.contains(where: { $0.id == item.id }) ||
             (detachedDashboardInbox && detachedDashboardItem?.id == item.id) { return false }
         return !(listMode == .inbox && folderItems.contains { $0.id == item.id })
     }
@@ -3814,17 +4246,21 @@ final class AppModel: ObservableObject {
 
     /// Кружок напоминания на таймлайне: выполнено ↔ не выполнено — прямо
     /// в «Напоминаниях» macOS.
+    @Published private(set) var busyReminders: Set<String> = []
+
     func toggleReminder(_ item: TimelineItem) {
-        guard item.kind == .reminder else { return }
+        guard item.kind == .reminder, busyReminders.insert(item.id).inserted else { return }
         let done = status(of: item).isDone
         if done, states[item.id]?.doneAt != nil { mark(item.id) { $0.doneAt = nil } }
         let id = item.id
         // Отмена — та же галочка обратно; во время отмены это запишется повтором.
         registerUndo(String(localized: "Напоминание")) { model in model.item(id).map(model.toggleReminder) }
         Task {
+            defer { busyReminders.remove(id) }
             do {
                 try await calendarSource.setCompleted(item, !done)
                 await reload()
+                if showsTodayQueue { await loadTodayAgenda() }
             } catch {
                 errorMessage = String(localized: "Напоминание не отметилось: \(error.localizedDescription)")
             }
@@ -3867,6 +4303,7 @@ final class AppModel: ObservableObject {
                 return
             }
             if kind == .phone {
+                PhoneListChoice.shared.keypadExpanded = true
                 if section == .home {
                     phoneOpen = true
                     assistantOpen = false
@@ -3955,22 +4392,33 @@ final class AppModel: ObservableObject {
         eventEditor?.reminderListID = newReminderListID
     }
 
+    /// MCP передаёт поля обычному редактору. Уже открытую форму не подменяем.
+    func openMCPEvent(_ draft: EventDraft) -> Bool {
+        guard eventEditor == nil, !isSavingEvent else { return false }
+        let calendars = eventCalendars.filter { draft.attendees.isEmpty || $0.supportsAttendees }
+        guard let target = calendars.first(where: { $0.id == newEventCalendarID }) ?? calendars.first else { return false }
+        var proposed = draft
+        proposed.calendarID = target.id
+        eventEditor = EventEditorRequest(draft: proposed, editing: nil)
+        eventEditor?.reminderListID = newReminderListID
+        return true
+    }
+
     // MARK: - Ассистенту
 
     /// Дописать в конец заметки дня (`nil` — сегодня). Открытые редакторы
     /// этой заметки перечитают её сами (`noteEdited`).
     func appendToNote(_ addition: String, day: Date? = nil) {
         let key = noteKey(.day, for: day ?? now)
-        let content = noteContent(key)
-        let text = NSMutableAttributedString(attributedString: NoteRichText.load(text: content.text, rich: content.rich))
-        if !content.text.isEmpty, !content.text.hasSuffix("\n") { text.append(NoteRichText.plain("\n")) }
-        text.append(NoteRichText.plain(addition))
-        saveNote(text.string, rich: NoteRichText.rtf(text), key: key)
+        do {
+            let text = try readNote(key)?.text ?? ""
+            saveNote(text + (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + addition, key: key, expected: text)
+        } catch { errorMessage = String(localized: "Заметка не сохранилась: \(error.localizedDescription)") }
     }
 
     /// Текст заметки дня — ассистенту, чтобы видел, что уже записано.
     func noteText(for day: Date) -> String {
-        noteContent(noteKey(.day, for: day)).text
+        noteContent(noteKey(.day, for: day))
     }
 
     /// Текст письма из кэша или с сервера — для приложенного к вопросу.
@@ -4019,8 +4467,11 @@ final class AppModel: ObservableObject {
     /// Ошибку — словами, для самого окна.
     func send(_ draft: OutgoingMail, replyingTo: String? = nil) async -> String? {
         guard !(draft.to + draft.cc + draft.bcc).isEmpty else { return String(localized: "Не указан получатель") }
+        sendingInWindows += 1
+        defer { sendingInWindows -= 1 }
         do {
             try await mail.send(draft, replyingTo: replyingTo)
+            if let id = draft.recoveryID { removeDraftRecovery(id) }
             if let replyingTo { mark(replyingTo) { $0.answeredAt = self.now } }
             if let handle = draft.draftHandle { await deleteDraft(handle) }
             return nil
@@ -4304,8 +4755,77 @@ final class AppModel: ObservableObject {
 
     // MARK: - Черновики
 
+    private func configureDraftRecovery(key: Data) {
+        guard !options.demo, !recoveryDurable, let sealer = DataSealer(keyData: key) else { return }
+        do {
+            let folder = try SQLiteDatabase.applicationSupportURL("DraftRecovery")
+            let store = try DraftRecoveryStore(directory: folder, sealer: sealer)
+            for record in recoveryStore.all { try store.save(record) }
+            recoveryStore = store
+            recoveryDurable = true
+            publishDraftRecovery()
+        } catch { DebugLog.write("черновики: локальное хранилище недоступно") }
+    }
+
+    func registerDraftRecovery(_ id: UUID, flush: @escaping () -> Void) {
+        activeRecoveries[id] = flush
+        publishDraftRecovery()
+    }
+
+    func releaseDraftRecovery(_ id: UUID) {
+        activeRecoveries[id] = nil
+        publishDraftRecovery()
+    }
+
+    @discardableResult
+    func saveDraftRecovery(_ record: DraftRecoveryStore.Record) -> Bool {
+        do {
+            try recoveryStore.save(record)
+            unwrittenRecoveries[record.id] = nil
+            publishDraftRecovery()
+            return options.demo || recoveryDurable
+        } catch {
+            unwrittenRecoveries[record.id] = record
+            publishDraftRecovery()
+            DebugLog.write("черновик: локальная запись не удалась")
+            return false
+        }
+    }
+
+    func removeDraftRecovery(_ id: UUID) {
+        unwrittenRecoveries[id] = nil
+        do { try recoveryStore.remove(id); publishDraftRecovery() }
+        catch { errorMessage = String(localized: "Не удалось удалить локальную копию черновика") }
+    }
+
+    private func publishDraftRecovery() {
+        let visible = (recoveryStore.all.filter { unwrittenRecoveries[$0.id] == nil } + unwrittenRecoveries.values)
+            .filter { activeRecoveries[$0.id] == nil }.sorted { $0.updated > $1.updated }
+        if recoverableDrafts != visible { recoverableDrafts = visible }
+    }
+
+    func recoverDraft(_ record: DraftRecoveryStore.Record) {
+        guard activeRecoveries[record.id] == nil else { return }
+        if !options.demo, let accountID = record.mail.accountID, !accounts.contains(where: { $0.id == accountID }) {
+            errorMessage = String(localized: "Подключите ящик, чтобы продолжить черновик.")
+            return
+        }
+        var mail = record.mail
+        mail.recoveryID = record.id
+        ComposeWindow.show(mail, model: self, replyingTo: record.replyID)
+    }
+
+    func flushDraftRecovery() -> Bool {
+        for flush in Array(activeRecoveries.values) { flush() }
+        for record in Array(unwrittenRecoveries.values) { _ = saveDraftRecovery(record) }
+        return options.demo || (unwrittenRecoveries.isEmpty && (recoveryDurable || recoveryStore.all.isEmpty))
+    }
+
     /// Сохранить черновик в «Черновики» ящика. Ошибка — словами, для окна письма.
     func saveDraft(_ mail: OutgoingMail) async -> Result<String, ReplyTemplateError> {
+        if options.demo, options.demoDraftFailure {
+            return .failure(.init(code: "draft", message: String(localized: "Не удалось обновить")))
+        }
         do {
             let handle = try await self.mail.saveDraft(mail)
             DebugLog.write("черновик сохранён: получателей \((mail.to + mail.cc + mail.bcc).count), вложений \(mail.attachments.count)")
@@ -4342,7 +4862,7 @@ final class AppModel: ObservableObject {
     /// Продолжить начатый ответ прямо у письма: цитата — из самого письма,
     /// свой текст, адреса, тема и вложения — из черновика; сохранение
     /// заменит эту версию.
-    func continueReply(to item: TimelineItem, draft started: TimelineItem) {
+    func continueReply(to item: TimelineItem, draft started: TimelineItem, inWindow: Bool = false) {
         guard let info = started.mail else { return }
         let id = item.id
         Task {
@@ -4352,7 +4872,7 @@ final class AppModel: ObservableObject {
                 return
             }
             let handle = await mail.draftHandle(of: started.id)
-            guard selectedID == id || selectedID == nil || selectedID == started.id,
+            guard inWindow || selectedID == id || selectedID == nil || selectedID == started.id,
                   var reply = ReplyBuilder.reply(to: item, body: quoted, all: false, ownAddresses: mail.ownAddresses) else { return }
             reply.to = info.to
             reply.cc = info.cc
@@ -4361,6 +4881,10 @@ final class AppModel: ObservableObject {
             reply.attachments = saved.attachments
             reply.accountID = info.accountID
             reply.draftHandle = handle
+            if inWindow {
+                ComposeWindow.show(reply, model: self, replyingTo: id, item: item)
+                return
+            }
             if selectedID != id { selectedID = id }
             draft = reply
             draftReplyTo = id
@@ -4382,19 +4906,19 @@ final class AppModel: ObservableObject {
     /// Письмо из «Черновиков» — продолжить в отдельном окне: правая панель
     /// остаётся папке. Текст — простой: оформление чужой программы
     /// в поле ввода не переносим (HTML в поле — это и загрузки из сети).
-    func continueDraft(_ item: TimelineItem) {
+    func continueDraft(_ item: TimelineItem, inWindow: Bool = true) {
         guard let info = item.mail else { return }
         // Ответ на известное письмо — продолжить у самого письма, с цитатой.
         if let target = ReplyDrafts.target(of: item),
            let original = (allMail + liveMatches).first(where: { $0.mail?.messageID == target }) {
-            continueReply(to: original, draft: item)
+            continueReply(to: original, draft: item, inWindow: inWindow)
             return
         }
         Task {
             do {
                 let body = try await mail.peekBody(of: item.id)
                 var draft = OutgoingMail(to: info.to, cc: info.cc, subject: item.title, text: body.plainText,
-                                         references: info.references, accountID: info.accountID,
+                                         inReplyTo: info.inReplyTo, references: info.references, accountID: info.accountID,
                                          attachments: body.attachments)
                 draft.draftHandle = await mail.draftHandle(of: item.id)
                 ComposeWindow.show(draft, model: self)
@@ -4864,6 +5388,31 @@ final class AppModel: ObservableObject {
         selectionAnchor = nil
     }
 
+    /// MCP работает с одним найденным письмом, даже если интерфейс группирует диалоги.
+    func isMCPInboxLetter(_ item: TimelineItem) -> Bool {
+        let current = self.item(item.id) ?? item
+        return current.kind == .mail && current.mail?.movedAway != true && !trashed.contains(item.id)
+            && !archiving.contains(item.id) && availability(of: .archive, for: current).isEnabled
+    }
+
+    func queueMCPArchive(_ item: TimelineItem) -> Bool {
+        guard isMCPInboxLetter(item), item.id != draftReplyTo else { return false }
+        archiveMail(item, accompanying: [])
+        return true
+    }
+
+    private func archiveMail(_ item: TimelineItem, accompanying chain: [TimelineItem]) {
+        let order = visibleListItems.map(\.id)
+        let tail = chain.map(\.id)
+        let before = snapshot([item.id] + tail)
+        archiveLetter(item)
+        for letter in chain { archiveLetter(letter) }
+        selectNeighbour(of: item.id, leaving: order, gone: Set(tail))
+        registerUndo(String(localized: "В архив"), notice: .archive, count: chain.count + 1) {
+            $0.restore(before, select: item.id)
+        }
+    }
+
     /// Письмо — в архив: отметка сразу, перенос на сервере — следом.
     private func archiveLetter(_ item: TimelineItem) {
         let id = item.id
@@ -4911,7 +5460,7 @@ final class AppModel: ObservableObject {
     /// Остальные письма диалога, если `id` — его первое (видимое) письмо.
     /// Свои письма не трогаются: их «архив» перенёс бы их из «Отправленных».
     func threadTail(ofHead id: String) -> [TimelineItem] {
-        guard relatedTarget == nil, !showsDashboard, groupThreads, let thread = listThreads.first(where: { $0.head.id == id }), thread.count > 1 else { return [] }
+        guard relatedTarget == nil, !showsDashboard, !showsTodayQueue, groupThreads, let thread = listThreads.first(where: { $0.head.id == id }), thread.count > 1 else { return [] }
         let matchingIDs = Set(listItems.map(\.id))
         return thread.items.dropFirst().filter { letter in
             guard matchingIDs.contains(letter.id) else { return false }
@@ -5200,16 +5749,16 @@ final class AppModel: ObservableObject {
     /// (уведомление, Trunook, строка меню) показывается на домашней.
     /// Почта и календарь показывают выбранное справа сами.
     func revealSelection() {
-        if section == .notes || section == .phone { show(.home) }
+        if let item = selectedItem { selectTimelineItem(item) }
+        else if section == .notes || section == .phone { show(.home) }
     }
 
     /// Открыть элемент из уведомления: его день и его карточку (и ответ).
     func open(itemID: String, reply: Bool = false, prefill: String? = nil) {
-        revealSelection()
         Task {
             if let item = item(itemID) { show(day: effectiveTime(of: item)) }
             await reload()
-            selectedID = itemID
+            if let item = item(itemID) { selectTimelineItem(item) }
             if reply, let item = item(itemID) { startReply(to: item, all: false, prefill: prefill) }
         }
     }
@@ -5217,12 +5766,11 @@ final class AppModel: ObservableObject {
     /// «Ответить всем» или «Переслать» из превью письма в Trunook: день
     /// письма, его карточка и черновик.
     func openCompose(itemID: String, forward: Bool) {
-        revealSelection()
         Task {
             if let item = item(itemID) { show(day: effectiveTime(of: item)) }
             await reload()
-            selectedID = itemID
             guard let item = item(itemID) else { return }
+            selectTimelineItem(item)
             if forward { startForward(of: item) } else { startReply(to: item, all: true) }
         }
     }
@@ -5419,6 +5967,30 @@ final class AppModel: ObservableObject {
     /// Подготовить окно к снимку: выбрать элемент, открыть ответ.
     func applyDebugSelection() {
         if options.demo, let probe = options.keyProbe { KeyProbe.run(probe, model: self) }
+        if options.demo, let preview = options.notesPreview {
+            seedDemoNotes()
+            let state = notesSectionState
+            let folder = String(localized: "Проекты")
+            switch preview {
+            case "new", "new-template", "ai-title":
+                state.browse(folder, model: self)
+                if preview == "new-template" { noteFreeTemplate = "# {{title}}\n\n#example\n\n" }
+                if preview == "ai-title" { noteAITitles = true }
+                state.newNote(model: self)
+            case "daily-template":
+                noteDailyTemplate = "# {{date}}\n\n- [ ] " + String(localized: "Главное") + "\n#daily"
+                state.choose(.day, model: self)
+                let tomorrow = calendar.date(byAdding: .day, value: 1, to: now) ?? now
+                state.open(noteKey(.day, for: tomorrow), model: self)
+            default:
+                state.browse(preview == "folder" || preview == "tags" ? folder : "", model: self)
+                if let key = state.notes.first(where: { preview == "folder" || preview == "tags" ? state.parent(of: $0.key) == folder : state.parent(of: $0.key).isEmpty })?.key {
+                    state.open(key, model: self)
+                }
+                if preview == "tags" { state.tag = "project" }
+                if preview == "settings" { state.settingsOpen = true }
+            }
+        }
         if options.demo, let probe = options.clickProbe {
             let parts = probe.split(separator: ",").compactMap { Double($0) }
             // Третье число — через сколько секунд щёлкнуть (по умолчанию 2):

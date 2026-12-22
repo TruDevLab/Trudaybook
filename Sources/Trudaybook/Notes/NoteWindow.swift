@@ -7,12 +7,11 @@ import TrudaybookCore
 /// дойти до заметки, даже если окно успели перерисовать.
 @MainActor
 final class NoteWindowModel: ObservableObject {
-    @Published var period: NotePeriod = .day
     let session = NoteSession()
     let assistant = NoteAssistant()
 }
 
-/// Отдельное окно заметки — дня, недели или месяца.
+/// Отдельное окно ежедневной заметки.
 ///
 /// День — тот же, что выбран в главном окне: листая заметку, человек
 /// листает и таймлайн, и заметка под календарём всегда про тот же день.
@@ -38,9 +37,8 @@ enum NoteWindow {
         }
     }
 
-    static func show(model: AppModel, period: NotePeriod? = nil) {
+    static func show(model: AppModel) {
         let model = TourWindow.owner(model)
-        if let period { state.period = period }
         if let window {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
@@ -75,6 +73,7 @@ struct NoteWindowView: View {
     @ObservedObject var state: NoteWindowModel
     @ObservedObject private var session: NoteSession
     @ObservedObject private var assistant: NoteAssistant
+    @ViewState private var sourceMode = false
 
     init(state: NoteWindowModel) {
         self.state = state
@@ -91,24 +90,19 @@ struct NoteWindowView: View {
                 if case let .failed(message, offline) = assistant.state {
                     failure(message, offline: offline)
                 }
-                RichFormatControls(editor: session.editor, noteTools: true)
-                .buttonStyle(.borderless)
-                .padding(.horizontal, Space.lg)
-                .padding(.vertical, Space.sm)
+                MarkdownNoteControls(editor: session.editor, visual: sourceMode ? nil : session.visualEditor, onImage: session.attachImage)
+                    .disabled(session.problem != nil).padding(.horizontal, Space.lg).padding(.vertical, Space.sm)
                 Divider().opacity(0.5)
+                if let problem = session.problem { InlineNotice(problem).padding(.horizontal, Space.lg) }
                 ZStack(alignment: .topLeading) {
                     if session.isEmpty {
-                        Text(placeholder)
-                            .foregroundStyle(.tertiary)
-                            .padding(.horizontal, Space.xxl)
-                            .padding(.vertical, Space.lg)
-                            .allowsHitTesting(false)
+                        Text(placeholder).foregroundStyle(.tertiary)
+                            .padding(.horizontal, Space.xxl).padding(.vertical, Space.lg).allowsHitTesting(false)
                     }
-                    NoteEditorView(controller: session.editor, autofocus: true,
-                                   inset: NSSize(width: 12, height: 10), onAttach: session.attached)
-                }
-                .glassFieldSurface(multiline: true)
-                .padding(Space.lg)
+                    if sourceMode {
+                        NoteEditorView(controller: session.editor, autofocus: true, inset: NSSize(width: 12, height: 10), onAttach: session.attached, onImage: session.attachImage)
+                    } else { VisualNoteEditor(controller: session.visualEditor, autofocus: true) }
+                }.glassFieldSurface(multiline: true).padding(Space.lg)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: Panel.radius, style: .continuous))
@@ -125,7 +119,6 @@ struct NoteWindowView: View {
         }
         .environment(\.auroraTheme, model.customBackground)
         .onAppear(perform: open)
-        .onChange(of: state.period) { _, _ in open() }
         .onChange(of: model.day) { _, _ in open() }
         .onChange(of: model.noteRevision) { _, _ in session.reload() }
     }
@@ -135,14 +128,6 @@ struct NoteWindowView: View {
     /// Слева — место под кнопки окна, затем период и дата; справа — Trunook.
     private var header: some View {
         HStack(spacing: Space.lg) {
-            CapsulePicker("Период", selection: $state.period, values: [NotePeriod.day, NotePeriod.week, NotePeriod.month], glass: true) { value in
-                switch value {
-                case NotePeriod.day: Text("День")
-                case NotePeriod.week: Text("Неделя")
-                case NotePeriod.month: Text("Месяц")
-                }
-            }
-            .fixedSize()
             HStack(spacing: Space.xxs) {
                 Button { step(-1) } label: { Image(systemName: "chevron.left").frame(width: 22, height: 22) }
                     .labelHelp(previousHelp)
@@ -155,6 +140,9 @@ struct NoteWindowView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 8)
+            Button { sourceMode.toggle() } label: {
+                Label(sourceMode ? String(localized: "Редактор") : "Markdown", systemImage: sourceMode ? "pencil" : "chevron.left.forwardslash.chevron.right")
+            }.buttonStyle(.bordered)
             generateButton
         }
         // Кнопки окна кончаются на 78 pt.
@@ -202,61 +190,16 @@ struct NoteWindowView: View {
 
     // MARK: - Период
 
-    private var title: String { NoteWindow.title(state.period, day: model.day, calendar: model.calendar) }
-
-    private var placeholder: String {
-        switch state.period {
-        case .day: String(localized: "Что важно в этот день…")
-        case .week: String(localized: "Планы и итоги недели…")
-        case .month: String(localized: "Планы и итоги месяца…")
-        }
-    }
-
-    private var generateTitle: String {
-        switch state.period {
-        case .day: String(localized: "Повестка дня")
-        case .week: String(localized: "Итоги недели")
-        case .month: String(localized: "Итоги месяца")
-        }
-    }
-
-    private var generateHelp: String {
-        switch state.period {
-        case .day: String(localized: "Модель соберёт повестку: главное на день, встречи с местом для протокола, напоминания и важные письма")
-        case .week: String(localized: "Модель подведёт итоги недели по заметкам дней")
-        case .month: String(localized: "Модель подведёт итоги месяца по заметкам дней")
-        }
-    }
-
-    private var previousHelp: String {
-        switch state.period {
-        case .day: String(localized: "Предыдущий день")
-        case .week: String(localized: "Предыдущая неделя")
-        case .month: String(localized: "Предыдущий месяц")
-        }
-    }
-
-    private var nextHelp: String {
-        switch state.period {
-        case .day: String(localized: "Следующий день")
-        case .week: String(localized: "Следующая неделя")
-        case .month: String(localized: "Следующий месяц")
-        }
-    }
-
-    private func step(_ direction: Int) {
-        model.show(day: NoteKeys.shift(model.day, by: direction, state.period, calendar: model.calendar))
-    }
-
-    private func open() {
-        session.open(model.noteKey(state.period, for: model.day), model: model)
-    }
-
+    private var title: String { Format.dayTitle(model.day) }
+    private var placeholder: String { String(localized: "Что важно в этот день…") }
+    private var generateTitle: String { String(localized: "Повестка дня") }
+    private var generateHelp: String { String(localized: "Модель соберёт повестку: главное на день, встречи с местом для протокола, напоминания и важные письма") }
+    private var previousHelp: String { String(localized: "Предыдущий день") }
+    private var nextHelp: String { String(localized: "Следующий день") }
+    private func step(_ direction: Int) { model.show(day: NoteKeys.shift(model.day, by: direction, .day, calendar: model.calendar)) }
+    private func open() { session.open(model.noteKey(.day, for: model.day), model: model) }
     private func generate() {
-        if state.period == .day {
-            assistant.agenda(model: model, day: model.day, session: session)
-        } else {
-            assistant.digest(model: model, period: state.period, date: model.day, title: title, session: session)
-        }
+        sourceMode = false
+        assistant.agenda(model: model, day: model.day, session: session)
     }
 }

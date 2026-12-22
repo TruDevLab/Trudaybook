@@ -202,12 +202,12 @@ struct ToolbarExtraButton: View {
 struct CreateButton: View {
     @EnvironmentObject private var model: AppModel
     private static let actionSize: CGFloat = ControlMetrics.groupItem
-    static func labelInset(_ expanded: Bool) -> CGFloat { expanded ? Space.page : 0 }
     private static let actionOrder: [Kind] = [.note, .phone, .reminder, .event, .mail]
     private var expanded: Bool { model.createActionsExpanded }
     @ViewState private var hoveredKind: Kind?
     @ViewState private var closeTask: Task<Void, Never>?
     @FocusState private var keyboardFocused: Bool
+    @ObservedObject private var keyboardInteraction = KeyboardInteraction.shared
     @Environment(\.controlActiveState) private var controlActiveState
     @ViewState private var keyboardKind: Kind?
 
@@ -249,19 +249,32 @@ struct CreateButton: View {
 
     var body: some View {
         HStack(spacing: Space.xs) {
+            PlusButton(help: String(localized: "Создать — наведите для выбора") + " (⌃⌘N)", draggable: true) {
+                perform(defaultKind)
+            }
+            .onHover(perform: hover)
+            Menu {
+                ForEach(Kind.allCases, id: \.self) { kind in
+                    Button { perform(kind) } label: { Label(kind.title, systemImage: kind.symbol) }
+                }
+            } label: {
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden)
+            .labelHelp(String(localized: "Показать варианты создания"))
+            .fixedSize()
+        }
+        .fixedSize()
+        .overlay(alignment: .topTrailing) {
+            if expanded {
             HStack(spacing: Space.xxs) {
                 ForEach(Self.actionOrder, id: \.self) { kind in action(kind) }
             }
             .glassBar(height: SectionCapsule.button)
             .fixedSize()
-            .frame(width: expanded ? Self.actionSize * CGFloat(Self.actionOrder.count) + Space.xxs * CGFloat(Self.actionOrder.count - 1) + GlassBar.inset(for: SectionCapsule.button) * 2 : 0, alignment: .trailing)
-            .opacity(expanded ? 1 : 0)
-            .clipped()
-            .allowsHitTesting(expanded)
-            .accessibilityHidden(!expanded)
-            .disabled(!expanded)
+            .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
             .overlay(alignment: .bottom) {
-                if expanded, let kind = keyboardKind ?? hoveredKind {
+                if let kind = keyboardKind ?? hoveredKind {
                     Text(kind.title).font(.caption).fixedSize()
                         .padding(.horizontal, Space.lg).padding(.vertical, Space.xs)
                         .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: Radius.sm))
@@ -269,21 +282,20 @@ struct CreateButton: View {
                         .allowsHitTesting(false)
                 }
             }
-            .animation(Motion.move, value: expanded)
-            PlusButton(help: String(localized: "Создать — наведите для выбора") + " (⌃⌘N)", draggable: true) {
-                perform(defaultKind)
+            .onHover(perform: hover)
+            .offset(y: SectionCapsule.button + Space.sm)
+            .transition(.opacity)
             }
         }
-        .fixedSize()
-        .onHover(perform: hover)
+        .animation(Motion.quick, value: expanded)
         .focusable()
         .focused($keyboardFocused)
         .focusEffectDisabled()
         .overlay(alignment: .trailing) {
-            if keyboardFocused && keyboardKind == nil && controlActiveState == .key {
+            if keyboardFocused && keyboardKind == nil && keyboardInteraction.showsFocus && controlActiveState == .key {
                 RoundedRectangle(cornerRadius: Radius.sm)
                     .strokeBorder(Palette.controlBorder, style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
-                    .frame(width: SectionCapsule.button, height: SectionCapsule.button)
+                    .frame(height: SectionCapsule.button)
                     .allowsHitTesting(false)
             }
         }
@@ -294,8 +306,11 @@ struct CreateButton: View {
         .onKeyPress(.rightArrow) { moveKeyboardChoice(1); return .handled }
         .onKeyPress(.escape) { keyboardKind = nil; model.createActionsExpanded = false; return .handled }
         .onChange(of: keyboardFocused) { _, focused in
-            model.createKeyboardFocused = focused
+            model.createKeyboardFocused = focused && (keyboardInteraction.showsFocus || expanded)
             if !focused { keyboardKind = nil }
+        }
+        .onChange(of: keyboardInteraction.showsFocus) { _, visible in
+            if keyboardFocused { model.createKeyboardFocused = visible }
         }
         .onChange(of: model.createFocusRequest) { _, _ in
             keyboardFocused = true

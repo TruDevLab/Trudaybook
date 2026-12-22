@@ -78,6 +78,7 @@ enum SystemLook {
     static var contrast: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
     /// «Уменьшить движение»: без пружин и выездов — сразу на место.
     static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var reduceTransparency: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
 }
 
 /// Прозрачности, у которых есть смысл.
@@ -217,6 +218,9 @@ extension Palette {
 /// Движение. Наведение — `HoverMotion.animation` (пружина без отскока).
 /// С «Уменьшить движение» — короткое растворение вместо выезда.
 enum Motion {
+    static var panelTransition: AnyTransition {
+        SystemLook.reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity)
+    }
     /// Короткое: появление и исчезновение мелочи.
     static var quick: Animation { SystemLook.reduceMotion ? .linear(duration: 0.1) : .easeOut(duration: 0.15) }
     /// Перестановка блоков: выезд панели, раскрытие раздела.
