@@ -453,14 +453,14 @@ private struct SelectionSummary: View {
 }
 
 /// От кого, кому, копия, время и ящик. Только имена; адрес — при
-/// наведении. Длинные списки свёрнуты в строку с «ещё N».
+/// наведении. Все получатели видны сразу при открытии письма.
 struct LetterFields: View {
     let item: TimelineItem
     /// Ящик — когда их несколько; у письма из файла — имя файла.
     var account: String?
     var accountTitle = String(localized: "Ящик")
     var compact = false
-    @ViewState private var detailsExpanded = false
+    @ViewState private var detailsExpanded = true
 
     var body: some View {
         let info = item.mail!
@@ -489,7 +489,7 @@ struct LetterFields: View {
                     fields(info, includeSender: false)
                 }
             }.font(.callout)
-                .onChange(of: item.id) { _, _ in detailsExpanded = false }
+                .onChange(of: item.id) { _, _ in detailsExpanded = true }
         } else {
             fields(info, includeSender: true)
         }
@@ -1571,7 +1571,7 @@ struct ComposerView: View {
                     GridRow {
                     Text("Копия").foregroundStyle(Palette.secondaryText)
                     HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-                        PeopleField(people: $cc, text: $ccText, placeholder: String(localized: "имя или адрес"), collapseAfter: 3, fieldLabel: String(localized: "Копия"))
+                        PeopleField(people: $cc, text: $ccText, placeholder: String(localized: "имя или адрес"), fieldLabel: String(localized: "Копия"))
                         if !showBcc {
                             Button("Скрытая") { withAnimation(HoverMotion.animation) { showBcc = true } }
                                 .buttonStyle(.link)

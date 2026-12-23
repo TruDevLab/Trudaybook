@@ -401,7 +401,7 @@ public actor DemoMailProvider: MailProvider {
             // клиента, — сегодняшние почти все ждут.
             let answeredChance = isToday ? 0.1 : 0.8
             let answeredOnServer = Double.random(in: 0..<1, using: &random) < answeredChance
-            // Каждое пятое — рассылка на многих: видно, как сворачивается «Копия».
+            // Каждое пятое — рассылка на многих: виден перенос имён в «Копии».
             let copies = index % 5 == 0
                 ? Array(Demo.people.prefix(8))
                 : Bool.random(using: &random) ? [Demo.people[Int.random(in: 0..<Demo.people.count, using: &random)]] : []
@@ -744,6 +744,7 @@ public final class DemoCalendar: CalendarProvider {
                     calendarTitle: calendarTitle,
                     location: draft.location.isEmpty ? nil : draft.location,
                     notes: draft.notes.isEmpty ? nil : draft.notes,
+                    link: MeetingLink.extract(url: nil, location: draft.location, notes: draft.notes),
                     organizer: draft.attendees.isEmpty ? nil : Demo.me,
                     attendees: draft.attendees.map { Attendee(person: $0, response: .pending) }
                         + (draft.attendees.isEmpty ? [] : [Attendee(person: Demo.me, response: .accepted, isMe: true)]),

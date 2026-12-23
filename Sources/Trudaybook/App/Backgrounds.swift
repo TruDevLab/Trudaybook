@@ -231,7 +231,9 @@ struct AppBackgroundView: View {
     var body: some View {
         switch model.background {
         case .system:
-            Color(nsColor: .windowBackgroundColor)
+            // Иначе в безопасной зоне заголовка остаётся отдельный системный
+            // фон, оттенок которого отличается от остального окна.
+            Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
         case .sky:
             SkyBackground(scene: model.skyScene, animated: model.themeAnimated)
         case .aurora:

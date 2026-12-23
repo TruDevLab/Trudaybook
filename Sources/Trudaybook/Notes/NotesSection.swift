@@ -448,11 +448,9 @@ struct NotesSectionView: View {
                 }
                 if state.sourceMode { source }
                 else {
-                    ZStack(alignment: .topLeading) {
-                        if session.isEmpty { Text(dailyDate == nil ? String(localized: "Текст заметки…") : String(localized: "Что важно в этот день…"))
-                            .foregroundStyle(.secondary).padding(.horizontal, Space.xxl).padding(.vertical, Space.lg).allowsHitTesting(false) }
-                        VisualNoteEditor(controller: session.visualEditor, autofocus: true, paper: paper)
-                    }.glassFieldSurface(multiline: true, whitePaper: paper).padding(Space.lg)
+                    VisualNoteEditor(controller: session.visualEditor, autofocus: true, paper: paper,
+                                     placeholder: dailyDate == nil ? String(localized: "Текст заметки…") : String(localized: "Что важно в этот день…"))
+                        .glassFieldSurface(multiline: true, whitePaper: paper).padding(Space.lg)
                 }
             } else {
                 EmptyState(symbol: "note.text", text: String(localized: "Выберите заметку или создайте новую")).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -463,13 +461,10 @@ struct NotesSectionView: View {
     }
 
     private var source: some View {
-        ZStack(alignment: .topLeading) {
-            if session.isEmpty {
-                Text(dailyDate == nil ? String(localized: "Текст заметки в Markdown…") : String(localized: "Что важно в этот день…"))
-                    .foregroundStyle(paper ? Color.black.opacity(Alpha.disabled) : Color.secondary).padding(.horizontal, Space.xxl).padding(.vertical, Space.lg).allowsHitTesting(false)
-            }
-            NoteEditorView(controller: session.editor, autofocus: true, inset: NSSize(width: 12, height: 10), onAttach: session.attached, paper: paper, onImage: session.attachImage)
-        }.glassFieldSurface(multiline: true, whitePaper: paper).padding(Space.lg)
+        NoteEditorView(controller: session.editor, autofocus: true, inset: NSSize(width: 12, height: 10),
+                       onAttach: session.attached, paper: paper, onImage: session.attachImage,
+                       placeholder: dailyDate == nil ? String(localized: "Текст заметки в Markdown…") : String(localized: "Что важно в этот день…"))
+            .glassFieldSurface(multiline: true, whitePaper: paper).padding(Space.lg)
     }
 
     @ViewBuilder private var assistantLine: some View {

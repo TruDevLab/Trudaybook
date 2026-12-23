@@ -1230,6 +1230,7 @@ final class AppModel: ObservableObject {
     /// для окна встречи. В state.sqlite, а не в настройках: в ссылке бывает
     /// пароль встречи, место ему — рядом с остальными данными, не в plist.
     @Published private(set) var ownMeetingLinks: [MeetingLink] = []
+    let telemost: TelemostService
     /// Панели полупрозрачные — фон не системный.
     var customBackground: Bool { background != .system }
 
@@ -1469,6 +1470,7 @@ final class AppModel: ObservableObject {
 
     init(options: LaunchOptions) {
         self.options = options
+        telemost = TelemostService(demo: options.demo)
         if !options.demo {
             mailMCPAccountID = UserDefaults.standard.string(forKey: Self.mailMCPAccountKey)
             calendarMCPEnabled = UserDefaults.standard.bool(forKey: Self.calendarMCPKey)

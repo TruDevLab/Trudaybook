@@ -171,6 +171,7 @@ struct NoteEditorView: NSViewRepresentable {
     /// становится тёмным сам.
     var paper = false
     var onImage: ((Data) -> String?)?
+    var placeholder = ""
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
@@ -204,6 +205,8 @@ struct NoteEditorView: NSViewRepresentable {
         text.linkTextAttributes = [.foregroundColor: NSColor.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue]
         text.delegate = controller
         text.onImage = onImage
+        text.placeholder = placeholder
+        text.setAccessibilityLabel(placeholder)
         text.registerForDraggedTypes(text.registeredDraggedTypes + [.fileURL, .png, .tiff])
         text.onCheckbox = { [weak controller] index in
             guard let controller, let string = controller.textView?.string as NSString?, index < string.length else { return false }
@@ -220,7 +223,11 @@ struct NoteEditorView: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSScrollView, context: Context) {
-        (view.documentView as? NoteTextView)?.onImage = onImage
+        if let text = view.documentView as? NoteTextView {
+            text.onImage = onImage
+            text.placeholder = placeholder
+            text.setAccessibilityLabel(placeholder)
+        }
         let appearance = paper ? NSAppearance(named: .aqua) : nil
         if view.appearance != appearance { view.appearance = appearance }
     }
@@ -230,6 +237,27 @@ final class NoteTextView: NSTextView {
     /// Щелчок по знаку в этом месте текста: `true` — это была галочка.
     var onCheckbox: ((Int) -> Bool)?
     var onImage: ((Data) -> String?)?
+    var placeholder = "" { didSet { if oldValue != placeholder { needsDisplay = true } } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty, window?.firstResponder !== self, !placeholder.isEmpty else { return }
+        let origin = textContainerOrigin
+        (placeholder as NSString).draw(at: NSPoint(x: origin.x + (textContainer?.lineFragmentPadding ?? 0), y: origin.y),
+                                       withAttributes: [.font: font ?? RichTextController.bodyFont, .foregroundColor: NSColor.placeholderTextColor])
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        needsDisplay = true
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        needsDisplay = true
+        return accepted
+    }
 
     override func paste(_ sender: Any?) {
         if !pasteImage(from: .general) { super.paste(sender) }

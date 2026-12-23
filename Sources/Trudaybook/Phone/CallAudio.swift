@@ -24,10 +24,17 @@ final class CallAudio: @unchecked Sendable {
     private var timestamp = UInt32.random(in: 0...UInt32.max)
     private let ssrc = UInt32.random(in: 1...UInt32.max)
     private var started = false
+    private var stopped = false
+    private var sdpAddress: String?
+    private var sdpPort: Int?
 
     private let lock = NSLock()
     /// Снятое с микрофона, 8 кГц, ещё не отправленное.
     private var captured: [Int16] = []
+    private var captureGeneration = 0
+    private var lastCapture = Date.distantPast
+    private var capturedSamples = 0
+    private var nonSilentBuffers = 0
     private var _muted = false
     private var queued = 0
     private var playing = false
@@ -40,6 +47,13 @@ final class CallAudio: @unchecked Sendable {
     /// Слежение за сменой устройств у работающего движка.
     private var configurationObserver: NSObjectProtocol?
     private var lastRestart = Date.distantPast
+    private var lastAudioCheck = Date.distantPast
+    private var lastReport = Date.distantPast
+    private var recoveryAttempts = 0
+    private var captureExpected = false
+    private var sentPackets = 0
+    private var sendFailures = 0
+    private var receivedPackets = 0
     /// Звук так и не включился — сказать человеку, а не молчать в трубке.
     var onProblem: (@Sendable (String) -> Void)?
     private var echoCancellation = true
@@ -80,6 +94,7 @@ final class CallAudio: @unchecked Sendable {
     /// меняет адрес, кодек и ключи, не трогая микрофон.
     func start(_ plan: SIPMediaPlan, echoCancellation: Bool, input: String, output: String) {
         queue.async {
+            guard !self.stopped else { return }
             self.configure(plan)
             guard !self.started else { return }
             self.started = true
@@ -87,6 +102,7 @@ final class CallAudio: @unchecked Sendable {
             self.inputUID = input
             self.outputUID = output
             self.listen()
+            self.lastReport = Date()
             self.startEngine()
             self.startSending()
         }
@@ -99,7 +115,8 @@ final class CallAudio: @unchecked Sendable {
             guard input != self.inputUID || output != self.outputUID else { return }
             self.inputUID = input
             self.outputUID = output
-            guard self.engine != nil else { return }
+            guard self.started else { return }
+            self.recoveryAttempts = 0
             self.stopEngine()
             self.startEngine()
         }
@@ -107,8 +124,17 @@ final class CallAudio: @unchecked Sendable {
 
     private func configure(_ plan: SIPMediaPlan) {
         let address = plan.remote.address
+        let port = plan.remote.port
+        if address != sdpAddress || port != sdpPort {
+            // АТС может сменить порт между ранними гудками и ответом.
+            // Старый принятый RTP не должен удерживать прежний адрес отправки.
+            sdpAddress = address
+            sdpPort = port
+            latched = false
+            remote = nil
+        }
         if address != "0.0.0.0", !latched {
-            remote = UDPSocket.resolve(address, port: plan.remote.port)
+            remote = UDPSocket.resolve(address, port: port)
         }
         payload = plan.remote.audioPayload ?? plan.local.audioPayload ?? 8
         dtmfPayload = plan.remote.dtmfPayload
@@ -123,6 +149,10 @@ final class CallAudio: @unchecked Sendable {
 
     func stop() {
         queue.async {
+            guard !self.stopped else { return }
+            self.stopped = true
+            if self.started { self.reportAudio() }
+            self.started = false
             self.sendTimer?.cancel()
             self.sendTimer = nil
             if let source = self.source {
@@ -139,7 +169,7 @@ final class CallAudio: @unchecked Sendable {
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
         configurationObserver = nil
         if let engine {
-            engine.inputNode.removeTap(onBus: 0)
+            if captureExpected { engine.inputNode.removeTap(onBus: 0) }
             engine.stop()
         }
         engine = nil
@@ -148,6 +178,8 @@ final class CallAudio: @unchecked Sendable {
         queued = 0
         playing = false
         captured.removeAll()
+        captureGeneration += 1
+        lastCapture = .distantPast
         lock.unlock()
     }
 
@@ -188,6 +220,7 @@ final class CallAudio: @unchecked Sendable {
             bytes = plain
         }
         guard let packet = RTPPacket(bytes), packet.payloadType == 0 || packet.payloadType == 8 else { return }
+        receivedPackets += 1
         // Отвечаем туда, откуда пришло: за NAT это единственный рабочий адрес.
         if let address = UDPSocket.resolve(from.host, port: from.port) {
             remote = address
@@ -229,12 +262,14 @@ final class CallAudio: @unchecked Sendable {
     /// своём режиме: `-10875`, ошибка запуска) — без него; не вышло на
     /// выбранных устройствах — на системных. Раньше первая же ошибка
     /// оставляла разговор без звука, и в журнале было только «не включился».
-    private func startEngine() {
-        let routed = !inputUID.isEmpty || !outputUID.isEmpty
+    private func startEngine(recovering: Bool = false) {
+        captureExpected = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        let routed = recoveryAttempts < 2 && (!inputUID.isEmpty || !outputUID.isEmpty)
         var attempts: [(voice: Bool, route: Bool)] = []
-        if echoCancellation { attempts.append((true, routed)) }
+        if echoCancellation, captureExpected, !recovering { attempts.append((true, routed)) }
         attempts.append((false, routed))
         if routed { attempts.append((false, false)) }
+        lastRestart = Date()
         for (index, attempt) in attempts.enumerated() {
             guard let (engine, player) = makeEngine(voice: attempt.voice, route: attempt.route) else { continue }
             if index > 0 { DebugLog.write("телефон: звук включён " + (attempt.route || !routed ? "без подавления эха" : "на системных устройствах")) }
@@ -243,19 +278,30 @@ final class CallAudio: @unchecked Sendable {
             // Подавление эха само сообщает о смене устройств сразу после
             // запуска — такие первые сообщения не повод перезапускаться.
             lastRestart = Date()
+            DebugLog.write("телефон: звук запущен, микрофон \(captureExpected ? "разрешён" : "недоступен"), подавление эха \(attempt.voice ? "вкл" : "выкл")")
             watchConfiguration(of: engine)
             return
         }
-        onProblem?(String(localized: "Звук разговора не включился. Выберите микрофон и динамик в меню телефона (значок динамика) или в настройках звука macOS."))
+        // Если вход отключился, сохраняем возможность слышать собеседника.
+        if captureExpected {
+            captureExpected = false
+            if let (engine, player) = makeEngine(voice: false, route: routed) {
+                self.engine = engine
+                self.player = player
+                lastRestart = Date()
+                watchConfiguration(of: engine)
+                // Запуск только динамика — повод продолжать восстановление входа.
+                return
+            }
+        }
     }
 
     private func makeEngine(voice: Bool, route: Bool) -> (AVAudioEngine, AVAudioPlayerNode)? {
         let engine = AVAudioEngine()
-        let input = engine.inputNode
         // Подавление эха системой: без него собеседник слышит себя из динамиков.
         if voice {
             do {
-                try input.setVoiceProcessingEnabled(true)
+                try engine.inputNode.setVoiceProcessingEnabled(true)
             } catch {
                 DebugLog.write("телефон: подавление эха не включилось — \(error.localizedDescription)")
                 return nil
@@ -264,30 +310,48 @@ final class CallAudio: @unchecked Sendable {
         // Устройства — после подавления эха: оно заменяет узлы ввода и вывода,
         // и выбор, сделанный раньше, пропал бы. Нет устройства (наушники
         // отключили) — остаётся системное.
-        if route, let device = AudioDevices.deviceID(uid: inputUID), let unit = input.audioUnit {
+        if captureExpected, route, let device = AudioDevices.deviceID(uid: inputUID), let unit = engine.inputNode.audioUnit {
             let status = AudioDevices.route(unit, to: device)
-            if status != noErr { DebugLog.write("телефон: микрофон не выбран — код \(status)") }
+            if status != noErr {
+                DebugLog.write("телефон: микрофон не выбран — код \(status)")
+                return nil
+            }
         }
         if route, let device = AudioDevices.deviceID(uid: outputUID), let unit = engine.outputNode.audioUnit {
             let status = AudioDevices.route(unit, to: device)
-            if status != noErr { DebugLog.write("телефон: динамик не выбран — код \(status)") }
+            if status != noErr {
+                DebugLog.write("телефон: динамик не выбран — код \(status)")
+                return nil
+            }
         }
         let player = AVAudioPlayerNode()
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: playFormat)
-        let inputFormat = input.outputFormat(forBus: 0)
-        if inputFormat.sampleRate > 0, let converter = AVAudioConverter(from: inputFormat, to: captureFormat) {
-            input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
-                self?.capture(buffer, converter: converter, rate: inputFormat.sampleRate)
+        if captureExpected {
+            let input = engine.inputNode
+            let inputFormat = input.outputFormat(forBus: 0)
+            let hardwareFormat = input.inputFormat(forBus: 0)
+            guard hardwareFormat.sampleRate > 0, hardwareFormat.channelCount > 0,
+                  inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+                  let converter = AVAudioConverter(from: inputFormat, to: captureFormat) else {
+                DebugLog.write("телефон: микрофона нет — недействительный формат входа")
+                return nil
             }
-        } else {
-            DebugLog.write("телефон: микрофона нет — собеседник вас не услышит")
+            lock.lock()
+            captureGeneration += 1
+            let generation = captureGeneration
+            lastCapture = .distantPast
+            captured.removeAll()
+            lock.unlock()
+            input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
+                self?.capture(buffer, converter: converter, rate: inputFormat.sampleRate, generation: generation)
+            }
         }
         do {
             try engine.start()
             return (engine, player)
         } catch {
-            input.removeTap(onBus: 0)
+            if captureExpected { engine.inputNode.removeTap(onBus: 0) }
             engine.stop()
             DebugLog.write("телефон: звук не включился \(voice ? "с подавлением эха" : "без подавления эха") — \(error.localizedDescription)")
             return nil
@@ -305,6 +369,7 @@ final class CallAudio: @unchecked Sendable {
             self.queue.async {
                 guard self.engine === engine, Date().timeIntervalSince(self.lastRestart) > 2 else { return }
                 self.lastRestart = Date()
+                self.recoveryAttempts = 0
                 DebugLog.write("телефон: устройства звука сменились — звук перезапущен")
                 self.stopEngine()
                 self.startEngine()
@@ -312,7 +377,7 @@ final class CallAudio: @unchecked Sendable {
         }
     }
 
-    private func capture(_ buffer: AVAudioPCMBuffer, converter: AVAudioConverter, rate: Double) {
+    private func capture(_ buffer: AVAudioPCMBuffer, converter: AVAudioConverter, rate: Double, generation: Int) {
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * 8000 / rate) + 64
         guard let output = AVAudioPCMBuffer(pcmFormat: captureFormat, frameCapacity: capacity) else { return }
         var fed = false
@@ -326,13 +391,64 @@ final class CallAudio: @unchecked Sendable {
             status.pointee = .haveData
             return buffer
         }
-        guard error == nil, let data = output.int16ChannelData else { return }
+        guard error == nil, output.frameLength > 0, let data = output.int16ChannelData else { return }
         let samples = Array(UnsafeBufferPointer(start: data[0], count: Int(output.frameLength)))
+        let hasSignal = samples.contains { $0 != 0 }
         lock.lock()
+        defer { lock.unlock() }
+        guard generation == captureGeneration else { return }
+        lastCapture = Date()
+        capturedSamples += samples.count
+        if hasSignal { nonSilentBuffers += 1 }
         captured += samples
         // Не копить больше 100 мс: микрофон и сеть идут каждый своим шагом.
         if captured.count > Self.frame * 5 { captured.removeFirst(captured.count - Self.frame * 5) }
+    }
+
+    /// Даже после успешного запуска движок может остановиться, а тап —
+    /// перестать выдавать кадры. Проверяем сами, в том числе если системное
+    /// уведомление о смене устройства пришло в первые секунды работы.
+    private func checkAudio() {
+        let now = Date()
+        guard now.timeIntervalSince(lastAudioCheck) >= 1 else { return }
+        lastAudioCheck = now
+        if now.timeIntervalSince(lastReport) >= 10 { reportAudio() }
+        guard now.timeIntervalSince(lastRestart) >= 3 else { return }
+        lock.lock()
+        let hasCapture = now.timeIntervalSince(lastCapture) < 3
         lock.unlock()
+        let needsMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        if engine?.isRunning == true, !needsMicrophone || hasCapture {
+            recoveryAttempts = 0
+            return
+        }
+        guard recoveryAttempts <= 2 else { return }
+        recoveryAttempts += 1
+        if recoveryAttempts == 3 {
+            if engine?.isRunning == true {
+                onProblem?(String(localized: "Микрофон не передаёт звук. Проверьте выбранное устройство в меню телефона."))
+            } else {
+                onProblem?(String(localized: "Звук разговора не включился. Выберите микрофон и динамик в меню телефона (значок динамика) или в настройках звука macOS."))
+            }
+            return
+        }
+        DebugLog.write("телефон: звук остановился или нет кадров микрофона — попытка восстановления \(recoveryAttempts)")
+        stopEngine()
+        startEngine(recovering: true)
+    }
+
+    /// Только счётчики, без аудио, адресов, номеров и ключей.
+    private func reportAudio() {
+        lock.lock()
+        let samples = capturedSamples, signal = nonSilentBuffers
+        capturedSamples = 0
+        nonSilentBuffers = 0
+        lock.unlock()
+        DebugLog.write("телефон: аудио — отсчётов микрофона \(samples), ненулевых блоков \(signal), RTP принято \(receivedPackets), отправлено \(sentPackets), ошибок отправки \(sendFailures)")
+        receivedPackets = 0
+        sentPackets = 0
+        sendFailures = 0
+        lastReport = Date()
     }
 
     // MARK: - Отправка
@@ -346,6 +462,7 @@ final class CallAudio: @unchecked Sendable {
     }
 
     private func tick() {
+        checkAudio()
         guard let target = remote else { return }
         lock.lock()
         var frame: [Int16]
@@ -392,7 +509,11 @@ final class CallAudio: @unchecked Sendable {
             guard let secret = srtpSend.protect(data) else { return }
             data = secret
         }
-        UDPSocket.send(socket, data, to: target)
+        if UDPSocket.send(socket, data, to: target) {
+            sentPackets += 1
+        } else {
+            sendFailures += 1
+        }
     }
 }
 

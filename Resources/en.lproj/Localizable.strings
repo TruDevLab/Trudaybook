@@ -42,6 +42,7 @@
 "30 дней" = "30 days";
 "5 дней" = "5 days";
 "7 дней" = "7 days";
+"ClientID приложения Яндекс" = "Yandex application ClientID";
 "Exchange напрямую" = "Exchange direct";
 "Exchange не вернул встречу" = "Exchange didn't return the meeting";
 "Exchange не вернул черновик" = "Exchange did not return the draft";
@@ -211,9 +212,12 @@
 "Вместе больше 20 МБ — почтовый сервер может не принять" = "Over 20 MB in total — the mail server may reject it";
 "Вне окна" = "Outside the window";
 "Вне организации" = "Outside the organization";
+"Внешние участники ждут" = "External guests wait";
 "Внешний клиент может передавать содержимое писем своей облачной модели. Сам MCP не отправляет данные сторонним сервисам." = "An external client may send email content to its cloud model. The MCP server itself does not send data to third-party services.";
 "Во Входящих, в других папках и в найденном. Разделы сворачиваются щелчком по заголовку." = "In the Inbox, other folders and search results. Click a section header to collapse it.";
 "Во весь экран" = "Enter Full Screen";
+"Войдите в Телемост заново." = "Please sign in to Telemost again.";
+"Войти в Яндекс" = "Sign in to Yandex";
 "Восстановить" = "Recover";
 "Восстановить раскладку" = "Restore layout";
 "Восстановить черновики" = "Recover drafts";
@@ -225,6 +229,7 @@
 "Вручную по значку конверта" = "Manually using the envelope icon";
 "Вс" = "Su";
 "Все" = "All";
+"Все гости ждут" = "All guests wait";
 "Все действия" = "All actions";
 "Все звонки" = "All calls";
 "Все метки" = "All labels";
@@ -287,6 +292,7 @@
 "Вт" = "Tu";
 "Второй цвет" = "Second color";
 "Вход" = "Sign-in";
+"Вход откроется в браузере. Trudaybook запрашивает только разрешение создавать видеовстречи." = "Sign-in opens in the browser. Trudaybook only requests permission to create video meetings.";
 "Входящие" = "Inbox";
 "Входящие SIP-звонки со статусом «Пропущенный» за выбранный период." = "Incoming SIP calls marked as missed in the selected period.";
 "Входящие SIP-звонки, на которые не ответили, за выбранный период." = "Unanswered incoming SIP calls in the selected period.";
@@ -332,6 +338,7 @@
 "Вызов отменён" = "Call cancelled";
 "Вызов сброшен" = "Call rejected";
 "Вызов…" = "Calling…";
+"Выйти" = "Sign out";
 "Выйти без сохранения" = "Quit without saving";
 "Выключен" = "Off";
 "Выключено — фон замирает на одном кадре и не тратит процессор. Касается и этого окна. При «Уменьшить движение» в Универсальном доступе фон стоит всегда." = "Off — the background freezes on one frame and uses no CPU. Applies to this window too. With “Reduce motion” in Accessibility the background is always still.";
@@ -384,6 +391,7 @@
 "Длительность новой встречи" = "New meeting duration";
 "Для Orca и Claude Desktop используйте конфигурацию JSON. В Codex и Claude Code выполните скопированную команду в терминале и откройте новый чат." = "For Orca and Claude Desktop, use the JSON configuration. For Codex and Claude Code, run the copied command in Terminal and start a new chat.";
 "Для всех встреч со ссылкой Zoom, Teams, Google Meet, Телемоста, Webex или Whereby. Не открываются: отменённые, отклонённые, на весь день и ссылки неизвестных сервисов — страницу из чужого приглашения без вашего нажатия открывать небезопасно. Для одной встречи — галочка «Созвон» в её окне; она сильнее этой настройки." = "For all meetings with a Zoom, Teams, Google Meet, Telemost, Webex or Whereby link. Not opened: cancelled, declined and all-day meetings, and links from unknown services — opening a page from someone else's invitation without your click is unsafe. For a single meeting, use the “Call” checkbox in its window; it overrides this setting.";
+"Для этой сборки нужно указать ClientID зарегистрированного приложения Trudaybook с правом создавать встречи в Телемосте." = "This build requires the ClientID of a registered Trudaybook app with permission to create Telemost meetings.";
 "Дни рождения из Контактов" = "Birthdays from Contacts";
 "До %@" = "Until %@";
 "До 300 последних писем папки" = "Up to 300 latest emails in the folder";
@@ -694,6 +702,7 @@
 "Микрофон MacBook Pro" = "MacBook Pro microphone";
 "Микрофон и динамик" = "Microphone and speaker";
 "Микрофон не включился: %@" = "The microphone did not start: %@";
+"Микрофон не передаёт звук. Проверьте выбранное устройство в меню телефона." = "The microphone is not capturing audio. Check the selected device in the phone menu.";
 "Мне" = "Me";
 "Мне · нет ответа" = "To me · no reply";
 "Модель" = "Model";
@@ -839,15 +848,20 @@
 "Не сохранив, вы потеряете правки после последнего сохранения." = "If you don’t save, changes since the last save will be lost.";
 "Не сохранилось: %@" = "Not saved: %@";
 "Не сохранять" = "Don’t Save";
+"Не удалось войти в Яндекс." = "Could not sign in to Yandex.";
 "Не удалось войти: %@" = "Couldn't sign in: %@";
 "Не удалось войти: проверьте логин и пароль" = "Couldn't sign in: check your login and password";
 "Не удалось записать черновик на этот Mac. Вернитесь к работе или завершите приложение без сохранения последних правок." = "The draft couldn't be saved on this Mac. Return to your work or quit without saving your latest changes.";
 "Не удалось изменить прочитанность: %@" = "Could not change read status: %@";
 "Не удалось обновить" = "Couldn't refresh";
+"Не удалось открыть вход в Яндекс." = "Could not open Yandex sign-in.";
 "Не удалось перенести: %@" = "Couldn't move: %@";
+"Не удалось подтвердить безопасность ответа Яндекса." = "Could not verify the security of the response from Yandex.";
 "Не удалось прочесть «%@»" = "Could not read “%@”";
 "Не удалось связаться с GitHub" = "Couldn't reach GitHub";
+"Не удалось связаться с Яндексом. Проверьте подключение." = "Could not reach Yandex. Check your connection.";
 "Не удалось сделать на весь день: %@" = "Couldn’t make it all-day: %@";
+"Не удалось сохранить вход в Телемост." = "Could not save your Telemost sign-in.";
 "Не удалось сохранить картинку" = "Couldn't save the picture";
 "Не удалось удалить локальную копию черновика" = "Couldn't remove the local draft copy";
 "Не удалось удалить писем: %lld — %@" = "Couldn't delete %lld messages — %@";
@@ -1025,6 +1039,7 @@
 "Откройте настройки виджетов и нажмите «Добавить виджет». В галерее можно посмотреть примеры и выбрать нужный блок. Перетаскивайте блоки за ручку или меняйте порядок стрелками. Кнопка ширины позволяет поставить два виджета в ряд. Высоту таймлайна и заметки меняйте нижней ручкой. Раскладка сохраняется, правая панель всегда остаётся на экране." = "Open widget settings and click Add widget. Browse previews in the gallery and choose a block. Drag blocks by their handles or reorder with the arrows. The width button puts two widgets in a row. Resize the timeline and note using their bottom handles. Your layout is saved and the right pane stays visible.";
 "Откройте настройки виджетов. Добавляйте нужные блоки, убирайте лишние, перетаскивайте за ручку или меняйте порядок стрелками. Высоту таймлайна можно менять нижней ручкой. Раскладка сохраняется, правая панель всегда остаётся на экране." = "Open widget settings. Add the blocks you need, remove others, drag by the handle or use arrows to reorder. Resize the timeline with its bottom handle. Your layout is saved and the right pane stays visible.";
 "Откройте настройки виджетов. Добавляйте нужные блоки, убирайте лишние, перетаскивайте за ручку или меняйте порядок стрелками. Кнопка ширины позволяет поставить два виджета в ряд. Высоту таймлайна и заметки меняйте нижней ручкой. Раскладка сохраняется, правая панель всегда остаётся на экране." = "Open widget settings. Add the blocks you need, remove others, drag by the handle or use arrows to reorder. Use the width button to put two widgets in a row. Resize the timeline and note with their bottom handles. Your layout is saved and the right pane stays visible.";
+"Откройте окно Trudaybook и повторите вход." = "Open a Trudaybook window and try signing in again.";
 "Откройте телефон" = "Open the phone";
 "Открывать ссылку на встречу в момент начала" = "Open the meeting link when it starts";
 "Открытая встреча «%@»" = "Open meeting “%@”";
@@ -1050,6 +1065,7 @@
 "Открыть письмо в окне и дописать; сохранится сюда же, вместо этой версии" = "Open the message in a window and finish it; it is saved here, replacing this version";
 "Открыть письмо в отдельном окне · ⌘O" = "Open the message in a separate window · ⌘O";
 "Открыть с помощью" = "Open With";
+"Открыть сайт Телемоста" = "Open the Telemost website";
 "Открыть ссылку на встречу в момент начала" = "Open the meeting link when it starts";
 "Открыть ссылку не из интернета?" = "Open a link that isn't a website?";
 "Открыть файл…" = "Open File…";
@@ -1099,6 +1115,7 @@
 "Оформление дашборд таймлайн тема фон язык погода" = "Appearance dashboard timeline theme background language weather";
 "Очистить журнал" = "Clear log";
 "Очистить поиск" = "Clear Search";
+"Ошибка Телемоста: HTTP %lld" = "Telemost error: HTTP %lld";
 "Панели — стекло (Liquid Glass): фон просвечивает сквозь них. Окно само становится светлым или тёмным — по яркости фона." = "Panels are glass (Liquid Glass): the background shows through them. The window turns light or dark by itself — based on the background's brightness.";
 "Папка" = "Folder";
 "Папка ежедневных заметок" = "Daily notes folder";
@@ -1323,6 +1340,7 @@
 "Показывать вкладкой; остальные — в меню «Ещё»" = "Show as a tab; the rest go to the “More” menu";
 "Показывать отправителя и тему" = "Show sender and subject";
 "Показывать темы писем" = "Show email subjects";
+"Показываются первыми, когда вы ставите курсор в «Место» новой встречи. Там же можно выбрать прошлую ссылку или создать новую. Хранятся только на этом Mac." = "Shown first when you focus Location in a new meeting. You can also choose a previous link or create a new one. Stored only on this Mac.";
 "Показываются первыми, когда вы ставите курсор в «Место» новой встречи. Там же — ссылки из ваших встреч за три месяца и кнопки «создать новую» на сайте Zoom, Google Meet и Телемоста. Хранятся только на этом Mac." = "Shown first when you place the cursor in a new meeting's “Location”. There you'll also find links from your meetings over three months and “create new” buttons for the Zoom, Google Meet and Telemost websites. Stored only on this Mac.";
 "Поле над письмом — вопрос ИИ, который знает ваши встречи, напоминания, письма и заметку дня. Пишите сразу: после ↩ чат раскроется с ответом. Кнопка слева от поля или ⌥⌘A открывает чат и так, в разделах — кнопка внизу панели слева. Всё работает на этом Mac через Ollama — письма в интернет не уходят." = "The field above the email is a question to the AI, which knows your meetings, reminders, emails and day note. Just type: after ↩ the chat opens with the answer. The button to the left of the field or ⌥⌘A opens the chat anyway; in the sections — the button at the bottom of the left bar. Everything runs on this Mac through Ollama — emails don't go to the internet.";
 "Полночь" = "Midnight";
@@ -1481,6 +1499,7 @@
 "Рассылка" = "Newsletter";
 "Рассылки" = "Newsletters";
 "Регистрация" = "Registration";
+"Регистрация приложения в Яндекс OAuth" = "Register an app with Yandex OAuth";
 "Редактировать" = "Edit";
 "Редактор" = "Editor";
 "Режим просмотра" = "View mode";
@@ -1604,6 +1623,7 @@
 "Следующий день (⌘])" = "Next day (⌘])";
 "Следующий месяц" = "Next Month";
 "Следующий шаг" = "Next step";
+"Слишком много запросов к Телемосту. Попробуйте позже." = "Too many Telemost requests. Please try again later.";
 "Слишком много проверок, попробуйте позже" = "Too many checks, try again later";
 "Сменить пароль…" = "Change password…";
 "Смотрите журнал звонков и пропущенные вызовы, выбирайте сохранённые номера. Наберите номер в поле или раскройте клавиши кнопкой рядом. В обучении звонок тестовый; подключение АТС находится в настройках телефона." = "View the call log and missed calls or choose a saved number. Enter a number in the field or open the keypad using the adjacent button. Calls in the tour are simulated; configure your PBX in Phone settings.";
@@ -1634,6 +1654,7 @@
 "Создать напоминание" = "Create reminder";
 "Создать новое письмо" = "Create a new message";
 "Создать пароль приложения" = "Create an app password";
+"Создать ссылку (без ожидания)" = "Create link (no waiting room)";
 "Создать — наведите для выбора" = "Create — hover for options";
 "Сократить" = "Make Shorter";
 "Сократить согласования до двух кругов" = "Cut approvals down to two rounds";
@@ -1718,6 +1739,10 @@
 "Текст заметки в Markdown…" = "Note text in Markdown…";
 "Текст заметки…" = "Note text…";
 "Текст поменяли, пока модель работала, — выделите его и попробуйте снова." = "The text changed while the model was working — select it and try again.";
+"Телемост" = "Telemost";
+"Телемост вернул неожиданный ответ." = "Telemost returned an unexpected response.";
+"Телемост не разрешил встречу с этим уровнем доступа." = "Telemost does not allow meetings with this access level.";
+"Телемост подключён" = "Telemost connected";
 "Телефон" = "Phone";
 "Телефон (⌥⌘P)" = "Phone (⌥⌘P)";
 "Телефон SIP" = "SIP phone";
@@ -1899,6 +1924,8 @@
 "Язык приложения" = "App language";
 "Язык сменится после перезапуска." = "The language will change after a restart.";
 "Яндекс" = "Yandex";
+"Яндекс не подтвердил вход. Попробуйте ещё раз." = "Yandex could not confirm the sign-in. Please try again.";
+"Яндекс не предоставил разрешение на создание встреч." = "Yandex did not grant permission to create meetings.";
 "Ясно" = "Clear";
 "Ящик" = "Mailbox";
 "Ящик и папка" = "Mailbox and folder";

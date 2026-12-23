@@ -4,9 +4,11 @@ enum VisualNoteScript {
     static let source = #"""
     const editor = document.getElementById('editor');
     let token = '', prefix = '', originals = new Map(), caret = null, checkUndo = [], checkRedo = [];
-    function theme(dark, compact) {
+    function theme(dark, compact, placeholder) {
         document.documentElement.className = dark ? 'dark' : 'light';
         document.body.classList.toggle('compact', compact);
+        editor.dataset.placeholder = placeholder;
+        editor.setAttribute('aria-label', placeholder);
     }
     function element(node) { return node?.nodeType === 1 ? node : node?.parentElement; }
     function inside(node) { return node && editor.contains(node); }
@@ -23,7 +25,13 @@ enum VisualNoteScript {
         editor.focus({preventScroll:true});
         if (caret && inside(caret.startContainer) && inside(caret.endContainer)) {
             getSelection().removeAllRanges(); getSelection().addRange(caret);
-        } else select(editor, true);
+        } else selectDocument(true);
+    }
+    function selectDocument(end) {
+        // В пустой заметке точка ввода нужна в заголовке, иначе WebKit
+        // ставит каретку в родительский блок с другими отступами.
+        if (editor.dataset.empty === 'true') select(editor.querySelector('h1,p') || editor);
+        else select(editor, end);
     }
     function selectPoint(x,y) {
         const range=document.caretRangeFromPoint(x,y);
@@ -51,9 +59,12 @@ enum VisualNoteScript {
             editor.append(wrapper);
             originals.set(String(index), { html: wrapper.innerHTML, source: block.source });
         });
-        if (!editor.childNodes.length) editor.innerHTML = '<p><br></p>';
-        if (focus) { editor.focus({preventScroll:true}); if (!selectText(selected)) select(editor, end); }
-        else if (selected || end) { if (!selectText(selected)) select(editor, end); }
+        // До первого ввода заголовок существует только в редакторе.
+        // Пустой Markdown-файл не должен содержать одинокое «#».
+        if (!editor.childNodes.length) editor.innerHTML = '<h1><br></h1>';
+        editor.dataset.empty = String(!markdown().trim());
+        if (focus) { editor.focus({preventScroll:true}); if (!selectText(selected)) selectDocument(end); }
+        else if (selected || end) { if (!selectText(selected)) selectDocument(end); }
     }
     function escapeText(text) {
         return text.replaceAll('\u00a0',' ').replaceAll('\u200b','').replace(/[\\`*_[\]<>~]/g, '\\$&');
@@ -120,7 +131,10 @@ enum VisualNoteScript {
             return fence + (node.dataset.language || '') + '\n' + value + '\n' + fence;
         }
         if (tag === 'BLOCKQUOTE') return blocks(node).split('\n').map(line=>'> '+line).join('\n');
-        if (/^H[1-6]$/.test(tag)) return '#'.repeat(Number(tag[1]))+' '+clean(children(node));
+        if (/^H[1-6]$/.test(tag)) {
+            const title = clean(children(node));
+            return title ? '#'.repeat(Number(tag[1]))+' '+title : '';
+        }
         if (tag === 'DIV' || tag === 'P' || tag === 'MAIN') return blocks(node);
         return inline(node);
     }
@@ -154,7 +168,12 @@ enum VisualNoteScript {
         }
         return output;
     }
-    function changed() { remember(); window.webkit.messageHandlers.note.postMessage({token, markdown:markdown()}); }
+    function changed() {
+        remember();
+        const text = markdown();
+        editor.dataset.empty = String(!text.trim());
+        window.webkit.messageHandlers.note.postMessage({token, markdown:text});
+    }
     editor.addEventListener('input', () => { checkUndo=[]; checkRedo=[]; changed(); });
     function prepareCheck(check) {
         check.contentEditable='false'; check.setAttribute('role','checkbox'); check.setAttribute('aria-checked',String(check.textContent==='☑')); check.tabIndex=0;

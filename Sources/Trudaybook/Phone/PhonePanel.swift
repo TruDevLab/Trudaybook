@@ -256,7 +256,8 @@ struct PhonePanel: View {
                     BarIconButton(symbol: "circle.grid.3x3.fill", tint: choice.keypadExpanded ? Color.accentColor : nil,
                                   help: String(localized: "Клавиши набора")) { choice.keypadExpanded.toggle() }
                 }
-                TextField("Номер или добавочный", text: $phone.dialed)
+                TextField("Номер или добавочный", text: $phone.dialed,
+                          prompt: numberFocused ? Text(verbatim: "") : Text("Номер или добавочный"))
                     .textFieldStyle(GlassTextFieldStyle())
                     .font(.app(.title, weight: .medium))
                     .monospacedDigit()

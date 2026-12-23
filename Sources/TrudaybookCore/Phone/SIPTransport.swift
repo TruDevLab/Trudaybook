@@ -170,14 +170,15 @@ public enum UDPSocket {
         return String(cString: buffer)
     }
 
-    public static func send(_ fd: Int32, _ data: Data, to address: sockaddr_in) {
+    @discardableResult
+    public static func send(_ fd: Int32, _ data: Data, to address: sockaddr_in) -> Bool {
         var target = address
-        data.withUnsafeBytes { bytes in
-            _ = withUnsafePointer(to: &target) {
+        return data.withUnsafeBytes { bytes in
+            withUnsafePointer(to: &target) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                     sendto(fd, bytes.baseAddress, data.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
                 }
-            }
+            } == data.count
         }
     }
 

@@ -3,11 +3,11 @@ import AppKit
 import TrudaybookCore
 
 /// Люди в заголовке письма: только имена, адрес — во всплывающей подсказке
-/// при наведении. По умолчанию одна строка: кто не поместился, прячется
-/// за «ещё N»; нажатие раскрывает всех.
+/// при наведении. По умолчанию видны все имена с переносом по строкам;
+/// при необходимости список можно свернуть до одной строки.
 struct PeopleLine: View {
     let people: [Person]
-    @ViewState private var expanded = false
+    @ViewState private var expanded = true
 
     var body: some View {
         CollapsingFlow(expanded: expanded) {

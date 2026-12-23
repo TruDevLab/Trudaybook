@@ -35,6 +35,7 @@ final class EventEditorState: ObservableObject {
     var autoJoinInitial: Bool?
     /// Выбор ссылки на созвон под «Местом» (`MeetingLinkPicker`).
     @Published var showLinkPicker = false
+    @Published var creatingTelemost = false
     let original: EventDraft
 
     init(request: EventEditorRequest) {
@@ -80,6 +81,7 @@ struct EventEditorSheet: View {
                         }
                         .frame(width: 280)
                         .frame(maxWidth: .infinity)
+                        .disabled(state.creatingTelemost)
                     }
                     titleCard
                     if state.kind == .reminder {
@@ -188,9 +190,11 @@ struct EventEditorSheet: View {
                         }
                         .buttonStyle(.borderless)
                         .labelHelp(String(localized: "Ссылка на созвон: свои, из прошлых встреч или новая"))
+                        .disabled(state.creatingTelemost)
                     }
                     if state.showLinkPicker {
-                        MeetingLinkPicker(location: $state.draft.location) {
+                        MeetingLinkPicker(location: $state.draft.location, creatingTelemost: $state.creatingTelemost,
+                                          telemost: model.telemost) {
                             withAnimation(Motion.quick) { state.showLinkPicker = false }
                         }
                         .transition(.opacity)
@@ -571,7 +575,7 @@ struct EventEditorSheet: View {
             }
             .keyboardShortcut(.defaultAction)
             .buttonStyle(.borderedProminent)
-            .disabled(model.isSavingEvent || (state.kind == .meeting && !canInvite && hasGuests)
+            .disabled(model.isSavingEvent || state.creatingTelemost || (state.kind == .meeting && !canInvite && hasGuests)
                       || (state.kind == .reminder && state.draft.title.trimmingCharacters(in: .whitespaces).isEmpty))
         }
         .padding(.horizontal, Space.xxl)
@@ -668,39 +672,17 @@ struct PeopleField: View {
     @Binding var people: [Person]
     @Binding var text: String
     var placeholder = String(localized: "Добавить: имя или адрес")
-    /// Больше стольких — свернуть в строку «Ольга, Андрей и ещё 5»: в ответе
-    /// всем семь плашек копии занимали треть панели над текстом письма.
-    var collapseAfter: Int?
     var preferredSuggestions: [Person] = []
     var inputFocus: FocusState<Bool>.Binding? = nil
     var fieldLabel: String? = nil
-    @ViewState private var expanded = false
 
     var body: some View {
-        if let limit = collapseAfter, people.count > limit, !expanded {
-            Button { withAnimation(Motion.move) { expanded = true } } label: {
-                HStack(spacing: Space.xs) {
-                    Text(Self.summary(people, shown: 2))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Image(systemName: "chevron.down").font(.app(.small, weight: .semibold)).foregroundStyle(Palette.secondaryText)
-                }
-                .padding(.horizontal, Space.sm)
-                .padding(.vertical, Space.xxs)
-                .background(RoundedRectangle(cornerRadius: Radius.sm).fill(Fill.subtle))
-                .contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: Space.sm) {
+            if !people.isEmpty {
+                PersonChips(people: $people)
             }
-            .buttonStyle(.plain)
-            .help(people.map(\.display).joined(separator: ", "))
-            .accessibilityHint(Text("Показать всех и добавить ещё"))
-        } else {
-            VStack(alignment: .leading, spacing: Space.sm) {
-                if !people.isEmpty {
-                    PersonChips(people: $people)
-                }
-                AttendeeSearch(placeholder: placeholder, text: $text, exclude: people, preferredSuggestions: preferredSuggestions, inputFocus: inputFocus, fieldLabel: fieldLabel) { person in
-                    Self.add(person, to: &people)
-                }
+            AttendeeSearch(placeholder: placeholder, text: $text, exclude: people, preferredSuggestions: preferredSuggestions, inputFocus: inputFocus, fieldLabel: fieldLabel) { person in
+                Self.add(person, to: &people)
             }
         }
     }

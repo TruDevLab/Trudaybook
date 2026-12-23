@@ -80,9 +80,9 @@ struct CalendarSectionView: View {
             }
         }
         return SectionCapsule(
-            leading: [item(.year, String(localized: "Год"), nil, String(localized: "Весь год")),
-                      item(.month, String(localized: "Месяц"), nil, String(localized: "Месяц со встречами"))],
-            trailing: [item(.week, String(localized: "Неделя"), "calendar.day.timeline.left", String(localized: "Неделя по часам")),
+            leading: [item(.year, String(localized: "Год"), "square.grid.3x3", String(localized: "Весь год")),
+                      item(.month, String(localized: "Месяц"), "calendar", String(localized: "Месяц со встречами"))],
+            trailing: [item(.week, String(localized: "Неделя"), "rectangle.split.3x1", String(localized: "Неделя по часам")),
                        item(.day, String(localized: "День"), "calendar.day.timeline.leading", String(localized: "День по часам"))]
         )
     }

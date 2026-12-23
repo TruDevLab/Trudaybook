@@ -519,6 +519,9 @@ struct CalendarSettingsView: View {
             TimelineSettingsCard()
             MenuBarSettingsCard()
             AutoJoinSettingsCard()
+            SettingsCard(title: String(localized: "Телемост"), icon: "video") {
+                TelemostConnectionView(service: model.telemost)
+            }
             OwnMeetingLinksCard()
             WeatherSettingsCard(weather: model.directWeather)
             // Редкая настройка — в конце вкладки.
@@ -1423,7 +1426,7 @@ private struct OwnMeetingLinksCard: View {
                 InlineNotice(String(localized: "Это не похоже на ссылку на созвон."))
                     .font(.caption)
             }
-            SettingsHint(String(localized: "Показываются первыми, когда вы ставите курсор в «Место» новой встречи. Там же — ссылки из ваших встреч за три месяца и кнопки «создать новую» на сайте Zoom, Google Meet и Телемоста. Хранятся только на этом Mac."))
+            SettingsHint(String(localized: "Показываются первыми, когда вы ставите курсор в «Место» новой встречи. Там же можно выбрать прошлую ссылку или создать новую. Хранятся только на этом Mac."))
         }
     }
 

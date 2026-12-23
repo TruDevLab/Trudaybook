@@ -885,16 +885,8 @@ struct DayNotePanel: View {
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(Palette.secondaryText)
-            ZStack(alignment: .topLeading) {
-                if session.isEmpty {
-                    Text("Что важно в этот день…")
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, Space.xs)
-                        .padding(.vertical, Space.hairline)
-                        .allowsHitTesting(false)
-                }
-                VisualNoteEditor(controller: session.visualEditor, compact: true)
-            }
+            VisualNoteEditor(controller: session.visualEditor, compact: true,
+                             placeholder: String(localized: "Что важно в этот день…"))
             .padding(Space.xs)
             .frame(maxHeight: .infinity)
             .glassFieldSurface(multiline: true)

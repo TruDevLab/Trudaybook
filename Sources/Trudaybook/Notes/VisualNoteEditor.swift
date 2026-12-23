@@ -20,6 +20,7 @@ final class VisualNoteController: NSObject, WKScriptMessageHandler, WKNavigation
     private var ready = false
     private var dark = false
     private var compact = false
+    private var placeholder = ""
     private var focusRequested = false
     private var placeholderSelection: String?
     private var endSelection = false
@@ -49,9 +50,9 @@ final class VisualNoteController: NSObject, WKScriptMessageHandler, WKNavigation
         if ready { view?.window?.makeFirstResponder(view); call("focusEditor()") }
     }
 
-    func theme(dark: Bool, compact: Bool) {
-        self.dark = dark; self.compact = compact
-        if ready { call("theme(\(dark), \(compact))") }
+    func theme(dark: Bool, compact: Bool, placeholder: String) {
+        self.dark = dark; self.compact = compact; self.placeholder = placeholder
+        if ready { call("theme(\(dark), \(compact), \(Self.json(placeholder)))") }
     }
 
     func cache(_ text: String, key: String, store: MarkdownNoteStore?) {
@@ -107,7 +108,7 @@ final class VisualNoteController: NSObject, WKScriptMessageHandler, WKNavigation
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === view else { return }
         ready = true
-        theme(dark: dark, compact: compact)
+        theme(dark: dark, compact: compact, placeholder: placeholder)
         showDocument()
         if focusRequested { focus() }
     }
@@ -143,8 +144,11 @@ final class VisualNoteController: NSObject, WKScriptMessageHandler, WKNavigation
     :root.dark { color-scheme: dark; --fg: #e4e4e7; --secondary: #b0b0b8; --border: #55555e; --fill: rgba(255,255,255,.07); --link: #7db8ff; }
     :root.light { color-scheme: light; } * { box-sizing: border-box; }
     body { margin: 0; background: transparent; color: var(--fg); font: 14px/1.6 -apple-system, system-ui, sans-serif; overflow-wrap: anywhere; }
-    #editor { min-height: 100vh; padding: 18px 22px; outline: none; caret-color: var(--fg); }
-    .compact #editor { padding: 5px 8px; }
+    #editor { --inset-x: 22px; --inset-y: 18px; position: relative; min-height: 100vh; padding: var(--inset-y) var(--inset-x); outline: none; caret-color: var(--fg); }
+    .compact #editor { --inset-x: 8px; --inset-y: 5px; }
+    #editor[data-empty="true"]:not(:focus-within)::before { content: attr(data-placeholder); position: absolute; inset: var(--inset-y) var(--inset-x) auto; color: var(--secondary); pointer-events: none; }
+    #editor[data-empty="true"]:has(> h1):not(:focus-within)::before { font-size: 1.7em; line-height: 1.25; font-weight: 650; }
+    #editor > :first-child { margin-top: 0; }
     h1,h2,h3,h4,h5,h6 { line-height: 1.25; margin: .9em 0 .45em; font-weight: 650; } [data-block]:first-child > :first-child { margin-top: 0; }
     h1 { font-size: 1.7em; } h2 { font-size: 1.4em; } h3 { font-size: 1.2em; } h4,h5,h6 { font-size: 1.05em; }
     p { margin: .55em 0; } ul,ol { padding-left: 1.6em; margin: .6em 0; } li p { margin: .15em 0; } li ul,li ol { margin: .15em 0; }
@@ -193,6 +197,7 @@ struct VisualNoteEditor: NSViewRepresentable {
     var autofocus = false
     var paper = false
     var compact = false
+    var placeholder = ""
     @Environment(\.colorScheme) private var colorScheme
 
     func makeNSView(context: Context) -> VisualNoteWebView {
@@ -213,7 +218,7 @@ struct VisualNoteEditor: NSViewRepresentable {
     }
 
     func updateNSView(_ view: VisualNoteWebView, context: Context) {
-        controller.theme(dark: colorScheme == .dark && !paper, compact: compact)
+        controller.theme(dark: colorScheme == .dark && !paper, compact: compact, placeholder: placeholder)
     }
 
     static func dismantleNSView(_ nsView: VisualNoteWebView, coordinator: ()) {

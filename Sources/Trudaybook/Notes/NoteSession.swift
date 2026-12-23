@@ -14,7 +14,6 @@ final class NoteSession: ObservableObject {
     let editor = RichTextController()
     let visualEditor = VisualNoteController()
     @Published private(set) var key: String?
-    @Published private(set) var isEmpty = true
     @Published private(set) var problem: String?
     private var loadedText = ""
     private var loadedFolder: URL?
@@ -128,7 +127,6 @@ final class NoteSession: ObservableObject {
             }
         }
         initialPosition = nil
-        isEmpty = content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func rememberPosition() {
@@ -138,7 +136,6 @@ final class NoteSession: ObservableObject {
 
     private func save(_ plain: String) {
         guard let key, let model, loadedKey == key, plain != loadedText else { return }
-        isEmpty = plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard loadedFolder == model.noteFolder(for: key) else { return }
         if model.saveNote(plain, key: key, origin: self, expected: loadedText) {
             loadedText = plain

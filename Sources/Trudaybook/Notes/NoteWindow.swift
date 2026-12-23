@@ -94,14 +94,11 @@ struct NoteWindowView: View {
                     .disabled(session.problem != nil).padding(.horizontal, Space.lg).padding(.vertical, Space.sm)
                 Divider().opacity(0.5)
                 if let problem = session.problem { InlineNotice(problem).padding(.horizontal, Space.lg) }
-                ZStack(alignment: .topLeading) {
-                    if session.isEmpty {
-                        Text(placeholder).foregroundStyle(.tertiary)
-                            .padding(.horizontal, Space.xxl).padding(.vertical, Space.lg).allowsHitTesting(false)
-                    }
+                Group {
                     if sourceMode {
-                        NoteEditorView(controller: session.editor, autofocus: true, inset: NSSize(width: 12, height: 10), onAttach: session.attached, onImage: session.attachImage)
-                    } else { VisualNoteEditor(controller: session.visualEditor, autofocus: true) }
+                        NoteEditorView(controller: session.editor, autofocus: true, inset: NSSize(width: 12, height: 10),
+                                       onAttach: session.attached, onImage: session.attachImage, placeholder: placeholder)
+                    } else { VisualNoteEditor(controller: session.visualEditor, autofocus: true, placeholder: placeholder) }
                 }.glassFieldSurface(multiline: true).padding(Space.lg)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
