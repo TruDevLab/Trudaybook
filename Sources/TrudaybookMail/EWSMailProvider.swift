@@ -33,6 +33,8 @@ public actor EWSMailProvider: AccountMailProvider {
     private var status = MailSyncStatus()
     private var pollTask: Task<Void, Never>?
     private var polls = 0
+    private var movingUIDs = Set<UInt32>()
+    private var moveRevision: [String: Int] = [:]
 
     public static let pollInterval: Duration = .seconds(90)
     /// Столько живёт список папок: папки переименовывают и заводят в Outlook
@@ -42,6 +44,8 @@ public actor EWSMailProvider: AccountMailProvider {
     /// так доезжают прочтения и ответы на старые письма.
     static let fullSyncEvery = 10
     static let inbox = "inbox"
+    /// Кнопка «В архив» доступна и до создания первой папки архива.
+    public static let defaultArchiveID = "archive"
 
     public init(
         account: MailAccount,
@@ -189,11 +193,14 @@ public actor EWSMailProvider: AccountMailProvider {
     /// Привести кэш папки к серверу начиная с `since`: новое скачать,
     /// пропавшее убрать, у остального обновить «прочитано» и «отвечено».
     private func sync(_ folder: String, since: Date) async throws {
+        let revision = moveRevision[folder]
         var found: [EWSItem] = []
         var offset = 0
         while true {
             let page = try EWSRequest.parseFind(try await call(
                 "FindItem", EWSRequest.findItems(in: folder, since: since, offset: offset, limit: 500)))
+            // Снимок до MoveItem не знает о новом Id в папке назначения.
+            guard revision == moveRevision[folder] else { return }
             found += page.items
             offset += page.items.count
             // Больше 5000 писем за месяц в одной папке — уже не про таймлайн.
@@ -206,7 +213,9 @@ public actor EWSMailProvider: AccountMailProvider {
         }
         let known = Set(cache.uids(mailbox: folder, account: account.id, since: since))
 
-        let gone = Array(known.subtracting(onServer.keys))
+        // Пока ждём ответ MoveItem, Exchange уже может убрать исходное
+        // письмо из выдачи. Копия ещё нужна для переноса тела в кэше.
+        let gone = Array(known.subtracting(onServer.keys).subtracting(movingUIDs))
         if !gone.isEmpty {
             try cache.delete(gone, mailbox: folder, account: account.id)
             try cache.forgetRemoteIDs(gone, account: account.id)
@@ -216,6 +225,8 @@ public actor EWSMailProvider: AccountMailProvider {
         let fresh = onServer.keys.filter { !known.contains($0) }.sorted()
         if !fresh.isEmpty {
             try await store(fresh.compactMap { onServer[$0] }, in: folder)
+            // Прежние флаги не должны снять отметку ухода из Входящих.
+            guard revision == moveRevision[folder] else { return }
             log("\(folder): новых писем \(fresh.count)")
         }
 
@@ -355,6 +366,59 @@ public actor EWSMailProvider: AccountMailProvider {
             throw MailNetworkError.gone(text)
         }
         try forgetHandled(uid, in: folder)
+    }
+
+    public func moveMessage(_ item: TimelineItem, to folderID: String) async throws -> TimelineItem? {
+        guard MailItemID.account(of: item.id) == account.id, item.mail?.accountID == account.id,
+              item.mail?.movedAway == false else { throw MoveError.unsupported }
+        let (folder, uid) = try locate(item.id)
+        let target: String
+        if folderID == Self.defaultArchiveID {
+            target = try await archiveFolder()
+        } else {
+            guard try await folders().contains(where: { $0.id == folderID && $0.role != .drafts }) else {
+                throw MoveError.unsupported
+            }
+            target = folderID
+        }
+        guard folder != target, folder != "drafts" else { throw MoveError.unsupported }
+        if cache.body(uid: uid, mailbox: folder, account: account.id) == nil {
+            _ = try? await peekBody(of: item.id)
+        }
+        guard let source = cache.message(uid: uid, mailbox: folder, account: account.id),
+              !source.flags.contains(MailCache.movedFlag) else {
+            throw MailNetworkError.server(String(localized: "письма больше нет на сервере"))
+        }
+        guard movingUIDs.insert(uid).inserted else { throw MoveError.unsupported }
+        defer { movingUIDs.remove(uid) }
+        let response = try await call("MoveItem", EWSRequest.move([try remoteID(uid)], to: target))
+        var movedID = try EWSRequest.parseMovedID(response)
+        if movedID == nil, let messageID = ParsedMessage(headerData: source.header).messageID, !messageID.isEmpty {
+            let query = EWSRequest.findMovedItem(in: target, messageID: messageID)
+            movedID = try? EWSRequest.parseFoundMove(try await call("FindItem", query),
+                                                     messageID: messageID, received: source.internalDate)
+        }
+
+        // Сервер уже подтвердил перенос. Сбой кэша не должен вернуть
+        // в меню действие со старым адресом письма.
+        defer { changeHandler?() }
+        do {
+            return try recordMove(source, to: target, movedID: movedID)
+        } catch {
+            log("перенос выполнен, не удалось обновить кэш")
+            return nil
+        }
+    }
+
+    func recordMove(_ source: CachedMessage, to target: String, movedID: String?) throws -> TimelineItem? {
+        moveRevision[source.mailbox, default: 0] += 1
+        moveRevision[target, default: 0] += 1
+        try cache.forgetRemoteIDs([source.uid], account: account.id)
+        headers[key(source.mailbox, source.uid)] = nil
+        let newUID = try movedID.map { try cache.localUID(for: $0, account: account.id) }
+        let keep = source.mailbox == Self.inbox && target != "deleteditems" && target != "junkemail"
+        let moved = try cache.relocate(source, to: target, uid: newUID, keepTimeline: keep, account: account.id)
+        return moved.map(item)
     }
 
     public func moveToInbox(_ itemID: String, messageID: String?) async throws {
@@ -547,6 +611,10 @@ public actor EWSMailProvider: AccountMailProvider {
         try await sync(folderID, since: start)
         return cache.messages(mailbox: folderID, account: account.id, from: from, to: to)
             .map(item).filter { $0.mail?.movedAway != true }
+    }
+
+    public func localMessages() async -> [TimelineItem] {
+        await cache.localMessages(account: account.id, headers: headers)
     }
 
     public func search(_ text: String, inFolder folderID: String?, fullText: Bool) async throws -> [TimelineItem] {

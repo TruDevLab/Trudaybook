@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 import TrudaybookCore
 
@@ -6,7 +7,7 @@ import TrudaybookCore
 
 /// Части главного окна, на которые показывает обучение.
 enum TourSpot: Hashable {
-    case calendar, widgets, workspace, actionBar, create, timeline, inspector, mailList, month, note, assistantButton, assistant, phoneButton, phone, sections
+    case calendar, widgets, workspace, actionBar, create, timeline, inspector, mailList, mailView, month, note, assistantButton, assistant, phoneButton, phone, sections
 }
 
 /// Где на экране эти части: собирается со всего окна через предпочтения.
@@ -51,6 +52,7 @@ extension View {
 /// Шаг обучения: что подсветить, что сказать и что попробовать руками.
 struct TourStep {
     enum Task { case selectMail, archive, moveMeeting, create, openAssistant, askAssistant, useCard, openPhone, dial }
+    enum Example { case search, capture }
 
     let spots: [TourSpot]
     let symbol: String
@@ -59,15 +61,20 @@ struct TourStep {
     var section: AppSection = .home
     var task: Task?
     var taskTitle: String?
+    var example: Example?
 
     static var all: [TourStep] {
         [
             TourStep(spots: [], symbol: "hand.wave",
                      title: String(localized: "Добро пожаловать в Trudaybook"),
-                     text: String(localized: "Почта, календарь, заметки и телефон — в одном рабочем пространстве. Покажем всё на тестовых письмах и встречах: нажимайте смело — ваши почта и календарь не затронуты.")),
+                     text: String(localized: "Попробуйте найти дело по одной фразе, ответить в чате и превратить выделенный текст в заметку. В обучении используются тестовые данные. Любой шаг можно пропустить.")),
             TourStep(spots: [.sections], symbol: "square.stack",
                      title: String(localized: "Разделы"),
-                     text: String(localized: "Слева переключайте почту, календарь, домашний экран, заметки и телефон. Внизу находятся ассистент и настройки. Далее познакомимся с каждым разделом."), section: .home),
+                     text: String(localized: "Слева переключайтесь между разделами. Внизу находятся ассистент и настройки. Чтобы открыть настройки с клавиатуры, нажмите ⌘ и запятую.")),
+            TourStep(spots: [], symbol: "magnifyingglass",
+                     title: String(localized: "Найти или создать"),
+                     text: String(localized: "В главном окне ⌘O ищет письма, встречи, напоминания и заметки. Стрелками выберите результат и нажмите ↩, чтобы открыть его. Tab ведёт к созданию. Попробуйте разобрать фразу со сроком."),
+                     example: .search),
             TourStep(spots: [.mailList], symbol: "tray",
                      title: String(localized: "Почта"),
                      text: String(localized: "Папки слева, письма по центру, чтение справа. В узком окне выбранное письмо занимает рабочую область, а кнопка «К списку писем» возвращает к списку. Ищите письма по теме и людям или используйте «Найти связанные»."), section: .mail,
@@ -75,7 +82,10 @@ struct TourStep {
             TourStep(spots: [.inspector], symbol: "envelope.open",
                      title: String(localized: "Работа с письмом"),
                      text: String(localized: "Ответьте, перешлите или отложите письмо прямо из области чтения. Двойной щелчок открывает письмо в отдельном окне. Архив — ⌘E, отмена — ⌘Z."), section: .mail,
-                     task: .archive, taskTitle: String(localized: "Уберите письмо в архив — ⌘E или кнопкой")),
+                     task: .archive, taskTitle: String(localized: "Уберите письмо в архив по ⌘E")),
+            TourStep(spots: [.mailView, .inspector], symbol: "bubble.left.and.bubble.right",
+                     title: String(localized: "Почта в виде чатов"),
+                     text: String(localized: "В «Мессенджере» нажмите стрелку у сообщения, чтобы ответить именно на него. Над полем ввода видны тема и фрагмент письма. «Вся цепочка» покажет ответы других участников. В режиме «По темам» ⌘E архивирует цепочку целиком после подтверждения."), section: .mail),
             TourStep(spots: [.calendar], symbol: "calendar",
                      title: String(localized: "Календарь"),
                      text: String(localized: "Переключайтесь между годом, месяцем, неделей и днём. Откройте встречу, чтобы увидеть участников, ответить на приглашение или подключиться к созвону. Свою встречу можно перенести перетаскиванием."), section: .calendar,
@@ -85,25 +95,29 @@ struct TourStep {
                      text: String(localized: "Плюс справа вверху создаёт элемент текущего раздела. Нажмите соседнюю стрелку, наведите мышь на плюс или нажмите ⌃⌘N, чтобы выбрать другой вариант. Перетащите встречу на нужное время календаря."), section: .calendar),
             TourStep(spots: [.note], symbol: "note.text",
                      title: String(localized: "Заметки"),
-                     text: String(localized: "Выбирайте период заметок над списком. В редакторе доступны основные стили, списки и ссылки, остальные инструменты находятся в кнопке «Ещё», когда места мало. Ассистент может подготовить повестку или итоги."), section: .notes),
+                     text: String(localized: "Ежедневные заметки привязаны к дате. В разделе «Файлы» заголовок новой заметки берётся из первой строки. Вставьте таблицу или добавьте список задач. Кнопка Markdown открывает исходный текст."), section: .notes),
+            TourStep(spots: [], symbol: "text.viewfinder",
+                     title: String(localized: "Захват текста"),
+                     text: String(localized: "В письме или заметке выделите фразу и нажмите сочетание на кнопке «Пример». Здесь фраза уже выделена. Нажмите ⌘4, чтобы увидеть полный текст заметки перед сохранением."),
+                     section: .notes, example: .capture),
             TourStep(spots: [.phone], symbol: "phone.fill",
                      title: String(localized: "Телефон"),
-                     text: String(localized: "Смотрите журнал звонков и пропущенные вызовы, выбирайте сохранённые номера. Наберите номер в поле или раскройте клавиши кнопкой рядом. В обучении звонок тестовый; подключение АТС находится в настройках телефона."), section: .phone,
-                     task: .dial, taskTitle: String(localized: "Позвоните — в обучении ответят понарошку")),
+                     text: String(localized: "Наберите 205 и нажмите зелёную кнопку. В обучении на тестовый звонок ответят автоматически. Подключить АТС можно в настройках телефона."), section: .phone,
+                     task: .dial, taskTitle: String(localized: "Сделайте тестовый звонок")),
             TourStep(spots: [.widgets], symbol: "checklist",
                      title: String(localized: "Сегодня"),
                      text: String(localized: "Здесь собраны дела, которые требуют внимания: ближайшая встреча, напоминания, письма, добавленные вами или вернувшиеся после отложения, приглашения и звонки без ответа. Закрывайте дела прямо в очереди. Сохранённые фильтры находятся в почте."), section: .home),
             TourStep(spots: [.assistantButton], symbol: "bubble.left.and.text.bubble.right",
                      title: String(localized: "Ассистент"),
                      text: String(localized: "Ассистент может пересказать письмо, составить ответ или подготовить встречу и напоминание. Он работает локально через Ollama. Откройте чат и попробуйте пример."), section: .mail,
-                     task: .openAssistant, taskTitle: String(localized: "Задайте вопрос или откройте чат кнопкой слева")),
+                     task: .openAssistant, taskTitle: String(localized: "Откройте чат кнопкой слева")),
             TourStep(spots: [.assistant], symbol: "rectangle.on.rectangle",
                      title: String(localized: "Предлагает ассистент — решаете вы"),
                      text: String(localized: "Проверьте карточку предложенного напоминания. Действие выполняется после вашего подтверждения."), section: .mail,
                      task: .useCard, taskTitle: String(localized: "Нажмите «Создать» на карточке")),
             TourStep(spots: [], symbol: "checkmark.seal",
                      title: String(localized: "Готово"),
-                     text: String(localized: "Подключите почту и календари — и таймлайн заполнится вашими делами. Ассистенту нужна Ollama: Настройки → ИИ предложат её установить. Пройти обучение снова — в меню профиля (круг слева вверху), в Настройках → Оформление или в меню «Справка».")),
+                     text: String(localized: "В настройках подключите почту и календари. В разделе «Захват текста» можно изменить сочетание клавиш и проверить его на примере. Повторить обучение можно в «Настройки → Основные» или в меню «Справка».")),
         ]
     }
 }
@@ -113,7 +127,9 @@ struct TourStep {
 final class TourState: ObservableObject {
     let steps = TourStep.all
     @Published var index = 0
-    private var unresolvedBefore = 0
+    @Published var preview: CaptureSuggestion?
+    let exampleText = String(localized: "Купить хлеб завтра")
+    private var archiveTarget: String?
     private var meetingsBefore: [String] = []
     private var callsBefore = 0
     let finish: (_ connectMail: Bool) -> Void
@@ -131,23 +147,41 @@ final class TourState: ObservableObject {
         enter(model: model)
     }
 
+    /// Штатные панели привязаны к рабочему окну. Разбираем учебную фразу
+    /// теми же правилами, но без доступа к рабочему поиску и записи данных.
+    func tryExample(model: AppModel) {
+        switch step.example {
+        case .search: preview = QuickQuery(exampleText, now: model.now, calendar: model.calendar).suggestion
+        case .capture: preview = CaptureParser.parse(text: exampleText, now: model.now, calendar: model.calendar)
+        case nil: break
+        }
+    }
+
     /// Подготовить окно к шагу: правой панели нужно выбранное письмо.
     func enter(model: AppModel) {
+        preview = nil
         model.show(step.section)
         model.dashboardHome = step.section == .home
+        if step.section == .mail {
+            model.mailMessenger = step.spots.contains(.mailView)
+            if model.mailMessenger {
+                // В будни в примере есть цепочка с ответом из «Отправленных».
+                let letters = model.dayItems.filter { $0.mail?.isInvitation == false && model.states[$0.id]?.archivedAt == nil }
+                model.selectedID = (letters.first { $0.mail?.inReplyTo != nil } ?? letters.first)?.id
+            }
+        }
         if step.section == .calendar { model.showCalendar(.day); model.showDayOverview() }
         if step.task == .selectMail { model.showDayOverview() }
-        switch step.task {
-        case .archive: unresolvedBefore = model.unresolved.count
-        case .moveMeeting:
-            meetingsBefore = Self.meetings(model)
-            unresolvedBefore = model.unresolved.count
-        case .dial: callsBefore = model.phone.book.calls.count
-        default: break
-        }
         let chat = step.spots.contains(.assistant)
         if step.spots.contains(.inspector) || step.spots.contains(.assistantButton) || chat, model.selectedItem == nil {
-            model.selectedID = (model.dayItems.first { $0.kind == .mail } ?? model.unresolved.first)?.id
+            model.selectedID = (model.dayItems.first { $0.mail?.isInvitation == false && model.states[$0.id]?.archivedAt == nil }
+                                ?? model.unresolved.first { $0.kind == .mail })?.id
+        }
+        switch step.task {
+        case .archive: archiveTarget = model.selectedID
+        case .moveMeeting: meetingsBefore = Self.meetings(model)
+        case .dial: callsBefore = model.phone.book.calls.count
+        default: break
         }
         // Чат открыт только на своих шагах: вернулись к прежним — панель
         // справа снова целиком у письма, как в рассказе о ней.
@@ -182,9 +216,8 @@ final class TourState: ObservableObject {
     func isDone(model: AppModel) -> Bool {
         switch step.task {
         case .selectMail: return model.selectedItem?.kind == .mail
-        case .archive: return model.unresolved.count < unresolvedBefore
-        // Перенесли встречу — или отложили письмо, бросив его на время.
-        case .moveMeeting: return Self.meetings(model) != meetingsBefore || model.unresolved.count < unresolvedBefore
+        case .archive: return archiveTarget.flatMap { model.states[$0]?.archivedAt } != nil
+        case .moveMeeting: return Self.meetings(model) != meetingsBefore
         case .create: return model.eventEditor != nil || model.draft != nil
         case .openAssistant: return model.assistantOpen
         case .askAssistant: return model.assistant.dialogs.contains { $0.entries.contains { $0.role == .user } }
@@ -206,6 +239,31 @@ final class TourState: ObservableObject {
 
 // MARK: - Окно
 
+/// В учебном окне эти сочетания относятся только к примеру в карточке.
+private final class TutorialWindow: NSWindow {
+    weak var tour: TourState?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard let tour, let example = tour.step.example, let model = TourWindow.keyModel,
+              attachedSheet == nil, (firstResponder as? NSTextView)?.hasMarkedText() != true
+        else { return super.performKeyEquivalent(with: event) }
+        let flags = KeyCombo.Modifiers(event.modifierFlags)
+        let shortcut = CaptureSources.current?.shortcut ?? .standard
+        if (example == .search && flags == .command && event.keyCode == kVK_ANSI_O)
+            || (example == .capture && flags == shortcut.modifiers && event.keyCode == shortcut.code) {
+            if !event.isARepeat { tour.tryExample(model: model) }
+            return true
+        }
+        if flags == .command, let key = event.charactersIgnoringModifiers, let digit = Int(key),
+           (1...CaptureKind.allCases.count).contains(digit) {
+            if tour.preview == nil { tour.tryExample(model: model) }
+            tour.preview?.kind = CaptureKind.allCases[digit - 1]
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
 /// Окно обучения — настоящее главное окно на тестовых данных, поверх —
 /// затемнение с «окошком» над нужной частью и карточка с пояснением.
 ///
@@ -216,7 +274,7 @@ final class TourState: ObservableObject {
 @MainActor
 enum TourWindow {
     static let shownKey = "tourShown"
-    private static var window: NSWindow?
+    private static var window: TutorialWindow?
     private static var model: AppModel?
     private static var closeObserver: NSObjectProtocol?
     private static var connectAfter = false
@@ -245,6 +303,14 @@ enum TourWindow {
         return (window, model)
     }
 
+    /// При глобальной регистрации нажатие приходит через Carbon мимо окна.
+    static func tryCaptureExample() -> Bool {
+        guard NSApp.isActive, let window, window.isKeyWindow, window.attachedSheet == nil,
+              let tour = window.tour, tour.step.example == .capture, let model else { return false }
+        tour.tryExample(model: model)
+        return true
+    }
+
     static func show(main: AppModel, step: Int = 0) {
         if let window {
             window.makeKeyAndOrderFront(nil)
@@ -269,10 +335,11 @@ enum TourWindow {
             connectAfter = connect
             TourWindow.window?.close()
         }
-        let window = NSWindow(
+        let window = TutorialWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1400, height: 860),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
+        window.tour = state
         window.title = String(localized: "Обучение Trudaybook")
         // Как главное окно: без полосы заголовка, панель действий на её месте.
         window.titlebarAppearsTransparent = true
@@ -298,6 +365,11 @@ enum TourWindow {
         }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+    }
+
+    static func logExample() {
+        guard let tour = window?.tour, let kind = tour.preview?.kind else { return }
+        DebugLog.write("проба обучения: \(tour.index) / \(kind)")
     }
 
     private static func closed() {
@@ -487,6 +559,9 @@ private struct TourCard: View {
             }
             Text(step.text)
                 .fixedSize(horizontal: false, vertical: true)
+            if let example = step.example, let sources = CaptureSources.current {
+                TourExample(example: example, tour: tour, sources: sources)
+            }
             if let task = step.taskTitle {
                 let done = tour.isDone(model: model)
                 Tag(text: done ? String(localized: "Получилось!") : task,
@@ -520,5 +595,75 @@ private struct TourCard: View {
         .padding(Space.xxl)
         .background(GlassPanelBackground(cornerRadius: Radius.xl))
         .shadow(color: .black.opacity(0.25), radius: 18, y: 6)
+    }
+}
+
+private struct TourExample: View {
+    let example: TourStep.Example
+    @ObservedObject var tour: TourState
+    @ObservedObject var sources: CaptureSources
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.md) {
+            HStack(spacing: Space.md) {
+                Text(tour.exampleText)
+                    .font(.app(.body, weight: .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(example == .capture ? Fill.accent : .clear)
+                Spacer(minLength: Space.xxs)
+                Button {
+                    tour.tryExample(model: model)
+                } label: {
+                    HStack(spacing: Space.sm) {
+                        Text("Пример")
+                        Text(verbatim: example == .search ? "⌘O" : sources.shortcut.combo.display)
+                    }.fixedSize()
+                }
+                .buttonStyle(.bordered)
+            }
+            if let preview = tour.preview {
+                ForEach(Array(CaptureKind.allCases.enumerated()), id: \.offset) { index, kind in
+                    Button { tour.preview?.kind = kind } label: {
+                        HStack(spacing: Space.md) {
+                            switch kind {
+                            case .reminder: Label("Напоминание", systemImage: "bell")
+                            case .event: Label("Встреча", systemImage: "calendar")
+                            case .mail: Label("Письмо", systemImage: "envelope")
+                            case .note: Label("Заметка", systemImage: "note.text")
+                            }
+                            Spacer()
+                            if kind == preview.kind { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                            Text(verbatim: "⌘\(index + 1)").foregroundStyle(Palette.secondaryText)
+                        }
+                        .padding(.horizontal, Space.md)
+                        .frame(minHeight: ControlMetrics.fieldHeight)
+                        .background(kind == preview.kind ? Fill.accentSoft : Fill.faint, in: RoundedRectangle(cornerRadius: Radius.md))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(kind == preview.kind ? .isSelected : [])
+                }
+                HStack {
+                    Text(verbatim: preview.kind == .note ? preview.noteBody : preview.title)
+                    Spacer()
+                    if preview.kind == .reminder || preview.kind == .event, let date = preview.dates.first {
+                        Label(Format.shortDayTitle(date.start), systemImage: "calendar")
+                            .foregroundStyle(Palette.secondaryText)
+                    }
+                }
+                .font(.app(.body, weight: .medium))
+            }
+            Group {
+                if example == .search {
+                    Text("В примере ничего не сохраняется. В поиске ⌘4 сразу создаёт заметку, а ⌘1…⌘3 открывают форму для проверки.")
+                } else {
+                    Text("Для захвата из других программ включите чтение выделения в «Настройки → Захват текста» и дайте разрешение macOS.")
+                }
+            }
+            .font(.app(.label))
+            .foregroundStyle(Palette.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

@@ -41,4 +41,79 @@ struct MarkdownNoteStoreTests {
         #expect(throws: (any Error).self) { try store.write("", key: "file:link/outside.md") }
         #expect(try store.entries(in: "").folders.isEmpty)
     }
+
+    @Test func dailyAndFreeRootsForSearch() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = MarkdownNoteStore(root: directory)
+        let nested = try store.directory("Работа")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        let day = "2026-09-23"
+        let week = store.fileKey(for: "2026-W39.md")
+        let child = store.fileKey(for: "Работа/\(day).md")
+        try store.write("# На сегодня", key: day)
+        try store.write("# Встреча", key: child)
+        try store.write("# Неделя", key: week)
+        let shared = try store.tree(excluding: store.root)
+        #expect(shared.notes.map(\.key).sorted() == [day, child, week].sorted())
+        #expect(shared.notes.first { $0.key == day }?.text == "# На сегодня")
+        let separate = try store.tree(excluding: nested)
+        #expect(separate.notes.map(\.key).sorted() == [store.fileKey(for: day + ".md"), week].sorted())
+        #expect(try MarkdownNoteStore(root: nested).entries(in: "").notes.first?.key == day)
+    }
+
+    @Test("Захват сохраняет тело без преобразования, имя безопасно, существующий файл остаётся на месте")
+    func captureNote() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = "Проект"
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent(folder), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = MarkdownNoteStore(root: directory)
+        let day = "2026-09-23"
+        let body = "    let x = 1\r\n\r\n# Идеи\n- [ ] Сверить смету завтра\nanna@example.com  "
+        func create(in target: String = "Проект", title: String = "../Идеи", template: String = "") throws -> String {
+            try store.createFreeNote(in: target, title: title, body: body, template: template, date: day, dailyRoot: store.root)
+        }
+        let original = try create()
+        let duplicate = try create(template: "# {{title}}\n{{date}}")
+        #expect(original == "file:Проект/Идеи.md")
+        #expect(duplicate == "file:Проект/Идеи (2).md")
+        let note = try #require(try store.read(original))
+        #expect(note.text.utf8.elementsEqual(body.utf8))
+        #expect(try store.read(duplicate)?.text == "# Идеи\n2026-09-23\n\n" + body)
+        #expect(try create(in: "", title: day) == "file:2026-09-23 (2).md")
+        #expect(try store.read(day) == nil)
+        #expect(throws: CocoaError.self) { try create(in: "..") }
+        #expect(throws: CocoaError.self) { try create(title: "./..") }
+    }
+
+    @Test func quickNoteKeepsInputAndDoesNotOverwrite() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = MarkdownNoteStore(root: directory)
+        let day = "2026-09-23"
+        func create(_ text: String, template: String = "") throws -> String {
+            try store.createFreeNote(in: "", from: text, template: template, date: day,
+                                     fallbackTitle: "Новая заметка", dailyRoot: store.root)
+        }
+        let original = try create("Купить хлеб завтра")
+        let duplicate = try create("Купить хлеб завтра\nБородинский", template: "# {{title}}\n\n{{date}}")
+        #expect(original == "file:Купить хлеб завтра.md")
+        #expect(duplicate == "file:Купить хлеб завтра (2).md")
+        #expect(try store.read(original)?.text == "# Купить хлеб завтра\n")
+        #expect(try store.read(duplicate)?.text == "# Купить хлеб завтра\n\n2026-09-23\n\nБородинский\n")
+        let dateOnly = try create(day)
+        #expect(dateOnly != store.fileKey(for: day + ".md"))
+        #expect(try store.read(day) == nil)
+        let long = "../Встреча в 12:00 / " + String(repeating: "слово ", count: 40) + "конец"
+        let longKey = try create(long, template: "---\ntags: [проект]\n---")
+        #expect(!longKey.contains("/"))
+        #expect(try store.read(longKey)?.text == "---\ntags: [проект]\n---\n\n# " + long + "\n")
+        let blank = try create("")
+        #expect(try store.read(blank)?.text == "")
+        let fromTemplate = try create("", template: "# {{title}}")
+        #expect(try store.read(fromTemplate)?.text == "# Новая заметка\n")
+    }
 }

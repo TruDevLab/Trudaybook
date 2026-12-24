@@ -17,12 +17,17 @@ enum AttachmentFiles {
     /// Окно выбора файлов.
     @MainActor
     static func choose() -> [MailBody.Attachment] {
+        chooseURLs().compactMap(load)
+    }
+
+    @MainActor
+    static func chooseURLs() -> [URL] {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.prompt = String(localized: "Прикрепить")
         guard panel.runModal() == .OK else { return [] }
-        return panel.urls.compactMap(load)
+        return panel.urls
     }
 
     /// Файлы, брошенные мышью.

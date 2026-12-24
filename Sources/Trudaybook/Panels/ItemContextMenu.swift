@@ -59,7 +59,8 @@ struct ItemContextMenu: View {
             Label("Назначить встречу…", systemImage: "calendar.badge.plus")
         }
         Divider()
-        action(.archive)
+        action(.archive, model.showsMailConversations && !model.chatsByPerson
+               ? String(localized: "Цепочку в архив…") : nil)
         action(.reschedule, String(localized: "Отложить…"))
         if model.canPinToday(item) || model.todayPinnedDates[item.id] != nil {
             Button { model.toggleTodayPin(item) } label: {
@@ -158,10 +159,10 @@ struct ItemContextMenu: View {
 
     /// Действие с тем же правилом доступности, что у кнопок панели.
     private func action(_ action: ItemAction, _ title: String? = nil) -> some View {
-        Button { model.perform(action, on: item.id) } label: {
+        Button { model.performListAction(action, on: item.id) } label: {
             Label(title ?? action.title, systemImage: action.symbol)
         }
-        .disabled(!model.availability(of: action, for: item).isEnabled)
+        .disabled(!model.listAvailability(of: action, for: item).isEnabled)
     }
 
     @ViewBuilder

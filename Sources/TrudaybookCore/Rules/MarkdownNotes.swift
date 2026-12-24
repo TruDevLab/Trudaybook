@@ -20,6 +20,17 @@ public enum MarkdownNotes {
         return (metadata, lines.dropFirst(end + 1).joined(separator: "\n"))
     }
 
+    /// В списке заметок и в быстром поиске видны первые строки самой
+    /// записи. Даже длинная служебная шапка не должна попасть в превью.
+    public static func snippet(_ text: String) -> String {
+        let body = text.drop(while: { $0.isWhitespace && !$0.isNewline }).hasPrefix("---") ? content(text).body : text
+        let lines = String(body.prefix(600)).components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return lines.prefix(2).map {
+            $0.replacingOccurrences(of: #"^#{1,6}\s+|^[-*+]\s+(\[[ xX]\]\s+)?"#, with: "", options: .regularExpression)
+        }.joined(separator: " · ")
+    }
+
     /// Теги в тексте и YAML, без заголовков, URL и блоков кода.
     public static func tags(in text: String) -> Set<String> {
         let parts = content(text)

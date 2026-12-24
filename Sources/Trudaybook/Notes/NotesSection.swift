@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 import TrudaybookCore
 
 @MainActor
@@ -12,9 +11,9 @@ final class NotesSectionModel: ObservableObject {
     @Published var folder = ""
     @Published var expanded: Set<String> = []
     @Published var selectedKey: String?
+    @Published var quickOpenRequest = 0
     @Published var search = ""
     @Published var tag: String?
-    @Published var settingsOpen = false
     @Published private(set) var folders: [String] = []
     @Published private(set) var notes: [StoredNote] = []
     @Published private(set) var listProblem: String?
@@ -62,12 +61,7 @@ final class NotesSectionModel: ObservableObject {
         guard let store else { loading = false; return }
         let scan: @Sendable () throws -> Index = {
             let entries = try requested == .day ? store.entries(in: "") : store.tree(excluding: dailyRoot)
-            let notes = entries.notes.filter { note in
-                if requested == .day { return NoteKeys.isDayKey(note.key) }
-                let relative = String(note.key.dropFirst("file:".count))
-                let url = store.root.appendingPathComponent(relative)
-                return !(url.deletingLastPathComponent().path == dailyRoot?.path && NoteKeys.isDayKey(url.deletingPathExtension().lastPathComponent))
-            }
+            let notes = entries.notes.filter { (requested == .day) == NoteKeys.isDayKey($0.key) }
             let tags = Dictionary(uniqueKeysWithValues: notes.map { ($0.key, MarkdownNotes.tags(in: $0.text)) })
             return Index(folders: entries.folders, notes: notes, tags: tags)
         }
@@ -119,8 +113,8 @@ final class NotesSectionModel: ObservableObject {
         }
     }
 
-    func open(_ key: String, model: AppModel, new: Bool = false) {
-        session.open(key, model: model, automaticTitle: new)
+    func open(_ key: String, model: AppModel, new: Bool = false, atEnd: Bool = false) {
+        session.open(key, model: model, automaticTitle: new, atEnd: atEnd)
         selectedKey = key
         sourceMode = false
         if mode == .free { folder = parent(of: key) }
@@ -134,6 +128,22 @@ final class NotesSectionModel: ObservableObject {
         tag = nil
         reload(model: model)
         if mode == .day { open(model.noteKey(.day, for: model.now), model: model) }
+    }
+
+    /// Общие настройки доступны, даже когда раздел не на экране. Не оставляем
+    /// выделение из старой папки и не создаём сегодняшнюю запись в фоне.
+    func folderChanged(daily: Bool, model: AppModel) {
+        if !daily {
+            expanded = []
+            folder = ""
+        }
+        guard (mode == .day) == daily else { return }
+        session.close(rename: false)
+        selectedKey = nil
+        search = ""
+        searchWasFocused = false
+        tag = nil
+        if daily, model.section == .notes { open(model.noteKey(.day, for: model.now), model: model) }
     }
 
     func newNote(model: AppModel, in target: String? = nil) {
@@ -222,13 +232,15 @@ struct NotesSectionView: View {
         }
         .onDisappear { state.searchWasFocused = searchFocused; session.rememberPosition(); session.finishNaming() }
         .onChange(of: state.selectedKey) { _, key in compactListOpen = key == nil }
+        .onChange(of: state.quickOpenRequest) { _, _ in
+            searchFocused = false
+            compactListOpen = false
+            session.visualEditor.focus()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .noteEdited)) { notification in
             if let key = notification.userInfo?["key"] as? String { state.update(key, model: model) }
         }
         .onChange(of: model.noteRevision) { _, _ in state.reload(model: model); session.reload() }
-        .onChange(of: model.notesFolder) { _, _ in if state.mode == .free { state.expanded = []; state.folder = ""; state.choose(.free, model: model) } }
-        .onChange(of: model.dailyNotesFolder) { _, _ in if state.mode == .day { state.choose(.day, model: model) } else { state.reload(model: model) } }
-        .sheet(isPresented: $state.settingsOpen) { NotePreferencesView().environmentObject(model) }
         .confirmationDialog(String(localized: "Удалить заметку?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { key in
             Button("Удалить", role: .destructive) { delete(key) }
         } message: { _ in Text("Файл заметки будет перемещён в Корзину.") }
@@ -249,7 +261,7 @@ struct NotesSectionView: View {
         if state.mode == .day {
             var rows = matching.sorted { $0.key > $1.key }.compactMap { note -> Row? in
                 guard let date = NoteKeys.parse(note.key, calendar: model.calendar)?.date else { return nil }
-                return Row(key: note.key, title: Format.dayTitle(date), detail: Self.snippet(note.text), folder: false, depth: 0, updated: note.updated)
+                return Row(key: note.key, title: Format.dayTitle(date), detail: MarkdownNotes.snippet(note.text), folder: false, depth: 0, updated: note.updated)
             }
             let today = model.noteKey(.day, for: model.now)
             if !state.isFiltering {
@@ -278,17 +290,11 @@ struct NotesSectionView: View {
             }
             for note in (files[path] ?? []).sorted(by: { $0.key.localizedStandardCompare($1.key) == .orderedAscending }) {
                 let title = (state.fileName(of: note.key) as NSString).deletingPathExtension
-                result.append(Row(key: note.key, title: title, detail: Self.snippet(note.text), folder: false, depth: depth, updated: note.updated))
+                result.append(Row(key: note.key, title: title, detail: MarkdownNotes.snippet(note.text), folder: false, depth: depth, updated: note.updated))
             }
             return result
         }
         return children("", depth: 0)
-    }
-
-    private static func snippet(_ text: String) -> String {
-        let body = MarkdownNotes.content(text).body
-        let lines = body.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        return lines.prefix(2).map { $0.replacingOccurrences(of: #"^#{1,6}\s+|^[-*+]\s+(\[[ xX]\]\s+)?"#, with: "", options: .regularExpression) }.joined(separator: " · ")
     }
 
     private var list: some View {
@@ -299,7 +305,8 @@ struct NotesSectionView: View {
                     Label("Файлы", systemImage: "folder").tag(NotesSectionModel.Mode.free)
                 }.labelsHidden()
                 Spacer(minLength: Space.xxs)
-                BarIconButton(symbol: "gearshape", help: String(localized: "Настройки заметок")) { state.settingsOpen = true }
+                BarIconButton(symbol: "gearshape", help: String(localized: "Настройки заметок")) { SettingsWindow.show(model: model, tab: .notes) }
+                    .disabled(model.options.tour)
                 BarIconButton(symbol: "arrow.clockwise", help: String(localized: "Обновить список заметок")) { state.reload(model: model); session.reload(); model.refreshNoteDays() }
             }
             if state.mode == .free {
@@ -337,9 +344,16 @@ struct NotesSectionView: View {
                 EmptyState(symbol: state.isFiltering ? "magnifyingglass" : "note.text", text: state.isFiltering ? String(localized: "Ничего не нашлось") : String(localized: "Заметок пока нет"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVStack(spacing: Space.xxs) {
-                        ForEach(rows) { row in treeRow(row) }
+                ScrollViewReader { reader in
+                    ScrollView {
+                        LazyVStack(spacing: Space.xxs) {
+                            ForEach(rows) { row in treeRow(row) }
+                        }
+                    }
+                    .task(id: state.loading ? nil : state.quickOpenRequest) {
+                        if state.quickOpenRequest > 0, !state.loading, let key = state.selectedKey {
+                            reader.scrollTo("note:" + key)
+                        }
                     }
                 }
             }
@@ -508,56 +522,5 @@ private struct NoteRow: View {
             .overlay(alignment: .leading) { if selected { Capsule().fill(Color.accentColor).frame(width: 3).padding(.vertical, Space.xs).allowsHitTesting(false) } }
             .contentShape(Rectangle())
         }.buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }.accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-private struct NotePreferencesView: View {
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
-    @ViewState private var daily = true
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.lg) {
-            Text("Настройки заметок").font(.title2.weight(.semibold))
-            folderRow(String(localized: "Папка заметок"), url: model.notesFolder, daily: false)
-            folderRow(String(localized: "Папка ежедневных заметок"), url: model.dailyNotesFolder, daily: true)
-            Toggle("Название заметки с помощью ИИ", isOn: $model.noteAITitles).disabled(!model.aiEnabled)
-            Divider()
-            HStack {
-                Text("Шаблоны заметок").font(.headline)
-                Spacer()
-                Picker("Шаблоны заметок", selection: $daily) {
-                    Text("Ежедневные").tag(true)
-                    Text("Произвольные").tag(false)
-                }.pickerStyle(.segmented).labelsHidden().fixedSize()
-            }
-            Text("Шаблон вставляется при создании. Используйте {{date}} и {{title}}. Пустой шаблон не используется.").font(.callout).foregroundStyle(Palette.secondaryText)
-            TextEditor(text: daily ? $model.noteDailyTemplate : $model.noteFreeTemplate)
-                .font(.system(.body, design: .monospaced)).scrollContentBackground(.hidden)
-                .frame(minHeight: 160).glassFieldSurface(multiline: true)
-            HStack {
-                Button("Загрузить .md") { importTemplate() }
-                Spacer()
-                Button("Готово") { dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
-            }
-        }.padding(Space.section).frame(width: 540)
-    }
-
-    private func folderRow(_ title: String, url: URL?, daily: Bool) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: Space.xxs) {
-                Text(title).font(.callout.weight(.medium))
-                Text(url?.path ?? "").font(.caption).foregroundStyle(Palette.secondaryText).lineLimit(1).truncationMode(.middle).help(url?.path ?? "")
-            }
-            Spacer()
-            Button("Выбрать папку") { model.chooseNotesFolder(daily: daily) }.keyboardFocusRing()
-        }
-    }
-
-    private func importTemplate() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.init(filenameExtension: "md") ?? .plainText]
-        guard panel.runModal() == .OK, let url = panel.url, let content = try? String(contentsOf: url, encoding: .utf8) else { return }
-        if daily { model.noteDailyTemplate = content } else { model.noteFreeTemplate = content }
     }
 }

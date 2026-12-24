@@ -1,8 +1,6 @@
 import Foundation
 
 /// Ссылка на онлайн-встречу с опознанным сервисом.
-///
-/// Перенесено из Trunook (`Calendar/CalendarItem.swift`) без изменений логики.
 public struct MeetingLink: Hashable, Sendable {
     public let url: URL
     public let provider: Provider
@@ -120,35 +118,39 @@ public struct MeetingLink: Hashable, Sendable {
         "telemost.yandex.ru", "telemost.360.yandex.ru", "telemost.yandex.com", "telemost.360.yandex.com",
     ]
 
-    private static func make(from url: URL) -> MeetingLink? {
-        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
-            return nil
-        }
-        let host = url.host?.lowercased() ?? ""
-        let path = url.path.lowercased()
+    /// Из чужого текста предлагаем только защищённые ссылки без логина
+    /// и нестандартного порта, в том числе у корпоративных поддоменов.
+    public static func isTrustedMeetingLink(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443,
+              let host = url.host?.lowercased(), host.utf8.allSatisfy({ $0 < 128 }),
+              !url.path.isEmpty, url.path != "/" else { return false }
+        return knownProvider(for: host) != nil
+    }
 
-        let provider: Provider
+    /// Корпоративный поддомен разрешён, похожая строка внутри постороннего
+    /// домена — нет. Правило относится и к ссылкам в описании из календаря.
+    private static func knownProvider(for host: String) -> Provider? {
+        func under(_ domain: String) -> Bool { host == domain || host.hasSuffix("." + domain) }
         switch true {
-        case host.contains("zoom.us"), host.contains("zoom.com"):
-            provider = .zoom
-        case host.contains("teams.microsoft.com"), host.contains("teams.live.com"):
-            provider = .teams
-        case host.contains("meet.google.com"):
-            provider = .meet
-        case host.contains("telemost.yandex"), host.contains("telemost.360"):
-            provider = .telemost
-        case host.contains("webex.com"):
-            provider = .webex
-        case host.contains("whereby.com"):
-            provider = .whereby
-        default:
-            // Ссылку без узнаваемого хоста считаем встречей, только если она
-            // похожа на приглашение, а не на вложение или карту.
-            guard path.contains("meet") || path.contains("call") || path.contains("conf") else {
-                return nil
-            }
-            provider = .other
+        case under("zoom.us"), under("zoom.com"): return .zoom
+        case under("teams.microsoft.com"), under("teams.live.com"): return .teams
+        case under("meet.google.com"): return .meet
+        case telemostHosts.contains(where: under): return .telemost
+        case under("webex.com"): return .webex
+        case under("whereby.com"): return .whereby
+        default: return nil
         }
-        return MeetingLink(url: url, provider: provider)
+    }
+
+    private static func make(from url: URL) -> MeetingLink? {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+        if let host = url.host?.lowercased(), let provider = knownProvider(for: host) {
+            return MeetingLink(url: url, provider: provider)
+        }
+        // Произвольный адрес, похожий на приглашение, открывается только вручную.
+        let path = url.path.lowercased()
+        guard path.contains("meet") || path.contains("call") || path.contains("conf") else { return nil }
+        return MeetingLink(url: url, provider: .other)
     }
 }

@@ -31,7 +31,7 @@ public enum RescheduleOptions {
         }
     }
 
-    static func later(from now: Date, calendar: Calendar) -> [RescheduleOption] {
+    public static func later(from now: Date, calendar: Calendar) -> [RescheduleOption] {
         var result: [RescheduleOption] = []
         result.append(RescheduleOption(title: String(localized: "Через час"), date: roundUp(now.addingTimeInterval(3600), calendar: calendar)))
 

@@ -22,10 +22,19 @@ enum ShortcutsWindow {
         let rows: [Row]
     }
 
-    static func show() {
+    static func refresh() {
+        if current != nil { current?.contentViewController = content() }
+    }
+
+    private static func content() -> NSViewController {
         let hosting = NSHostingController(rootView: ShortcutsView(sections: menuSections() + extraSections).glassControls())
         // Размер окна — свой, а не наименьший у SwiftUI: иначе названия переносятся.
         hosting.sizingOptions = []
+        return hosting
+    }
+
+    static func show() {
+        let hosting = content()
         if let window {
             window.contentViewController = hosting
             window.makeKeyAndOrderFront(nil)
@@ -62,7 +71,8 @@ enum ShortcutsWindow {
         menu.items.flatMap { item -> [NSMenuItem] in
             if let submenu = item.submenu { return items(in: submenu) }
             guard !item.isSeparatorItem, !item.isAlternate, !item.isHidden,
-                  !item.keyEquivalentModifierMask.contains(.function), item.keyEquivalent != " " else { return [] }
+                  !item.keyEquivalentModifierMask.contains(.function),
+                  item.keyEquivalent != " " || item === CaptureSources.current?.menuItem else { return [] }
             return [item]
         }
     }
@@ -70,6 +80,18 @@ enum ShortcutsWindow {
     /// Клавиши без пункта в меню — где они работают.
     static var extraSections: [Section] {
         [
+            Section(title: String(localized: "Найти или создать…"), rows: [
+                Row(keys: "↑ ↓", title: String(localized: "Выбрать результат или действие")),
+                Row(keys: "Tab", title: String(localized: "Перейти от результатов к созданию и обратно")),
+                Row(keys: "⌘1…⌘4", title: String(localized: "Напоминание, встреча, письмо или заметка")),
+                Row(keys: "↩", title: String(localized: "Открыть выбранное")),
+                Row(keys: "Esc", title: String(localized: "Закрыть")),
+            ]),
+            Section(title: String(localized: "Захват текста"), rows: [
+                Row(keys: "⌘1…⌘4", title: String(localized: "Напоминание, встреча, письмо или заметка")),
+                Row(keys: "⌘↩", title: String(localized: "Разобрать текст")),
+                Row(keys: "Esc", title: String(localized: "Закрыть")),
+            ]),
             Section(title: String(localized: "Список и таймлайн"), rows: [
                 Row(keys: "↑ ↓", title: String(localized: "Соседнее письмо или событие")),
                 Row(keys: "⇧↑ ⇧↓", title: String(localized: "Выделить несколько")),

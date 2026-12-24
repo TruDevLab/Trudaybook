@@ -40,11 +40,115 @@ struct ItemRow: View {
 
     var body: some View {
         let status = model.status(of: item)
-        let selected = model.isSelected(item.id)
+        let conversation = fixedMailHeight && model.showsMailConversations ? thread : nil
+        let latest = conversation?.head ?? item
+        let selected = model.isSelected(item.id) || (model.multiSelection.isEmpty && conversation?.items.contains { $0.id == model.selectedID } == true)
         // Родитель показывает непрочитанное во всём диалоге, конверт — состояние самого письма.
         let unread = item.kind == .mail && (!model.isRead(item) || thread.map(model.hasUnread) == true)
         let priority = model.priority(of: item)
 
+        Group {
+            if let conversation {
+                conversationRow(conversation, unread: unread, status: status, priority: priority)
+            } else {
+                letterRow(unread: unread, status: status, priority: priority)
+            }
+        }
+        .padding(.horizontal, Space.md)
+        .padding(.leading, isMember ? 22 : 0)
+        .padding(.vertical, density.inset)
+        .frame(height: fixedMailHeight && item.kind == .mail ? density.rowHeight(member: isMember, extra: interfaceSize.extra) : nil, alignment: .center)
+        .background(RoundedRectangle(cornerRadius: Radius.sm).fill(unread ? Fill.accentFaint : .clear))
+        .overlay(alignment: .leading) {
+            if selected {
+                Capsule().fill(Color.accentColor).frame(width: 3).padding(.vertical, Space.xs)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 430 } action: { wideRow = $0 }
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            model.selectedID = item.id
+            if model.isDraft(item) {
+                model.continueDraft(item)
+            } else if item.kind == .mail {
+                LetterWindow.show(item, model: model)
+            } else {
+                model.show(day: model.effectiveTime(of: item))
+            }
+            onSelect?()
+        }
+        .onTapGesture {
+            let flags = NSEvent.modifierFlags
+            model.click(item, extend: flags.contains(.shift), toggle: flags.contains(.command))
+            onSelect?()
+        }
+        .actsAsRow(String(localized: "Выбрать")) {
+            model.click(item, extend: false, toggle: false)
+            onSelect?()
+        }
+        .modifier(ListDragSource(item: item))
+        // Строка живёт в таблице AppKit — ей нужно своё разрешение на
+        // нажатие, которое заодно активирует окно (см. главное окно).
+        .allowsWindowActivationEvents(true)
+        .contextMenu { ItemContextMenu(item: item) }
+        .task(id: latest.id) {
+            preview = latest.mail?.snippet ?? ""
+            if latest.kind == .mail, preview.isEmpty {
+                let loaded = await model.listPreview(of: latest.id)
+                if !Task.isCancelled { preview = loaded }
+            }
+        }
+    }
+
+    private func conversationRow(_ conversation: MailThread, unread: Bool, status: ItemStatus, priority: Priority) -> some View {
+        let last = conversation.head
+        let name = model.correspondent(of: model.chatsByPerson ? item : last)
+        let size = density.textSize + interfaceSize.extra
+        return HStack(spacing: Space.lg) {
+            Button { model.toggleRead(item) } label: {
+                Avatar(name: name, size: ControlMetrics.primaryAction)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: model.isRead(item) ? "envelope.open.fill" : "envelope.fill")
+                            .font(.app(.tiny, weight: .medium))
+                            .foregroundStyle(model.isRead(item) ? Palette.secondaryText : Color.accentColor)
+                            .padding(Space.xxs)
+                            .background(.background, in: Circle())
+                    }
+            }
+            .buttonStyle(.plain)
+            .labelHelp(model.isRead(item) ? String(localized: "Пометить непрочитанным") : String(localized: "Пометить прочитанным"))
+            VStack(alignment: .leading, spacing: Space.hairline) {
+                HStack(spacing: Space.xs) {
+                    Text(name).font(.system(size: size, weight: .semibold)).lineLimit(1)
+                    Spacer(minLength: Space.xs)
+                    Text(Format.relative(last.time, now: model.now))
+                        .font(.system(size: density.metaSize + interfaceSize.extra))
+                        .foregroundStyle(Palette.secondaryText).fixedSize()
+                }
+                HStack(spacing: Space.xs) {
+                    Text((model.chatsByPerson ? last : item).conversationSubject)
+                        .fontWeight(unread ? .semibold : .regular).lineLimit(1)
+                    Spacer(minLength: 0)
+                    rowMarks(status: status, priority: priority, compact: true)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                    if let info = last.mail, model.isMine(info.from) {
+                        Image(systemName: "arrow.turn.up.right").font(.app(.small)).labelHelp(String(localized: "Вы"))
+                    }
+                    if last.mail?.hasAttachments == true {
+                        Image(systemName: "paperclip").font(.app(.small)).labelHelp(String(localized: "Вложения"))
+                    }
+                    Text(preview.isEmpty && last.mail?.hasAttachments == true ? String(localized: "Вложения") : preview)
+                        .lineLimit(2, reservesSpace: true)
+                }
+                .foregroundStyle(Palette.secondaryText)
+            }
+            .font(.system(size: size))
+        }
+    }
+
+    private func letterRow(unread: Bool, status: ItemStatus, priority: Priority) -> some View {
         HStack(spacing: Space.md) {
             if let thread {
                 // Стрелка раскрытия диалога — отдельная кнопка: сама строка
@@ -120,58 +224,10 @@ struct ItemRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, Space.md)
-        .padding(.leading, isMember ? 22 : 0)
-        .padding(.vertical, density.inset)
-        .frame(height: fixedMailHeight && item.kind == .mail ? density.rowHeight(member: isMember, extra: interfaceSize.extra) : nil, alignment: .center)
-        .background(RoundedRectangle(cornerRadius: Radius.sm).fill(unread ? Fill.accentFaint : .clear))
-        // Выбранное — полосой сбоку, фон показывает прочитанность.
-        .overlay(alignment: .leading) {
-            if selected {
-                Capsule().fill(Color.accentColor).frame(width: 3).padding(.vertical, Space.xs)
-                    .allowsHitTesting(false)
-            }
-        }
-        .onGeometryChange(for: Bool.self) { $0.size.width >= 430 } action: { wideRow = $0 }
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            // Двойное нажатие: письмо — в отдельное окно, встреча и
-            // напоминание — к их дню на таймлайне.
-            model.selectedID = item.id
-            if model.isDraft(item) {
-                model.continueDraft(item)
-            } else if item.kind == .mail {
-                LetterWindow.show(item, model: model)
-            } else {
-                model.show(day: model.effectiveTime(of: item))
-            }
-            onSelect?()
-        }
-        .onTapGesture {
-            let flags = NSEvent.modifierFlags
-            model.click(item, extend: flags.contains(.shift), toggle: flags.contains(.command))
-            onSelect?()
-        }
-        .actsAsRow(String(localized: "Выбрать")) {
-            model.click(item, extend: false, toggle: false)
-            onSelect?()
-        }
-        .modifier(ListDragSource(item: item))
-        // Строка живёт в таблице AppKit — ей нужно своё разрешение на
-        // нажатие, которое заодно активирует окно (см. главное окно).
-        .allowsWindowActivationEvents(true)
-        .contextMenu { ItemContextMenu(item: item) }
-        .task(id: item.id) {
-            preview = item.mail?.snippet ?? ""
-            if item.kind == .mail, preview.isEmpty {
-                let loaded = await model.listPreview(of: item.id)
-                if !Task.isCancelled { preview = loaded }
-            }
-        }
     }
 
     @ViewBuilder private func rowMarks(status: ItemStatus, priority: Priority, compact: Bool) -> some View {
-        if let thread {
+        if let thread, thread.count > 1 {
             Tag(text: "\(thread.count)", tint: Palette.warning, style: model.hasUnread(thread) ? .badge : .neutral, size: .compact)
                 .help("Писем в диалоге: \(thread.count)")
         }
@@ -353,11 +409,30 @@ struct MailListPanel: View {
                 Spacer(minLength: 8)
                 if model.relatedTarget == nil { controls }
             }
+            if model.showsMailConversations {
+                ViewThatFits(in: .horizontal) {
+                    groupingPicker.labelStyle(.titleAndIcon)
+                    groupingPicker.labelStyle(.titleOnly)
+                }
+            }
             listBody
         }
         .padding(Space.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Panel())
+    }
+
+    private var groupingPicker: some View {
+        CapsulePicker("Группировка переписок", selection: $model.groupMailByPerson, values: [false, true]) { byPerson in
+            if byPerson {
+                Label("По собеседникам", systemImage: "person")
+                    .help("Собрать письма одного собеседника в один чат независимо от темы")
+            } else {
+                Label("По темам", systemImage: "bubble.left.and.bubble.right")
+                    .help("Показывать каждую цепочку писем отдельно")
+            }
+        }
+        .fixedSize()
     }
 
     /// Название открытой папки — над списком без вкладок.
@@ -499,7 +574,8 @@ struct MailListPanel: View {
                     if let sections = model.listSections {
                         ForEach(sections, id: \.section) { group in
                             let collapsed = model.collapsedSections.contains(group.section.key)
-                            SectionHeader(title: title(of: group.section), count: group.threads.reduce(0) { $0 + $1.count },
+                            SectionHeader(title: title(of: group.section),
+                                          count: model.showsMailConversations ? group.threads.count : group.threads.reduce(0) { $0 + $1.count },
                                           collapsed: collapsed) { model.toggleSection(group.section) }
                                 .plainListRow()
                             if !collapsed {
@@ -527,6 +603,11 @@ struct MailListPanel: View {
                 .onChange(of: model.selectedID) { _, id in
                     guard let id, model.shouldScrollToSelection(id), items.contains(where: { $0.id == id }) else { return }
                     withAnimation(Motion.quick) { proxy.scrollTo(id) }
+                }
+                .onChange(of: model.mailGrouping) { _, _ in
+                    guard let id = model.revealMailRowAfterViewChange() else { return }
+                    // Свёрнутая ветка попадёт в List на следующем проходе.
+                    DispatchQueue.main.async { proxy.scrollTo(id) }
                 }
             }
         }

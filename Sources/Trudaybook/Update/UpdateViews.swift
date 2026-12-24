@@ -9,7 +9,7 @@ struct UpdateSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xxl) {
-            SettingsCard(title: String(localized: "Обновления"), icon: "arrow.down.circle") {
+            SettingsCard(title: String(localized: "Версия и проверка обновлений"), icon: "arrow.down.circle") {
                 Toggle("Проверять обновления", isOn: Binding(
                     get: { updates.isEnabled },
                     set: { updates.isEnabled = $0 }

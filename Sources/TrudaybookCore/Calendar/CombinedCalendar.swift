@@ -70,8 +70,7 @@ public final class CombinedCalendar: CalendarProvider {
     }
 
     public func create(_ draft: EventDraft) async throws {
-        let target = draft.calendarID.flatMap { id in sources.first { $0.owns(calendarID: id) } } ?? sources.first
-        guard let target else { throw CalendarError.notAllowed(String(localized: "Нет календаря для новой встречи")) }
+        let target = try destination(draft.calendarID, kind: .events)
         try await target.create(draft)
     }
 
@@ -105,9 +104,25 @@ public final class CombinedCalendar: CalendarProvider {
     }
 
     public func createReminder(_ draft: ReminderDraft) async throws {
-        let target = draft.listID.flatMap { id in sources.first { $0.owns(calendarID: id) } } ?? sources.first
-        guard let target else { throw CalendarError.notAllowed(String(localized: "Нет списка напоминаний")) }
+        let target = try destination(draft.listID, kind: .reminders)
         try await target.createReminder(draft)
+    }
+
+    /// Ящик могли отключить, пока человек правил черновик. Явный выбор
+    /// нельзя подменять первым источником, даже если он доступен для записи.
+    private func destination(_ id: String?, kind: CalendarSourceInfo.Kind) throws -> CalendarProvider {
+        guard let id else {
+            guard let first = sources.first else {
+                throw CalendarError.notAllowed(kind == .events
+                    ? String(localized: "Нет календаря для новой встречи")
+                    : String(localized: "Нет списка напоминаний"))
+            }
+            return first
+        }
+        guard let source = sources.first(where: { $0.owns(calendarID: id) }),
+              source.calendars().contains(where: { $0.id == id && $0.kind == kind && $0.isWritable })
+        else { throw CalendarError.unavailableDestination(kind) }
+        return source
     }
 
     public func owns(itemID: String) -> Bool {

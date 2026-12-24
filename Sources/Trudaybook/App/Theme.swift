@@ -297,6 +297,7 @@ struct CollapsibleSettingsCard<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Space.xl)
         .background(GlassPanelBackground(cornerRadius: Radius.md))
+        .id(title)
     }
 }
 

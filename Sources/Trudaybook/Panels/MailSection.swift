@@ -23,6 +23,14 @@ struct MailSectionView: View {
 
     var body: some View {
         SectionPage(.mail) {
+            if !model.isShowingDrafts {
+                ViewThatFits(in: .horizontal) {
+                    viewPicker.labelStyle(.titleAndIcon)
+                    viewPicker.labelStyle(.titleOnly)
+                    viewPicker.labelStyle(.iconOnly)
+                }
+                .tourSpot(.mailView)
+            }
             Button { model.showSavedFilters() } label: { Label("Фильтры", systemImage: "line.3.horizontal.decrease") }
                 .disabled(model.draft != nil)
             MailStatus()
@@ -87,6 +95,24 @@ struct MailSectionView: View {
                 }
             }
         }
+        .sheet(item: $model.chatArchiveRequest, onDismiss: { model.chatArchivePreview = nil }) { request in
+            ChatArchiveSheet(request: request).environmentObject(model)
+        }
+        .task(id: model.sentRequest) { await model.loadConversationSent() }
+        .task(id: model.chatHistoryRequest) { await model.loadChatHistory() }
+    }
+
+    private var viewPicker: some View {
+        CapsulePicker("Вид почты", selection: $model.mailMessenger, values: [false, true], glass: true) { messenger in
+            if messenger {
+                Label("Мессенджер", systemImage: "bubble.left.and.bubble.right")
+                    .labelHelp(String(localized: "Мессенджер"))
+            } else {
+                Label("Почта", systemImage: "envelope")
+                    .labelHelp(String(localized: "Почта"))
+            }
+        }
+        .fixedSize()
     }
 
     @ViewBuilder private var letter: some View {
@@ -95,7 +121,8 @@ struct MailSectionView: View {
                 .frame(maxHeight: .infinity, alignment: .top)
                 .clipShape(RoundedRectangle(cornerRadius: Panel.radius, style: .continuous))
         } else {
-            EmptyState(symbol: "envelope.open", text: String(localized: "Выберите письмо"), large: true)
+            EmptyState(symbol: model.showsMailConversations ? "bubble.left.and.bubble.right" : "envelope.open",
+                       text: model.showsMailConversations ? String(localized: "Выберите переписку") : String(localized: "Выберите письмо"), large: true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Panel())
         }
@@ -114,7 +141,7 @@ struct MailSectionView: View {
 
 /// Папки всех ящиков деревом: «Входящие / Спам» — под «Входящими». Ящиков
 /// несколько — сначала общие папки, затем каждого ящика под его адресом.
-private struct MailFolderTree: View {
+struct MailFolderTree: View {
     @EnvironmentObject private var model: AppModel
     let onHide: () -> Void
     var onSelect: () -> Void = {}

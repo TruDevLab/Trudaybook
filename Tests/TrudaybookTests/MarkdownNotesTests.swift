@@ -51,6 +51,11 @@ struct MarkdownNotesTests {
         #expect(MarkdownNotes.template("# {{title}} · {{date}}", date: "2026-12-22", title: "План") == "# План · 2026-12-22")
     }
 
+    @Test func snippetSkipsLongMetadata() {
+        let header = "---\ndescription: " + String(repeating: "a", count: 700) + "\n---\n"
+        #expect(MarkdownNotes.snippet(header + "# План\n\n- [ ] Согласовать сроки\n#тег") == "План · Согласовать сроки")
+    }
+
     @Test func imageResolutionAndUniqueNames() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

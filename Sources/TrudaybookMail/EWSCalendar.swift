@@ -308,6 +308,12 @@ public final class ExchangeCalendar: CalendarProvider {
     public private(set) var lastProblem: String?
     private let account: MailAccount
     public let calendarID: String
+    // Введённую строку не передаём Exchange. Для поиска достаточно встреч,
+    // которые уже читали для месяца, таймлайна и ближайших дней.
+    private var loaded: [String: TimelineItem] = [:]
+    public var localSearchItems: [TimelineItem] {
+        hiddenCalendarIDs.contains(calendarID) ? [] : Array(loaded.values)
+    }
 
     public init(account: MailAccount, password: @escaping @Sendable () -> String?,
                 log: @escaping @Sendable (String) -> Void = { _ in }) {
@@ -335,7 +341,10 @@ public final class ExchangeCalendar: CalendarProvider {
             lastProblem = nil
             // Отменённые не прячем: Exchange держит их в календаре, пока их
             // не уберут, — на таймлайне они зачёркнуты, убираются кнопкой.
-            return items.compactMap(item)
+            let fresh = items.compactMap(item)
+            for (id, value) in loaded where value.overlaps(from: from, to: to) { loaded[id] = nil }
+            for value in fresh { loaded[value.id] = value }
+            return fresh
         } catch {
             lastProblem = MailAccounts.describe(error)
             return []

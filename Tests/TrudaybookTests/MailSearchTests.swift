@@ -7,9 +7,10 @@ private let ivan = Person(name: "Иван Петров", address: "ivan@x.ru")
 private let me = Person(name: "Я", address: "me@x.ru")
 
 private func letter(_ id: String, _ title: String, from: Person = anna, to: [Person] = [me], cc: [Person] = [],
-                    messageID: String? = nil, references: [String] = [], inReplyTo: String? = nil, at seconds: TimeInterval = 0) -> TimelineItem {
+                    messageID: String? = nil, references: [String] = [], inReplyTo: String? = nil,
+                    account: String = "a", at seconds: TimeInterval = 0) -> TimelineItem {
     TimelineItem(id: id, title: title, time: Date(timeIntervalSince1970: seconds),
-                 detail: .mail(MailInfo(accountID: "a", from: from, to: to, cc: cc,
+                 detail: .mail(MailInfo(accountID: account, from: from, to: to, cc: cc,
                                         messageID: messageID, references: references, inReplyTo: inReplyTo)))
 }
 
@@ -97,6 +98,85 @@ struct ThreadGroupingTests {
     @Test func subjectPrefixesAreStripped() {
         #expect(ThreadGrouping.baseSubject("RE: Fwd: Ответ: Отчёт ") == "отчет")
         #expect(ThreadGrouping.baseSubject("Re[2]: Отчёт") == "отчет")
+    }
+}
+
+@Suite("Переписка в мессенджере")
+struct ConversationTests {
+    private func conversations(_ items: [TimelineItem]) -> [MailThread] {
+        ThreadGrouping.conversations(items, time: \.time)
+    }
+
+    @Test func historyDoesNotReplaceTheSearchHitOrCreateExtraRows() throws {
+        let hit = letter("1", "Договор", messageID: "start@x", at: 100)
+        let copy = letter("2", "Договор", messageID: "<START@x>", at: 101)
+        let answer = letter("3", "Re: Договор", from: me, to: [anna], inReplyTo: "start@x", at: 200)
+        let another = letter("4", "Другая тема", at: 300)
+        let index = MailConversations(matches: [hit], context: [hit, copy, answer, another], byPriority: false)
+        #expect(index.threads.count == 1)
+        let thread = try #require(index.threads.first)
+        #expect(thread.items.map(\.id) == ["3", "1"])
+        #expect(index.target(of: thread)?.id == "1")
+    }
+
+    @Test func latestActivityAndPriority() {
+        let urgent = letter("1", "Договор", messageID: "a@x", at: 200)
+        let other = letter("2", "Отчёт", messageID: "a@x", account: "b", at: 100)
+        let response = letter("3", "Re: Отчёт", inReplyTo: "a@x", account: "b", at: 300)
+        let recent = MailConversations(matches: [urgent, other], context: [response], byPriority: false)
+        #expect(recent.threads.compactMap { recent.target(of: $0)?.id } == ["2", "1"])
+        let priority = MailConversations(matches: [urgent, other], context: [response], byPriority: true)
+        #expect(priority.threads.compactMap { priority.target(of: $0)?.id } == ["1", "2"])
+    }
+
+    @Test func continuingOwnMessageKeepsThreadAndExcludesMe() throws {
+        let sent = letter("1", "Договор", from: me, to: [me, anna], cc: [ivan], messageID: "a@x")
+        let reply = try #require(ReplyBuilder.reply(to: sent, body: nil, all: false, ownAddresses: ["me@x.ru"], continuingSent: true))
+        #expect(reply.to == [anna] && reply.cc.isEmpty)
+        #expect(reply.inReplyTo == "a@x")
+        let all = try #require(ReplyBuilder.reply(to: sent, body: nil, all: true, ownAddresses: ["me@x.ru"], continuingSent: true))
+        #expect(all.to == [anna] && all.cc == [ivan])
+    }
+
+    @Test func sameMessageAndSubjectInTwoAccountsStaySeparate() {
+        let a = letter("1", "Договор", messageID: "a@x")
+        let b = letter("2", "Договор", messageID: "a@x", account: "b")
+        let replyA = letter("3", "Re: Договор", inReplyTo: "a@x", at: 100)
+        let replyB = letter("4", "Re: Договор", inReplyTo: "a@x", account: "b", at: 200)
+        let threads = conversations([a, b, replyB, replyA])
+        #expect(threads.map { $0.items.map(\.id) } == [["3", "1"], ["4", "2"]])
+        #expect(Set(threads.map(\.key)).count == 2)
+    }
+
+    @Test func headersLinkDifferentParticipantsAndSubjectsAcrossGaps() {
+        let original = letter("1", "Договор", messageID: "start@x", at: 100)
+        let answer = letter("2", "Другая тема", from: me, to: [anna], messageID: "answer@x", inReplyTo: "<START@x>", at: 200)
+        let later = letter("3", "Итоги", from: ivan, references: ["answer@x", "missing@x"], at: 300)
+        let independent = letter("4", "Отпуск", at: 400)
+        let threads = conversations([original, independent, later, answer])
+        #expect(threads.map { $0.items.map(\.id) } == [["3", "2", "1"], ["4"]])
+    }
+
+    @Test func fallbackMatchesOnlyTheSameAddressesInEitherDirection() {
+        let original = letter("1", "Отчёт", cc: [ivan])
+        let answer = letter("2", "Отв: Отчет", from: me, to: [ivan, Person(name: nil, address: " ANNA@X.RU ")], at: 100)
+        let unrelated = letter("3", "Re: Отчёт", from: ivan)
+        let unknown = Person(name: anna.name, address: nil)
+        let noAddress = letter("4", "Re: Отчёт", from: unknown)
+        let another = letter("5", "Re: Отчёт", from: unknown)
+        let threads = conversations([original, answer, unrelated, noAddress, another])
+        #expect(threads.map { $0.items.map(\.id) } == [["2", "1"], ["3"], ["4"], ["5"]])
+    }
+
+    @Test func ambiguousReplyDoesNotMergeIndependentThreads() {
+        let a = letter("1", "Статус", messageID: "a@x")
+        let b = letter("2", "Статус", messageID: "b@x")
+        let answerA = letter("3", "Re: Статус", references: ["a@x"], at: 100)
+        let answerB = letter("4", "Re: Статус", inReplyTo: "b@x", at: 200)
+        let ambiguous = letter("5", "Re: Статус", at: 300)
+        #expect(conversations([a, b]).count == 2)
+        let threads = conversations([a, b, answerA, answerB, ambiguous])
+        #expect(threads.map { $0.items.map(\.id) } == [["3", "1"], ["4", "2"], ["5"]])
     }
 }
 

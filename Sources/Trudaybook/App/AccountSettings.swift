@@ -9,15 +9,18 @@ import TrudaybookMail
 @MainActor
 enum SettingsWindow {
     enum Tab: String, CaseIterable, Identifiable {
-        case mail, autoReply, calendars, notifications, phone, ai, mcp, trunook, appearance, updates
+        case general, capture, appearance, updates, mail, autoReply, notifications, calendars, notes, phone, ai, mcp, trunook
         var id: String { rawValue }
 
         var title: String {
             switch self {
+            case .general: String(localized: "Основные")
+            case .notes: String(localized: "Заметки")
             case .mail: String(localized: "Почта")
             case .autoReply: String(localized: "Автоответ")
             case .calendars: String(localized: "Календари")
             case .notifications: String(localized: "Уведомления")
+            case .capture: String(localized: "Захват текста")
             case .phone: String(localized: "Телефон")
             case .ai: String(localized: "ИИ")
             case .mcp: String(localized: "Интеграции MCP")
@@ -29,10 +32,13 @@ enum SettingsWindow {
 
         var icon: String {
             switch self {
+            case .general: "gearshape.fill"
+            case .notes: "note.text"
             case .mail: "envelope.fill"
             case .autoReply: "airplane"
             case .calendars: "calendar"
             case .notifications: "bell.badge.fill"
+            case .capture: "text.viewfinder"
             case .phone: "phone.fill"
             case .ai: "sparkles"
             case .mcp: "link"
@@ -41,9 +47,9 @@ enum SettingsWindow {
             case .updates: "arrow.down.circle.fill"
             }
         }
-
-
     }
+
+    static let focusSearch = Notification.Name("Trudaybook.settingsSearch")
 
     /// Окно не растёт под содержимое, как раньше, а прокручивает его: разделы
     /// разной высоты, и прыгающее при каждом щелчке окно мешало.
@@ -54,28 +60,42 @@ enum SettingsWindow {
     /// Открытое окно настроек — для отладочного снимка.
     static var current: NSWindow? { window?.isVisible == true ? window : nil }
 
-    static func show(model: AppModel, tab: Tab = .mail) {
-        let model = TourWindow.owner(model)
-        let hosting = NSHostingController(rootView: SettingsView(initialTab: tab).environmentObject(model).glassControls())
-        if let window {
-            window.contentViewController = hosting
+    static func show(model: AppModel, tab: Tab? = nil) {
+        // Повторное ⌘, сохраняет незавершённую форму и место в настройках.
+        if tab == nil, let window, window.isVisible || window.isMiniaturized {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
             return
         }
-        let window = NSWindow(contentViewController: hosting)
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        let window = self.window ?? makeWindow()
+        let available = (window.screen ?? NSScreen.main)?.visibleFrame.size ?? size
+        let titleBar = window.frame.height - window.contentLayoutRect.height
+        // При замене contentViewController AppKit сжимает окно до размера
+        // двух пустых прокруток. Меняем только вид, сохраняя рамку пользователя.
+        // SwiftUI сам прибавит высоту заголовка к минимуму содержимого.
+        let hosting = NSHostingView(rootView: SettingsView(initialTab: tab ?? .general)
+            .environmentObject(TourWindow.owner(model))
+            .glassControls()
+            .frame(minWidth: min(size.width, available.width),
+                   minHeight: max(0, min(560, available.height) - titleBar)))
+        hosting.sizingOptions = .minSize
+        window.contentView = hosting
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        self.window = window
+    }
+
+    private static func makeWindow() -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
         window.title = String(localized: "Настройки")
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         // Светлое или тёмное — как главное окно, по фону (`WindowAppearanceSetter`).
         window.isReleasedWhenClosed = false
-        window.setContentSize(size)
-        window.contentMinSize = NSScreen.main.map { NSSize(width: min(size.width, $0.visibleFrame.width), height: min(560, $0.visibleFrame.height)) } ?? NSSize(width: size.width, height: 560)
         window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-        self.window = window
+        return window
     }
 }
 
@@ -97,49 +117,59 @@ struct SettingsView: View {
             sidebar
             Divider().ignoresSafeArea()
             ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: Space.xxl) {
-                    Text(tab.title)
-                        .font(.app(.title, weight: .semibold))
-                    switch tab {
-                    case .mail: AccountSettingsView()
-                    case .autoReply: AutoReplySettingsView()
-                    case .calendars: CalendarSettingsView()
-                    case .notifications: NotificationSettingsView(notifier: model.notifier)
-                    case .phone: PhoneSettingsView(phone: model.phone)
-                    case .ai: AISettingsView(ai: model.ai)
-                    case .mcp: MailMCPSettingsView()
-                    case .trunook: TrunookSettingsView(bridge: model.trunook)
-                    case .appearance: AppearanceSettingsView()
-                    case .updates: UpdateSettingsView(updates: model.updates)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Space.xxl) {
+                        Text(tab.title)
+                            .font(.app(.title, weight: .semibold))
+                            .accessibilityAddTraits(.isHeader)
+                            .id("settings-top")
+                        switch tab {
+                        case .general: GeneralSettingsView()
+                        case .notes: NoteSettingsView()
+                        case .mail: AccountSettingsView()
+                        case .autoReply: AutoReplySettingsView()
+                        case .calendars: CalendarSettingsView()
+                        case .notifications: NotificationSettingsView(notifier: model.notifier)
+                        case .capture:
+                            if let sources = CaptureSources.current { CaptureSettingsView(sources: sources) }
+                        case .phone: PhoneSettingsView(phone: model.phone)
+                        case .ai: AISettingsView(ai: model.ai)
+                        case .mcp: MailMCPSettingsView()
+                        case .trunook: TrunookSettingsView(bridge: model.trunook)
+                        case .appearance: AppearanceSettingsView()
+                        case .updates: UpdateSettingsView(updates: model.updates)
+                        }
+                    }
+                    .padding(.horizontal, Space.page)
+                    .padding(.top, Space.md)
+                    .padding(.bottom, Space.page)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Color.clear.frame(height: 1).id("settings-bottom")
+                }
+                .scrollContentBackground(.hidden)
+                .task(id: settingsAnchor) {
+                    guard let target = settingsAnchor else { return }
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard !Task.isCancelled else { return }
+                    if target == "settings-top" {
+                        proxy.scrollTo(target, anchor: .top)
+                    } else {
+                        withAnimation(Motion.quick) { proxy.scrollTo(target, anchor: .top) }
+                    }
+                    settingsAnchor = nil
+                }
+                .task {
+                    guard model.options.demo, let setting = model.options.settings else { return }
+                    try? await Task.sleep(for: .milliseconds(300))
+                    switch setting {
+                    case "mail-reading": proxy.scrollTo("mail-reading", anchor: .top)
+                    case "folders": proxy.scrollTo(String(localized: "Папки в списке писем"), anchor: .top)
+                    case _ where setting.hasSuffix("-bottom"): proxy.scrollTo("settings-bottom", anchor: .bottom)
+                    default: break
                     }
                 }
-                .padding(.horizontal, Space.page)
-                .padding(.top, Space.md)
-                .padding(.bottom, Space.page)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Color.clear.frame(height: 1).id("settings-bottom")
             }
-            .scrollContentBackground(.hidden)
-            .task(id: settingsAnchor) {
-                guard let target = settingsAnchor else { return }
-                try? await Task.sleep(for: .milliseconds(100))
-                guard !Task.isCancelled else { return }
-                withAnimation(Motion.quick) { proxy.scrollTo(target, anchor: .top) }
-                settingsAnchor = nil
-            }
-            // Снимок нижних карточек: `--settings folders`.
-            .task {
-                // `--settings folders` или `--settings <вкладка>-bottom` — прокрутить к концу.
-                if model.options.demo, model.options.settings == "mail-reading" {
-                    try? await Task.sleep(for: .milliseconds(300))
-                    proxy.scrollTo("mail-reading", anchor: .top)
-                } else if model.options.settings == "folders" || model.options.settings?.hasSuffix("-bottom") == true {
-                    try? await Task.sleep(for: .milliseconds(300))
-                    proxy.scrollTo("settings-bottom", anchor: .bottom)
-                }
-            }
-            }
+            .padding(.top, Space.hairline)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Тот же фон, что у главного окна, и карточки-стекло на нём.
@@ -150,101 +180,102 @@ struct SettingsView: View {
         .environment(\.auroraTheme, model.customBackground)
     }
 
-    private func matchesSettings(_ item: SettingsWindow.Tab) -> Bool {
-        let query = settingsSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        if query.isEmpty { return true }
-        let keywords: String = switch item {
-        case .mail: String(localized: "Почта ящики папки прочитанность подпись письма диалоги")
-        case .autoReply: String(localized: "Автоответ отсутствие отпуск")
-        case .calendars: String(localized: "Календари встречи напоминания длительность")
-        case .notifications: String(localized: "Уведомления звук оповещения")
-        case .phone: String(localized: "Телефон SIP звонки микрофон динамик")
-        case .ai: String(localized: "ИИ модель Ollama ассистент разметка")
-        case .mcp: String(localized: "MCP интеграции доступ ассистент агенты Codex Claude Orca")
-        case .trunook: String(localized: "Trunook вырез интеграция")
-        case .appearance: String(localized: "Оформление дашборд таймлайн тема фон язык погода")
-        case .updates: String(localized: "Обновления версия")
-        }
-        return (item.title + " " + keywords).localizedCaseInsensitiveContains(query)
+    private var results: [SettingsResult] {
+        SettingsResult.find(settingsSearch, hasAccounts: !model.accounts.isEmpty,
+                            currentShortcut: CaptureSources.current?.shortcut)
     }
 
-    private var matchingCards: [(title: String, tab: SettingsWindow.Tab, anchor: String)] {
-        let query = settingsSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return [] }
-        let cards: [(String, SettingsWindow.Tab, String)] = [
-            (String(localized: "Прочитанность писем"), .mail, "mail-reading"),
-            (String(localized: "Плотность списка"), .mail, String(localized: "Список писем")),
-            (String(localized: "Папки в списке писем"), .mail, String(localized: "Папки в списке писем")),
-            (String(localized: "Почтовые ящики"), .mail, String(localized: "Почтовые ящики")),
-            (String(localized: "Кнопка «В архив»"), .mail, String(localized: "Кнопка «В архив»")),
-            (String(localized: "Главный экран"), .appearance, String(localized: "Главный экран")),
-            (String(localized: "Дашборд"), .appearance, String(localized: "Главный экран")),
-            (String(localized: "Фон приложения"), .appearance, String(localized: "Фон приложения")),
-            (String(localized: "Язык приложения"), .appearance, String(localized: "Язык")),
-            (String(localized: "Таймлайн"), .appearance, String(localized: "Таймлайн")),
-            (String(localized: "Погода"), .appearance, String(localized: "Погода")),
-            (String(localized: "Телефон SIP"), .phone, String(localized: "Телефон SIP")),
-            (String(localized: "Модель"), .ai, String(localized: "Модель"))
-        ]
-        return cards.filter { $0.0.localizedCaseInsensitiveContains(query) }.map { (title: $0.0, tab: $0.1, anchor: $0.2) }
+    private func select(_ result: SettingsResult) {
+        settingsSearchFocused = false
+        settingsSearch = ""
+        tab = result.tab
+        settingsAnchor = result.card ?? "settings-top"
+        if model.options.demo && model.options.keyProbe != nil {
+            DebugLog.write("проба настроек: \(tab.rawValue) / \(result.title)")
+        }
     }
 
     private var sidebar: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Space.xxs) {
-                ListSearchField(text: $settingsSearch, focus: $settingsSearchFocused, prompt: "Поиск настроек")
-                    .padding(.bottom, Space.sm)
-                if !settingsSearch.isEmpty {
-                    ForEach(matchingCards.prefix(5), id: \.title) { match in
-                        Button {
-                            tab = match.tab
-                            settingsAnchor = match.anchor
-                            settingsSearch = ""
-                        } label: {
-                            VStack(alignment: .leading, spacing: Space.xxs) {
-                                Text(match.title).font(.callout.weight(.medium)).lineLimit(2)
-                                Text(match.tab.title).font(.caption).foregroundStyle(Palette.secondaryText)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(Space.xs)
-                        }.buttonStyle(.plain)
-                    }
-                    if matchingCards.isEmpty && !SettingsWindow.Tab.allCases.contains(where: { matchesSettings($0) }) {
-                        Text("Ничего не нашлось").font(.caption).foregroundStyle(Palette.secondaryText)
-                    }
-                }
-                ForEach(SettingsWindow.Tab.allCases.filter { matchesSettings($0) }) { item in
-                    Button { tab = item; settingsSearch = "" } label: {
-                        HStack(spacing: Space.md) {
-                            Image(systemName: item.icon)
-                                .font(.app(.label, weight: .medium))
-                                .foregroundStyle(tab == item ? Color.accentColor : Palette.secondaryText)
-                                .frame(width: Space.section, height: Space.section)
-                            Text(item.title).font(.app(.body, weight: tab == item ? .semibold : .regular))
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, Space.md)
-                        .padding(.vertical, Space.xs)
-                        .background(Capsule().fill(tab == item ? Fill.accentSoft : .clear))
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(tab == item ? .isSelected : [])
-                }
-                Spacer()
+        VStack(spacing: Space.sm) {
+            ListSearchField(text: $settingsSearch, focus: $settingsSearchFocused, prompt: "Поиск настроек") {
+                if let first = results.first { select(first) }
             }
-            .padding(.horizontal, Space.lg)
+            .onExitCommand { settingsSearch = ""; settingsSearchFocused = false }
+            .onReceive(NotificationCenter.default.publisher(for: SettingsWindow.focusSearch)) { _ in
+                settingsSearchFocused = true
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.xxs) {
+                    if settingsSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        group(String(localized: "Приложение"), [.general, .capture, .appearance, .updates])
+                        group(String(localized: "Разделы"), [.mail, .autoReply, .notifications, .calendars, .notes, .phone])
+                        group(String(localized: "Интеграции"), [.ai, .mcp, .trunook])
+                    } else {
+                        let found = results
+                        if found.isEmpty {
+                            Text("Ничего не нашлось").font(.app(.label)).foregroundStyle(Palette.secondaryText)
+                                .padding(Space.md)
+                        }
+                        ForEach(found) { result in
+                            Button { select(result) } label: {
+                                VStack(alignment: .leading, spacing: Space.xxs) {
+                                    Text(result.title).font(.app(.text, weight: .medium))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if result.card != nil {
+                                        Text(result.tab.title).font(.app(.label)).foregroundStyle(Palette.secondaryText)
+                                    }
+                                }
+                                .padding(Space.md)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(result.id == found.first?.id ? Fill.accentSoft : .clear,
+                                            in: RoundedRectangle(cornerRadius: Radius.md))
+                                .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, Space.md)
+            }
+            .scrollIndicators(.visible)
         }
-        .scrollIndicators(.visible)
-        // Сверху система уже оставила место под кнопки окна.
-        .padding(.top, Space.xl)
+        .padding(.horizontal, Space.lg)
+        .padding(.top, Space.md)
         .frame(width: Self.sidebarWidth)
         .frame(maxHeight: .infinity)
         .background(GlassPanelBackground(cornerRadius: 0).ignoresSafeArea())
     }
+
+    @ViewBuilder private func group(_ name: String, _ items: [SettingsWindow.Tab]) -> some View {
+        Text(name)
+            .font(.app(.label, weight: .semibold))
+            .foregroundStyle(Palette.secondaryText)
+            .padding(.horizontal, Space.md)
+            .padding(.top, Space.md)
+            .padding(.bottom, Space.xs)
+            .accessibilityAddTraits(.isHeader)
+        ForEach(items) { item in
+            Button { select(SettingsResult(tab: item, card: nil)) } label: {
+                HStack(spacing: Space.md) {
+                    Image(systemName: item.icon)
+                        .font(.app(.label, weight: .medium))
+                        .foregroundStyle(tab == item ? Color.accentColor : Palette.secondaryText)
+                        .frame(width: Space.section, height: Space.section)
+                    Text(item.title).font(.app(.body, weight: tab == item ? .semibold : .regular))
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, Space.md)
+                .padding(.vertical, Space.xs)
+                .background(Capsule().fill(tab == item ? Fill.accentSoft : .clear))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(tab == item ? .isSelected : [])
+        }
+    }
 }
 
-/// Вкладка «Почта»: подключённые ящики и форма нового.
+/// Почта начинается с ящиков, сюда же ведут подсказки подключения.
 struct AccountSettingsView: View {
     @AppStorage("mailListDensity") private var mailDensity: MailListDensity = .normal
     @EnvironmentObject private var model: AppModel
@@ -295,7 +326,70 @@ struct AccountSettingsView: View {
                         ConnectAccountForm(onDone: { adding = false })
                     }
                 }
-                SettingsCard(title: String(localized: "Письма"), icon: "square.and.pencil") {
+            }
+            SettingsSectionTitle(String(localized: "Просмотр и действия"))
+            SettingsCard(title: String(localized: "Вид почты"), icon: "bubble.left.and.bubble.right") {
+                Toggle("Почта как в мессенджере", isOn: $model.mailMessenger)
+                    .toggleStyle(GlassSwitchStyle())
+                SettingsHint(String(localized: "В разделе «Почта» каждая переписка занимает одну строку. Входящие сообщения видны слева, ваши ответы — справа."))
+                if model.mailMessenger {
+                    Toggle("Группировать письма по собеседникам", isOn: $model.groupMailByPerson)
+                        .toggleStyle(GlassSwitchStyle())
+                    SettingsHint(String(localized: "Письма с одного адреса и ваши ответы собраны в один чат независимо от темы. У каждого ящика свои чаты."))
+                    ChatSignaturePicker()
+                }
+            }
+            SettingsCard(title: String(localized: "Список писем"), icon: "tray.full") {
+                HStack {
+                    Text("Плотность списка")
+                    Spacer(minLength: Space.sm)
+                    CapsulePicker("Плотность списка", selection: $mailDensity, values: MailListDensity.allCases) { mode in Text(mode.title) }
+                }
+                Toggle("Разделы по датам: Сегодня, Вчера, дни недели, старше 7 и 30 дней", isOn: $model.groupByDate)
+                    .toggleStyle(GlassSwitchStyle())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                SettingsHint(String(localized: "Во Входящих, в других папках и в найденном. Разделы сворачиваются щелчком по заголовку."))
+                Divider()
+                Toggle("Группировать диалоги в обычном списке писем", isOn: $model.groupThreads)
+                    .toggleStyle(GlassSwitchStyle())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                SettingsHint(String(localized: "Ответы собираются под самым свежим письмом переписки; стрелка слева раскрывает весь диалог."))
+                Divider()
+                Toggle("Отмечать «Мне» и «Копия»", isOn: $model.showRecipientMarks)
+                    .toggleStyle(GlassSwitchStyle())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                SettingsHint(String(localized: "Метки показывают адресацию: «Мне», «Только мне» или «Копия»."))
+            }
+            SettingsCard(title: String(localized: "Прочитанность писем"), icon: "envelope.open") {
+                CapsulePicker("Режим прочтения", selection: $model.mailReadMode,
+                              values: [MailReadMode.selection, .manual, .delay], axis: .vertical) { value in
+                    switch value {
+                    case .selection: Text("При выборе письма")
+                    case .manual: Text("Вручную по значку конверта")
+                    case .delay: Text("Помечать элементы как прочтенные при просмотре в области чтения")
+                    }
+                }
+                if model.mailReadMode == .delay {
+                    HStack {
+                        Text("Через")
+                        TextField("Секунды", value: $model.mailReadDelay, format: .number)
+                            .textFieldStyle(GlassTextFieldStyle()).frame(width: 64)
+                        Text("секунд")
+                        Stepper("Секунды", value: $model.mailReadDelay, in: 1...3600).labelsHidden()
+                    }
+                }
+                SettingsHint(String(localized: "Щелчок по конверту переключает прочитанность в любом режиме."))
+            }
+            .id("mail-reading")
+            SettingsCard(title: String(localized: "Свайпы в списке писем"), icon: "hand.draw") {
+                swipeRow(String(localized: "Свайп влево"), systemImage: "arrow.left", selection: $model.swipeLeft)
+                Divider()
+                swipeRow(String(localized: "Свайп вправо"), systemImage: "arrow.right", selection: $model.swipeRight)
+                SettingsHint(String(localized: "Двумя пальцами по трекпаду по строке письма. Короткий свайп показывает кнопку, длинный — сразу выполняет. Повторный свайп приоритета снимает его."))
+            }
+            if !model.accounts.isEmpty {
+                SettingsSectionTitle(String(localized: "Отправка и папки"))
+                SettingsCard(title: String(localized: "Новые письма и ответы"), icon: "square.and.pencil") {
                     if model.accounts.count > 1 {
                         HStack {
                             Text("Новые письма — с ящика")
@@ -324,6 +418,7 @@ struct AccountSettingsView: View {
                     }
                     SettingsHint(String(localized: "Письма всех ящиков — на одном таймлайне. Ответ уходит с того ящика, куда пришло письмо."))
                 }
+                FolderOrderCard()
                 SettingsCard(title: String(localized: "Кнопка «В архив»"), icon: "archivebox") {
                     ForEach(Array(model.accounts.enumerated()), id: \.element.id) { index, account in
                         if index > 0 { Divider() }
@@ -331,57 +426,8 @@ struct AccountSettingsView: View {
                     }
                     SettingsHint(String(localized: "Куда переносить письмо кнопкой «В архив» (E) и перетаскиванием. Эта же папка открывается вкладкой «Архив». «Автоматически» — папка с отметкой архива на сервере или «Архив» / «Archive»."))
                 }
-                FolderOrderCard()
             }
-            SettingsCard(title: String(localized: "Прочитанность писем"), icon: "envelope.open") {
-                CapsulePicker("Режим прочтения", selection: $model.mailReadMode,
-                              values: [MailReadMode.selection, .manual, .delay], axis: .vertical) { value in
-                    switch value {
-                    case .selection: Text("При выборе письма")
-                    case .manual: Text("Вручную по значку конверта")
-                    case .delay: Text("Помечать элементы как прочтенные при просмотре в области чтения")
-                    }
-                }
-                if model.mailReadMode == .delay {
-                    HStack {
-                        Text("Через")
-                        TextField("Секунды", value: $model.mailReadDelay, format: .number)
-                            .textFieldStyle(GlassTextFieldStyle()).frame(width: 64)
-                        Text("секунд")
-                        Stepper("Секунды", value: $model.mailReadDelay, in: 1...3600).labelsHidden()
-                    }
-                }
-                SettingsHint(String(localized: "Щелчок по конверту переключает прочитанность в любом режиме."))
-            }
-            .id("mail-reading")
-            SettingsCard(title: String(localized: "Список писем"), icon: "tray.full") {
-                HStack {
-                    Text("Плотность списка")
-                    Spacer(minLength: Space.sm)
-                    CapsulePicker("Плотность списка", selection: $mailDensity, values: MailListDensity.allCases) { mode in Text(mode.title) }
-                }
-                Toggle("Разделы по датам: Сегодня, Вчера, дни недели, старше 7 и 30 дней", isOn: $model.groupByDate)
-                    .toggleStyle(GlassSwitchStyle())
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                SettingsHint(String(localized: "Во Входящих, в других папках и в найденном. Разделы сворачиваются щелчком по заголовку."))
-                Divider()
-                Toggle("Диалоги: письма одной переписки — одной строкой", isOn: $model.groupThreads)
-                    .toggleStyle(GlassSwitchStyle())
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                SettingsHint(String(localized: "Ответы собираются под самым свежим письмом переписки; стрелка слева раскрывает весь диалог."))
-                Divider()
-                Toggle("Отмечать «Мне» и «Копия»", isOn: $model.showRecipientMarks)
-                    .toggleStyle(GlassSwitchStyle())
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                SettingsHint(String(localized: "Метки показывают адресацию: «Мне», «Только мне» или «Копия»."))
-            }
-            SettingsCard(title: String(localized: "Свайпы в списке писем"), icon: "hand.draw") {
-                swipeRow(String(localized: "Свайп влево"), systemImage: "arrow.left", selection: $model.swipeLeft)
-                Divider()
-                swipeRow(String(localized: "Свайп вправо"), systemImage: "arrow.right", selection: $model.swipeRight)
-                SettingsHint(String(localized: "Двумя пальцами по трекпаду по строке письма. Короткий свайп показывает кнопку, длинный — сразу выполняет. Повторный свайп приоритета снимает его."))
-            }
-            // Редкая настройка — в конце вкладки.
+            SettingsSectionTitle(String(localized: "Системные настройки"))
             SettingsCard(title: String(localized: "Почта по умолчанию"), icon: "envelope.open") {
                 DefaultAppRow(role: .mail)
             }
@@ -493,7 +539,7 @@ struct CalendarSettingsView: View {
                 CalendarCheckboxes(kind: .reminders)
             }
             SettingsHint(String(localized: "«Напрямую» — ящик Exchange, подключённый в Trudaybook. «Через macOS» — учётные записи из Системных настроек → Учётные записи интернета. Новые календари, добавленные в системе, появятся сами."))
-            SettingsCard(title: String(localized: "По умолчанию"), icon: "star") {
+            SettingsCard(title: String(localized: "Новые встречи и напоминания"), icon: "star") {
                 defaultRow(String(localized: "Новые встречи"), selection: Binding(get: { model.newEventCalendarID },
                                                                set: { model.defaultCalendarID = $0 }),
                            choices: model.eventCalendars)
@@ -516,15 +562,17 @@ struct CalendarSettingsView: View {
                 }
                 SettingsHint(String(localized: "Подставляются первыми, когда создаёте встречу или напоминание; в самом окне создания можно выбрать другой. Встречу можно создать и на самом календаре: перетащите «+» на нужное время или зажмите мышь на пустом месте."))
             }
+            SettingsSectionTitle(String(localized: "Отображение"))
             TimelineSettingsCard()
             MenuBarSettingsCard()
+            WeatherSettingsCard(weather: model.directWeather)
+            SettingsSectionTitle(String(localized: "Видеовстречи"))
             AutoJoinSettingsCard()
             SettingsCard(title: String(localized: "Телемост"), icon: "video") {
                 TelemostConnectionView(service: model.telemost)
             }
             OwnMeetingLinksCard()
-            WeatherSettingsCard(weather: model.directWeather)
-            // Редкая настройка — в конце вкладки.
+            SettingsSectionTitle(String(localized: "Системные настройки"))
             SettingsCard(title: String(localized: "Календарь по умолчанию"), icon: "calendar.badge.checkmark") {
                 DefaultAppRow(role: .calendar)
             }
@@ -612,16 +660,22 @@ struct CalendarCheckboxes: View {
     }
 }
 
-/// Вкладка «Оформление»: сверху общее (язык, обучение), затем вид — фон
-/// (с анимацией и погодой для «Неба»), виджеты и в самом низу свёрнутые
-/// кнопки панели. Таймлайн и строка меню — во вкладке «Календари».
-struct AppearanceSettingsView: View {
+struct GeneralSettingsView: View {
     @EnvironmentObject private var model: AppModel
-    @AppStorage("interfaceTextSize") private var interfaceSize: InterfaceTextSize = .standard
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xxl) {
-            SettingsSectionTitle(String(localized: "Общее"))
+            SettingsCard(title: String(localized: "Главный экран"), icon: "house") {
+                CapsulePicker("", selection: $model.dashboardHome, values: [true, false]) { value in
+                    switch value {
+                    case true: Text("Сегодня")
+                    case false: Text("Таймлайн дня")
+                    }
+                }
+                .disabled(model.draft != nil)
+                .help(model.draft == nil ? String(localized: "Главный экран")
+                      : String(localized: "Сохраните или завершите письмо перед сменой главного экрана"))
+            }
             SettingsCard(title: String(localized: "Язык"), icon: "globe") {
                 HStack {
                     Text("Язык приложения")
@@ -645,27 +699,45 @@ struct AppearanceSettingsView: View {
             }
             SettingsCard(title: String(localized: "Обучение"), icon: "graduationcap") {
                 HStack {
-                    Text("Главное о Trudaybook — на тестовых письмах и встречах; ваши данные не затронуты.")
+                    Text("Попробуйте поиск, чаты и захват текста на тестовых данных.")
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 12)
                     Button("Пройти обучение") { TourWindow.show(main: model) }
                 }
             }
-            SettingsSectionTitle(String(localized: "Вид"))
+            SettingsCard(title: String(localized: "Сочетания клавиш"), icon: "keyboard") {
+                HStack {
+                    Text("Найти или создать")
+                    Spacer()
+                    Text(verbatim: "⌘O").foregroundStyle(Palette.secondaryText)
+                }
+                Divider()
+                HStack {
+                    Button("Настроить захват текста…") { SettingsWindow.show(model: model, tab: .capture) }
+                    Spacer()
+                    if let sources = CaptureSources.current {
+                        Text(verbatim: sources.shortcut.combo.display).foregroundStyle(Palette.secondaryText)
+                    }
+                }
+                HStack {
+                    Button("Все сочетания клавиш…") { ShortcutsWindow.show() }
+                    Spacer()
+                    Text(verbatim: "⌘/").foregroundStyle(Palette.secondaryText)
+                }
+            }
+        }
+    }
+}
+
+struct AppearanceSettingsView: View {
+    @EnvironmentObject private var model: AppModel
+    @AppStorage("interfaceTextSize") private var interfaceSize: InterfaceTextSize = .standard
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.xxl) {
             SettingsCard(title: String(localized: "Размер интерфейса"), icon: "textformat.size") {
                 CapsulePicker("Размер интерфейса", selection: $interfaceSize, values: InterfaceTextSize.allCases) { Text($0.title) }
                 SettingsHint(String(localized: "Шрифт интерфейса и списка увеличивается. Плотность почты настраивается отдельно."))
-            }
-            SettingsCard(title: String(localized: "Главный экран"), icon: "house") {
-                CapsulePicker("", selection: $model.dashboardHome, values: [true, false]) { value in
-                    switch value {
-                    case true: Text("Сегодня")
-                    case false: Text("Таймлайн дня")
-                    }
-                }
-                .disabled(model.draft != nil)
-                .help(model.draft == nil ? String(localized: "Главный экран")
-                      : String(localized: "Сохраните или завершите письмо перед сменой главного экрана"))
             }
             SettingsCard(title: String(localized: "Фон приложения"), icon: "photo.on.rectangle") {
                 CapsulePicker("", selection: $model.background, values: AppBackground.allCases) { Text($0.shortTitle).help($0.title) }
@@ -1237,7 +1309,7 @@ struct NotificationSettingsView: View {
             }
 
             Group {
-                SettingsCard(title: String(localized: "Куда"), icon: "bell") {
+                SettingsCard(title: String(localized: "Куда отправлять уведомления"), icon: "bell") {
                     VStack(alignment: .leading, spacing: Space.xs) {
                         Toggle("В Центре уведомлений macOS", isOn: $notifier.toMac)
                             .onChange(of: notifier.toMac) { _, on in
@@ -1267,7 +1339,7 @@ struct NotificationSettingsView: View {
                         }
                     }
                 }
-                SettingsCard(title: String(localized: "Вид"), icon: "text.bubble") {
+                SettingsCard(title: String(localized: "Содержание и звук"), icon: "text.bubble") {
                     Toggle("Показывать отправителя и тему", isOn: $notifier.showPreview)
                     Toggle("Со звуком", isOn: $notifier.playSound)
                         .disabled(!notifier.toMac)
@@ -1364,6 +1436,7 @@ private struct SignatureEditor: View {
 /// Значок календаря в строке меню и ⌃⌥⌘J.
 private struct MenuBarSettingsCard: View {
     @EnvironmentObject private var model: AppModel
+    @ObservedObject private var shortcuts = SystemHotKeys.shared
 
     var body: some View {
         SettingsCard(title: String(localized: "Строка меню"), icon: "menubar.rectangle") {
@@ -1374,6 +1447,9 @@ private struct MenuBarSettingsCard: View {
             Toggle(String(localized: "Подключаться к ближайшей встрече по \(MeetingHotKey.title)"), isOn: $model.joinHotKey)
                 .toggleStyle(GlassSwitchStyle())
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if shortcuts.conflicts.contains(.join) {
+                InlineNotice(String(localized: "Не удалось назначить ⌃⌥⌘J. Проверьте сочетания клавиш в других программах."))
+            }
             SettingsHint(String(localized: "Из любой программы: идущая или ближайшая сегодня онлайн-встреча открывается в Zoom, Teams, Телемосте… Подключаться не к чему — откроется окошко с днём."))
         }
     }

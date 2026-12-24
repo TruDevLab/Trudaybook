@@ -94,6 +94,8 @@ public struct Attendee: Hashable, Sendable {
 
 public struct MailInfo: Hashable, Sendable {
     public var accountID: String
+    /// Локальное имя папки для источников, у которых оно не входит в id письма.
+    public var mailboxID: String?
     public var from: Person
     public var replyTo: Person?
     public var to: [Person]

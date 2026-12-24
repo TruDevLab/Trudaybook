@@ -17,7 +17,8 @@ enum ComposeWindow {
     static var current: NSWindow? { windows.values.first }
     static var isKey: Bool { windows.values.contains { $0.isKeyWindow } }
 
-    static func show(_ draft: OutgoingMail, model: AppModel, replyingTo itemID: String? = nil, item: TimelineItem? = nil, transferred: Bool = false, selection: NSRange? = nil) {
+    static func show(_ draft: OutgoingMail, model: AppModel, replyingTo itemID: String? = nil, item: TimelineItem? = nil,
+                     transferred: Bool = false, selection: NSRange? = nil, fromCapture: Bool = false) {
         let id = UUID()
         let state = ComposeWindowState(draft: draft, model: model, replyingTo: itemID) { close(id) }
         let hosting = NSHostingView(rootView: ComposeWindowView(state: state, item: item, transferred: transferred, selection: selection).environmentObject(model).glassControls())
@@ -32,6 +33,7 @@ enum ComposeWindow {
         window.minSize = NSSize(width: 520, height: 480)
         window.contentView = hosting
         window.isReleasedWhenClosed = false
+        if fromCapture { window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary] }
         // Первое — где оставили в прошлый раз, следующие — лесенкой от него.
         if let last = windows.values.first {
             window.setFrame(last.frame, display: false)

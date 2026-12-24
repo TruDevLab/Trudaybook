@@ -5,6 +5,9 @@ public struct MailBody: Hashable, Sendable {
     public var html: String?
     public var text: String?
     public var attachments: [Attachment]
+    /// В текстовой части Exchange оставляет [cid:…]. Встроенные картинки
+    /// нужны отдельно от списка файлов, даже когда у письма нет HTML.
+    var inlinePictures: [String: Data] = [:]
     /// Приглашение на встречу — текст `text/calendar` (или вложения `.ics`).
     public var calendar: String?
 
@@ -170,6 +173,9 @@ public protocol MailProvider: AnyObject, Sendable {
     /// `messageID` — чтобы убрать из кэша Входящих прежнюю копию, которую
     /// мы сами когда-то унесли в архив: иначе на таймлайне их будет две.
     func moveToInbox(_ itemID: String, messageID: String?) async throws
+    /// При переносе сервер меняет идентификатор. Возвращаем именно новое
+    /// письмо. nil — сервер подтвердил перенос, но не выдал новый номер.
+    func moveMessage(_ item: TimelineItem, to folderID: String) async throws -> TimelineItem?
     /// Отправить. Если это ответ, `itemID` — исходное письмо: сервер
     /// пометит его отвеченным.
     func send(_ mail: OutgoingMail, replyingTo itemID: String?) async throws
@@ -180,6 +186,9 @@ public protocol MailProvider: AnyObject, Sendable {
     func messages(inFolder folderID: String, limit: Int) async throws -> [TimelineItem]
     /// Заголовки папки за период, без ограничения числа строк.
     func messages(inFolder folderID: String, from: Date, to: Date) async throws -> [TimelineItem]
+    /// Снимок для быстрого перехода. Даже список папок нельзя запрашивать
+    /// у сервера, открытие палитры не должно подключаться к ящику.
+    func localMessages() async -> [TimelineItem]
     /// Поиск в папке (или во всех, если `nil`). `fullText` — искать и в тексте
     /// писем на сервере, а не только в теме и отправителе.
     func search(_ text: String, inFolder folderID: String?, fullText: Bool) async throws -> [TimelineItem]
@@ -204,6 +213,8 @@ public protocol MailProvider: AnyObject, Sendable {
 }
 
 public extension MailProvider {
+    func localMessages() async -> [TimelineItem] { [] }
+
     func dashboardMessages(from: Date, to: Date) async throws -> [TimelineItem] {
         try await messages(from: from, to: to)
     }
@@ -223,6 +234,9 @@ public extension MailProvider {
     func setRead(_ read: Bool, itemID: String) async throws { throw ReadFlagError.unsupported }
 
     func moveToInbox(_ itemID: String, messageID: String?) async throws { throw MoveError.unsupported }
+    func moveMessage(_ item: TimelineItem, to folderID: String) async throws -> TimelineItem? {
+        throw MoveError.unsupported
+    }
 
     func saveDraft(_ mail: OutgoingMail) async throws -> String { throw DraftError.unsupported }
     func deleteDraft(_ handle: String) async throws { throw DraftError.unsupported }
@@ -242,7 +256,7 @@ public enum MoveError: LocalizedError, Equatable {
     case unsupported
 
     public var errorDescription: String? {
-        String(localized: "этот ящик не умеет переносить письма во Входящие")
+        String(localized: "Этот ящик не поддерживает перенос писем")
     }
 }
 
@@ -280,11 +294,24 @@ public enum ReplyBuilder {
         body: MailBody?,
         all: Bool,
         ownAddresses: Set<String>,
+        continuingSent: Bool = false,
         calendar: Calendar = .current
     ) -> OutgoingMail? {
         switch item.detail {
         case .mail(let info):
-            let recipient = info.replyTo ?? info.from
+            // При продолжении своего сообщения не подставляем собственный
+            // адрес вместо собеседника. Копии добавляет только «Ответить всем».
+            let recipient: Person
+            if continuingSent, info.from.normalizedAddress.map(ownAddresses.contains) == true {
+                let peer = MailConversations.correspondent(of: info, ownAddresses: ownAddresses)
+                if let address = peer.normalizedAddress, Person.isValidAddress(address), !ownAddresses.contains(address) {
+                    recipient = peer
+                } else {
+                    recipient = info.replyTo ?? info.from
+                }
+            } else {
+                recipient = info.replyTo ?? info.from
+            }
             var cc: [Person] = []
             if all {
                 let skip = ownAddresses.union([recipient.normalizedAddress].compactMap { $0 })

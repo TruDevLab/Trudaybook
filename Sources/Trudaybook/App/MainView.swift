@@ -752,7 +752,7 @@ struct MailStatus: View {
                     .fixedSize()
                     .font(.callout)
                     .foregroundStyle(Palette.secondaryText)
-                Button("Подключить почту…") { SettingsWindow.show(model: model) }
+                Button("Подключить почту…") { SettingsWindow.show(model: model, tab: .mail) }
             }
         }
     }
@@ -795,7 +795,7 @@ struct ActionDropButton: View {
     }
 
     private var availability: Availability? {
-        model.selectedItem.map { model.availability(of: action, for: $0) }
+        model.selectedItem.map { model.listAvailability(of: action, for: $0) }
     }
 
     var body: some View {
@@ -803,8 +803,8 @@ struct ActionDropButton: View {
             // Выделено несколько строк — пачкой только архив.
             if !model.multiSelection.isEmpty {
                 if action == .archive { model.archiveSelection() }
-            } else if let id = model.selectedID {
-                model.perform(action, on: id)
+            } else {
+                model.performSelectedAction(action)
             }
         } label: {
             // Что сюда можно бросить письмо — в подсказке; над целью
@@ -820,7 +820,7 @@ struct ActionDropButton: View {
         .help(helpText)
         .dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first else { return false }
-            model.perform(action, on: id)
+            model.performListAction(action, on: id)
             return true
         } isTargeted: { inside in withAnimation(HoverMotion.animation) { isTargeted = inside } }
     }

@@ -1,5 +1,5 @@
 APP      := Trudaybook
-VERSION  := 1.4.0
+VERSION  := 1.5.0
 # Номер сборки растёт со временем: так две сборки одной версии различимы.
 BUILDNO  := $(shell date +%y%m%d%H%M)
 # В macOS лежит GNU Make 3.81: `.SHELLFLAGS` он молча игнорирует, поэтому
@@ -107,10 +107,11 @@ snapshot-app: bundle
 	@cp -R $(BUNDLE) "$(SNAPAPP)"
 	@# Без виджетов: вторая копия расширения завела бы в галерее второй набор.
 	@rm -rf "$(SNAPAPP)/Contents/PlugIns"
-	@# Почтой и календарём копия не объявляется: иначе «Trudaybook Demo»
-	@# попадал бы в системный выбор программ для ссылок mailto: и файлов .ics.
+	@# Системные службы, ссылки mailto: и файлы .ics — только у настоящего
+	@# приложения, иначе macOS предложит для них и «Trudaybook Demo».
 	@/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.trudaybook.Trudaybook.demo" \
 		-c "Set :CFBundleName Trudaybook Demo" \
+		-c "Delete :NSServices" \
 		-c "Delete :CFBundleURLTypes" -c "Delete :CFBundleDocumentTypes" "$(SNAPAPP)/Contents/Info.plist"
 	@codesign --force --sign "$(IDENTITY)" --timestamp=none \
 		--entitlements Resources/Trudaybook.entitlements "$(SNAPAPP)"
@@ -164,6 +165,33 @@ identity:
 
 test:
 	swift test --scratch-path $(TESTDIR)
+
+.PHONY: test-chat-chain test-quick-search test-capture-service test-capture-hotkey test-settings
+test-capture-hotkey:
+	@mkdir -p "$(BUILDDIR)"
+	@swiftc -swift-version 5 -parse-as-library Sources/Trudaybook/App/SystemHotKeys.swift scripts/test-capture-hotkey.swift -o "$(BUILDDIR)/test-capture-hotkey"
+	@"$(BUILDDIR)/test-capture-hotkey"
+
+test-settings:
+	@$(MAKE) CONF=debug snapshot-app
+	@swiftc -swift-version 5 -parse-as-library Sources/Trudaybook/App/CapturePrivacy.swift scripts/test-capture-privacy.swift -o "$(BUILDDIR)/test-capture-privacy"
+	@"$(BUILDDIR)/test-capture-privacy"
+	@swiftc -swift-version 5 -parse-as-library Sources/Trudaybook/App/CaptureSelection.swift scripts/test-capture-selection.swift -o "$(BUILDDIR)/test-capture-selection"
+	@"$(BUILDDIR)/test-capture-selection"
+	@python3 scripts/test-settings.py "$(SNAPAPP)"
+
+test-chat-chain:
+	@$(MAKE) CONF=debug snapshot-app
+	@python3 scripts/test-chat-chain.py "$(SNAPAPP)"
+
+test-quick-search:
+	@$(MAKE) CONF=debug snapshot-app
+	@python3 scripts/test-quick-search.py "$(SNAPAPP)"
+
+test-capture-service:
+	@$(MAKE) CONF=debug snapshot-app
+	@python3 scripts/test-capture-service.py "$(SNAPAPP)" "$(IDENTITY)" "$(LSREGISTER)"
+	@python3 scripts/test-capture-panel.py "$(SNAPAPP)"
 
 clean:
 	@rm -rf $(BUILDDIR) $(SPMDIR) $(TESTDIR) .build

@@ -28,6 +28,27 @@ public enum ThreadGrouping {
     /// Диалоги в порядке первого письма списка. Одиночные письма и события —
     /// диалоги из одного элемента.
     public static func group(_ items: [TimelineItem], time: (TimelineItem) -> Date) -> [MailThread] {
+        build(items, time: time, messenger: false)
+    }
+
+    /// В мессенджере письма видны целиком. Предпочитаем разделить переписку
+    /// при нехватке заголовков, чтобы не показать рядом чужой ответ.
+    public static func conversations(_ items: [TimelineItem], time: (TimelineItem) -> Date) -> [MailThread] {
+        build(items, time: time, messenger: true)
+    }
+
+    private struct Header: Hashable {
+        let account: String
+        let id: String
+    }
+
+    private struct Topic: Hashable {
+        let account: String
+        let subject: String
+        let participants: Set<String>
+    }
+
+    private static func build(_ items: [TimelineItem], time: (TimelineItem) -> Date, messenger: Bool) -> [MailThread] {
         var parent = Array(0..<items.count)
         func find(_ index: Int) -> Int {
             var root = index
@@ -42,23 +63,45 @@ public enum ThreadGrouping {
         }
 
         // По заголовкам: общий Message-ID в письме и в чьих-то References.
-        var owner: [String: Int] = [:]
+        var owner: [Header: Int] = [:]
         for (index, item) in items.enumerated() {
             guard let info = item.mail else { continue }
             for id in ([info.messageID, info.inReplyTo].compactMap { $0 } + info.references).map(normalize) where !id.isEmpty {
-                if let known = owner[id] { union(index, known) } else { owner[id] = index }
+                let header = Header(account: messenger ? info.accountID : "", id: id)
+                if let known = owner[header] { union(index, known) } else { owner[header] = index }
             }
         }
 
         // По теме: «Re: x» присоединяется к «x» и другим «Re: x».
-        var bySubject: [String: [Int]] = [:]
-        for (index, item) in items.enumerated() where item.kind == .mail {
+        var bySubject: [Topic: [Int]] = [:]
+        for (index, item) in items.enumerated() {
+            guard let info = item.mail else { continue }
             let subject = baseSubject(item.title)
-            if !subject.isEmpty { bySubject[subject, default: []].append(index) }
+            guard !subject.isEmpty else { continue }
+            var participants = Set<String>()
+            if messenger {
+                // В ответе отправитель и адресат меняются местами. Имена
+                // могут совпадать у разных людей, поэтому нужны адреса.
+                let people = [info.from] + info.to + info.cc
+                let addresses = people.compactMap(\.normalizedAddress)
+                guard addresses.count == people.count, !addresses.contains("") else { continue }
+                participants = Set(addresses)
+            }
+            let topic = Topic(account: messenger ? info.accountID : "", subject: subject, participants: participants)
+            bySubject[topic, default: []].append(index)
         }
         for indices in bySubject.values where indices.count > 1 {
-            let replies = indices.filter { hasReplyPrefix(items[$0].title) }
-            guard let anchor = replies.first else { continue }
+            guard let anchor = indices.first(where: { hasReplyPrefix(items[$0].title) }) else { continue }
+            if messenger {
+                // Даже одни и те же люди могут вести две переписки с одной
+                // темой. Ответ без ссылок не должен объединить эти цепочки.
+                let roots = Set(indices.compactMap { index -> Int? in
+                    guard let info = items[index].mail else { return nil }
+                    if info.inReplyTo == nil && info.references.isEmpty && hasReplyPrefix(items[index].title) { return nil }
+                    return find(index)
+                })
+                guard roots.count <= 1 else { continue }
+            }
             for index in indices { union(index, anchor) }
         }
 
@@ -71,7 +114,8 @@ public enum ThreadGrouping {
         }
         return order.map { root in
             let members = (groups[root] ?? []).sorted { time($0) > time($1) }
-            return MailThread(key: key(of: members), items: members)
+            let prefix = messenger ? "conversation:\(members.first?.mail?.accountID ?? ""):" : ""
+            return MailThread(key: prefix + key(of: members), items: members)
         }
     }
 

@@ -7,7 +7,7 @@ import TrudaybookCore
 /// с месяцем и встречами выбранного дня; у онлайн-встреч — «Подключиться».
 ///
 /// Встречи берутся теми же календарями, что и таймлайн (скрытые в настройках
-/// не показываются). Выключается в Настройках → Оформление.
+/// не показываются). Выключается в Настройках → Календари.
 @MainActor
 final class MenuBarCalendar: NSObject {
     private let model: AppModel
@@ -353,6 +353,14 @@ struct MenuBarCalendarView: View {
             } label: {
                 Label("Новая встреча", systemImage: "plus")
             }
+            Spacer()
+            Button {
+                close()
+                CaptureCoordinator.shared?.show(text: "")
+            } label: {
+                Image(systemName: "text.viewfinder")
+            }
+            .labelHelp(String(localized: "Создать из текста…"))
             Spacer()
             Button("Открыть Trudaybook") {
                 close()

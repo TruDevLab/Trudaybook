@@ -38,7 +38,7 @@ enum KeyProbe {
             // Без `ignoringOtherApps` система не отдаёт фокус копии,
             // запущенной из оболочки, пока впереди терминал.
             NSApp.activate(ignoringOtherApps: true)
-            let window = EventEditorWindow.current ?? SettingsWindow.current ?? NSApp.keyWindow
+            let window = CaptureCoordinator.shared?.window ?? EventEditorWindow.current ?? SettingsWindow.current ?? TourWindow.current ?? NSApp.keyWindow
                 ?? NSApp.windows.first { $0.isVisible && $0.canBecomeMain }
             window?.makeKeyAndOrderFront(nil)
             DebugLog.write("проба клавиш: активно \(NSApp.isActive), ключевое окно \(NSApp.keyWindow != nil)")
@@ -69,6 +69,18 @@ enum KeyProbe {
                         ?? (NSApp.keyWindow?.firstResponder as? NoteTextView)?.pasteImage(from: clipboard) ?? false
                     DebugLog.write("проба картинки в заметку: \(result)")
                     clipboard.releaseGlobally()
+                } else if model.options.demo, step.hasPrefix("chat-") {
+                    chatStep(step, model: model)
+                } else if model.options.demo, step == "capture-again", let sources = CaptureSources.current {
+                    CaptureCoordinator.shared?.showSample("mail", sources: sources)
+                } else if model.options.demo, step == "capture-settings" {
+                    SettingsWindow.show(model: model, tab: .capture)
+                } else if model.options.demo, step == "capture-example" {
+                    CaptureExampleField.select()
+                } else if model.options.demo, step == "capture-record" {
+                    CaptureSources.current?.startRecording()
+                } else if model.options.demo, step == "capture-external" {
+                    CaptureCoordinator.shared?.show(text: "", external: true)
                 } else if model.options.demo, step == "note-test-source" {
                     model.notesSectionState.sourceMode.toggle()
                 } else if model.options.demo, step == "note-test-reopen", let key = model.notesSectionState.selectedKey {
@@ -94,6 +106,42 @@ enum KeyProbe {
                     DebugLog.write("проба клавиш: «\(step)» — окно «\(window?.title ?? "—")», фокус \(responder), выбрано \(model.selectedItem.map { "\($0.kind) «\($0.title.prefix(24))»" } ?? "ничего"), не разобрано \(model.unresolved.count), плашка «\(model.undoNotice?.text ?? "—")», ответ \(model.draft == nil ? "закрыт" : "открыт"), поиск «\(model.searchText)», главное окно \(NSApp.windows.first { $0 is MainWindow }?.isVisible == true ? "видно" : "спрятано"), лист \(window?.attachedSheet.map { String(describing: type(of: $0)) } ?? "—"), встреча \(model.eventEditor == nil ? "—" : "открыта"), чат \(model.assistantOpen ? "открыт" : "свёрнут"), вопросов \(model.assistant.dialogs.reduce(0) { $0 + $1.entries.filter { $0.role == .user }.count }), разговоров \(model.assistant.dialogs.filter { !$0.entries.isEmpty }.count), текст \((window?.firstResponder as? NSTextView).map { "\($0.string.count)" } ?? "—"), отменить: \(model.undo.canUndo ? model.undo.undoMenuItemTitle : "—"), повторить: \(model.undo.canRedo ? model.undo.redoMenuItemTitle : "—")")
                 }
             }
+        }
+    }
+
+    /// В тестовом ящике исходное письмо и ответ с телефона относятся к
+    /// одной цепочке. Проверяем выбор адресата и состав переноса без текста.
+    private static func chatStep(_ step: String, model: AppModel) {
+        guard model.options.demo, model.showsMailConversations, let row = model.selectedItem else { return }
+        let chain = model.chatContext.chain
+        let letters = chain?.letters ?? model.conversation(for: row).items
+        let target = model.chatReplyTarget ?? row
+        switch step {
+        case "chat-chain": model.showChatChain(for: target)
+        case "chat-back": model.closeChatChain()
+        case "chat-first":
+            if let first = letters.last { model.replyInChat(to: first) }
+        case "chat-last":
+            if let last = letters.first { model.replyInChat(to: last) }
+        case "chat-archive": model.requestChatArchive(for: target)
+        case "chat-swipe": model.performSwipe(.archive, on: row)
+        case "chat-confirm", "chat-confirm-undo":
+            if let preview = model.chatArchivePreview, let request = model.chatArchiveRequest {
+                model.confirmChatArchive(preview, includingSent: request.includeSent)
+                // Проверяем отмену в том же проходе, до закрытия группы AppKit.
+                if step == "chat-confirm-undo" { model.undoFromNotice() }
+            }
+        case "chat-undo": model.undoFromNotice()
+        case "chat-flush": Task { await model.flushServer() }
+        case "chat-check":
+            let active = model.conversationDraft(for: target)
+            let linked = active?.reply.inReplyTo == target.mail?.messageID && active?.reply.references.last == target.mail?.messageID
+            let count = model.chatArchivePreview?.selected(includingSent: model.chatArchiveRequest?.includeSent == true).count ?? 0
+            let pending = model.chatMoves.context.filter { model.chatMoves.isPending($0.id) }.count
+            let archived = model.chatMoves.context.filter { model.chatFolder(for: $0)?.role == .archive }.count
+            let order = letters.firstIndex(where: { $0.id == target.id }).map { letters.count - $0 - 1 } ?? -1
+            DebugLog.write("проба чата: писем \(letters.count), ответ \(order), связь \(linked), символов \(active?.text.count ?? 0), к переносу \(count), ожидают \(pending), архив \(archived)")
+        default: break
         }
     }
 

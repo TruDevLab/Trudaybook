@@ -216,6 +216,41 @@ enum EWSRequest {
         "<m:MoveItem><m:ToFolderId>\(folderRef(folder))</m:ToFolderId><m:ItemIds>\(ids.map(itemRef).joined())</m:ItemIds></m:MoveItem>"
     }
 
+    /// После MoveItem прежний Id недействителен. Пустой Items при успехе
+    /// означает, что нужно найти новую запись, повторять перенос нельзя.
+    static func parseMovedID(_ response: XMLTreeNode) throws -> String? {
+        let messages = try responseMessages(response)
+        guard messages.count == 1, let result = messages.first,
+              result.name == "MoveItemResponseMessage", result.attributes["ResponseClass"] == "Success",
+              result.child("ResponseCode")?.text == "NoError" else {
+            throw MailNetworkError.protocolError(String(localized: "ошибка Exchange"))
+        }
+        guard let items = result.child("Items")?.children, items.count == 1,
+              let id = items.first?.child("ItemId")?.attributes["Id"], !id.isEmpty else { return nil }
+        return id
+    }
+
+    /// Поиск только в папке назначения. Двух результатов достаточно,
+    /// чтобы отказаться от выбора между копиями одного письма.
+    static func findMovedItem(in folder: String, messageID: String) -> String {
+        let field = #"<t:FieldURI FieldURI="message:InternetMessageId"/>"#
+        return """
+            <m:FindItem Traversal="Shallow"><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape>\
+            <t:AdditionalProperties><t:FieldURI FieldURI="item:DateTimeReceived"/>\(field)</t:AdditionalProperties></m:ItemShape>\
+            <m:IndexedPageItemView MaxEntriesReturned="2" Offset="0" BasePoint="Beginning"/>\
+            <m:Restriction><t:IsEqualTo>\(field)<t:FieldURIOrConstant>\
+            <t:Constant Value="&lt;\(XMLEscape.text(messageID))&gt;"/></t:FieldURIOrConstant></t:IsEqualTo></m:Restriction>\
+            <m:ParentFolderIds>\(folderRef(folder))</m:ParentFolderIds></m:FindItem>
+            """
+    }
+
+    static func parseFoundMove(_ response: XMLTreeNode, messageID: String, received: Date) throws -> String? {
+        let page = try parseFind(response)
+        guard page.isLast, page.total == 1, page.items.count == 1, let match = page.items.first,
+              !match.id.isEmpty, match.messageID == messageID, match.received == received else { return nil }
+        return match.id
+    }
+
     /// Отправить готовое письмо: Exchange сам доставит его и положит копию
     /// в «Отправленные».
     static func send(mime: Data) -> String {

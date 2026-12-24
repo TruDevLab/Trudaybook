@@ -168,7 +168,7 @@ struct ToolbarExtraButton: View {
         switch button {
         case .forward: String(localized: "Переслать выбранное письмо или встречу · ⇧⌘F")
         case .meeting: String(localized: "Назначить встречу с участниками выбранного письма")
-        case .openWindow: String(localized: "Открыть выбранное письмо в отдельном окне · ⌘O")
+        case .openWindow: String(localized: "Открыть выбранное письмо в отдельном окне · ⌥⌘O")
         case .saveLetter: String(localized: "Сохранить выбранное письмо файлом · ⇧⌘S")
         case .trash: String(localized: "Выбранные письма — в «Корзину» ящика · ⌫")
         case .today: String(localized: "К сегодняшнему дню · ⌘T")

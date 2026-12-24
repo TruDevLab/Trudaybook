@@ -16,7 +16,7 @@ final class AppUndoManager: UndoManager {
 /// Плашка внизу окна после архива и корзины: что случилось и «Отменить».
 /// Действие одной клавишей должно быть видно — и так же легко отменяться.
 struct UndoNotice: Identifiable, Equatable {
-    enum Kind { case archive, trash }
+    enum Kind { case archive, trash, move }
 
     let id = UUID()
     let kind: Kind
@@ -28,6 +28,8 @@ struct UndoNotice: Identifiable, Equatable {
             count == 1 ? String(localized: "Убрано в архив") : String(localized: "Убрано в архив: \(count)")
         case .trash:
             count == 1 ? String(localized: "Письмо в «Корзине»") : String(localized: "Писем в «Корзине»: \(count)")
+        case .move:
+            count == 1 ? String(localized: "Письмо перемещено") : String(localized: "Перемещено писем: \(count)")
         }
     }
 }
@@ -38,7 +40,7 @@ struct UndoBanner: View {
 
     var body: some View {
         HStack(spacing: Space.lg) {
-            Label(notice.text, systemImage: notice.kind == .archive ? "archivebox" : "trash")
+            Label(notice.text, systemImage: notice.kind == .move ? "folder" : notice.kind == .archive ? "archivebox" : "trash")
             Button("Отменить") { model.undoFromNotice() }
                 .buttonStyle(.borderless)
                 .foregroundStyle(Color.accentColor)

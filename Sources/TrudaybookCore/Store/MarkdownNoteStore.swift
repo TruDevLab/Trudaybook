@@ -99,6 +99,8 @@ public struct MarkdownNoteStore: Sendable {
     }
     /// Дерево без скрытых каталогов, пакетов и ссылок. Содержимое обычных
     /// Markdown-файлов нужно для поиска и общего указателя тегов.
+    /// Если ежедневные записи и обычные файлы в одном корне, читаем
+    /// каждый файл один раз. Дата в подпапке остаётся обычным именем.
     public func tree(excluding excluded: URL? = nil) throws -> (folders: [String], notes: [StoredNote]) {
         var folders: [String] = []
         var notes: [StoredNote] = []
@@ -113,10 +115,67 @@ public struct MarkdownNoteStore: Sendable {
                 return url.standardizedFileURL.path != excluded.standardizedFileURL.path
             }
             folders += children
-            notes += entries.notes
+            if folder.isEmpty, excluded?.standardizedFileURL.path == root.path {
+                notes += entries.notes.map { note in
+                    let path = String(note.key.dropFirst(Self.filePrefix.count))
+                    let day = key(for: path)
+                    guard NoteKeys.isDayKey(day) else { return note }
+                    return StoredNote(key: day, text: note.text, updated: note.updated)
+                }
+            } else {
+                notes += entries.notes
+            }
             pending += children
         }
         return (folders, notes)
+    }
+
+    /// Имя файла можно сократить и очистить, текст запроса сохраняем
+    /// полностью. Пишем один раз, чтобы при ошибке не осталось пустышки.
+    public func createFreeNote(in folder: String, from text: String, template: String,
+                               date: String, fallbackTitle: String, dailyRoot: URL?) throws -> String {
+        let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let first = input.prefix { !$0.isNewline }
+        let title = first.isEmpty ? fallbackTitle : String(first).replacingOccurrences(
+            of: #"^#{1,6}\s+"#, with: "", options: .regularExpression)
+        let name = MarkdownNotes.safeTitle(title) ?? fallbackTitle
+        let usesTitle = MarkdownNotes.content(template).body.contains("{{title}}")
+        var content = MarkdownNotes.template(template, date: date, title: title)
+        if !content.isEmpty, !content.hasSuffix("\n") { content += "\n" }
+        if !input.isEmpty {
+            let body = usesTitle ? input.dropFirst(first.count).trimmingCharacters(in: .newlines)
+                : "# " + title + input.dropFirst(first.count)
+            if !body.isEmpty {
+                if !content.isEmpty, !content.hasSuffix("\n\n") { content += "\n" }
+                content += body + "\n"
+            }
+        }
+        return try writeFreeNote(content, in: folder, named: name, dailyRoot: dailyRoot)
+    }
+
+    /// При захвате имя файла заполняют отдельно. Первая строка выделения
+    /// может быть кодом или частью таблицы, поэтому оставляем её на месте.
+    public func createFreeNote(in folder: String, title: String, body: String, template: String,
+                               date: String, dailyRoot: URL?) throws -> String {
+        guard let name = MarkdownNotes.safeTitle(title) else { throw CocoaError(.fileWriteInvalidFileName) }
+        var content = MarkdownNotes.template(template, date: date, title: name)
+        if !content.isEmpty {
+            if !content.hasSuffix("\n") { content += "\n" }
+            if !content.hasSuffix("\n\n") { content += "\n" }
+        }
+        return try writeFreeNote(content + body, in: folder, named: name, dailyRoot: dailyRoot)
+    }
+
+    private func writeFreeNote(_ content: String, in folder: String, named name: String, dailyRoot: URL?) throws -> String {
+        // ГГГГ-ММ-ДД.md в общей папке зарезервирован для заметки дня.
+        let reserved = folder.isEmpty && dailyRoot?.path == root.path && NoteKeys.isDayKey(name)
+        var index = reserved ? 2 : 1
+        while true {
+            let filename = name + (index == 1 ? "" : " (\(index))") + ".md"
+            let key = fileKey(for: folder.isEmpty ? filename : folder + "/" + filename)
+            do { try write(content, key: key, createOnly: true); return key }
+            catch let failure as CocoaError where failure.code == .fileWriteFileExists { index += 1 }
+        }
     }
 
     public func rename(_ key: String, to title: String) throws -> String {

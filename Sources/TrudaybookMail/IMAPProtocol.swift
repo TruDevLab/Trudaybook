@@ -44,6 +44,37 @@ public enum IMAPResponse: Equatable, Sendable {
     case continuation(String)
 }
 
+/// COPYUID приходит отдельным OK при MOVE или в завершающей строке COPY.
+/// Для команд из чата нужен ровно один UID, иначе следующая команда
+/// с этой репликой может затронуть чужое письмо.
+struct IMAPCopyUID: Sendable {
+    let uidValidity: UInt32
+    let uid: UInt32
+
+    init(uidValidity: UInt32, uid: UInt32) {
+        self.uidValidity = uidValidity
+        self.uid = uid
+    }
+
+    init?(_ responses: [IMAPResponse], moving source: UInt32) {
+        for response in responses {
+            let code: String
+            switch response {
+            case .status("OK", let value?, _), .tagged(_, "OK", let value?, _): code = value
+            default: continue
+            }
+            let parts = code.split(separator: " ")
+            guard parts.count == 4, parts[0].uppercased() == "COPYUID",
+                  let validity = UInt32(parts[1]), validity > 0, UInt32(parts[2]) == source,
+                  let target = UInt32(parts[3]), target > 0 else { continue }
+            uidValidity = validity
+            uid = target
+            return
+        }
+        return nil
+    }
+}
+
 public enum IMAPParseError: Error, Equatable {
     case unexpectedEnd
     case malformed(String)

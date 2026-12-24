@@ -20,7 +20,12 @@ struct InspectorView: View {
                 SelectionSummary()
             } else if let item = model.selectedItem {
                 switch item.kind {
-                case .mail: MailDetail(item: item)
+                case .mail:
+                    if model.showsMailConversations {
+                        MailConversationView(item: item).id(model.chatMoves.identity(item.id))
+                    } else {
+                        MailDetail(item: item)
+                    }
                 // Своя `id`: разрешение «Загрузить картинки» и высота описания —
                 // у каждой встречи свои, на следующую не переходят.
                 case .event: EventDetail(item: item).id(item.id)
@@ -172,7 +177,7 @@ private struct ActionButtons: View {
 
 // MARK: - Письмо
 
-private struct MailDetail: View {
+struct MailDetail: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
     let item: TimelineItem
@@ -302,7 +307,7 @@ private struct MailDetail: View {
 }
 
 /// Начатый ответ — прямо над письмом: продолжить, не открывая «Черновики».
-private struct ReplyDraftPlaque: View {
+struct ReplyDraftPlaque: View {
     @EnvironmentObject private var model: AppModel
     let item: TimelineItem
     let draft: TimelineItem
@@ -381,7 +386,7 @@ struct OpenInWindowButton: View {
             HeaderIcon(symbol: "macwindow.on.rectangle")
         }
         .buttonStyle(.plain)
-        .labelHelp(String(localized: "Открыть письмо в отдельном окне · ⌘O"))
+        .labelHelp(String(localized: "Открыть письмо в отдельном окне · ⌥⌘O"))
     }
 }
 
@@ -392,7 +397,7 @@ private struct SelectionSummary: View {
     var body: some View {
         let items = model.selectionItems
         let letters = items.filter { $0.kind == .mail }
-        let archivable = items.filter { model.availability(of: .archive, for: $0).isEnabled }
+        let archivable = items.filter { model.listAvailability(of: .archive, for: $0).isEnabled }
         VStack(spacing: Space.xl) {
             if model.showsDashboard {
                 HStack {
@@ -566,6 +571,7 @@ struct RemoteImagesNotice: View {
 struct LetterBodyPane: View {
     let letter: MailBody
     let allowRemote: Bool
+    let messageID: String?
     /// Письмо на белом листе или в цветах темы; `nil` — как выбрано для всех
     /// писем (`AppModel.letterOnWhite`), а в тёмной теме письмо со своими
     /// цветами — на листе само.
@@ -575,7 +581,8 @@ struct LetterBodyPane: View {
 
     var body: some View {
         MailBodyView(body: letter, allowRemote: allowRemote,
-                     paper: PaperToggle.isOn(paper, letter: letter, model: model, dark: colorScheme == .dark))
+                     paper: PaperToggle.isOn(paper, letter: letter, model: model, dark: colorScheme == .dark),
+                     messageID: messageID)
     }
 }
 
@@ -956,6 +963,7 @@ final class MailWebView: WKWebView, NSSearchFieldDelegate {
             menu.insertItem(item, at: 0)
             menu.insertItem(.separator(), at: 1)
         }
+        if selected { CaptureSources.addCommand(to: menu, for: self) }
         let useless: Set<String> = ["WKMenuItemIdentifierOpenImageInNewWindow", "WKMenuItemIdentifierDownloadImage"]
         guard let index = menu.items.firstIndex(where: { useless.contains($0.identifier?.rawValue ?? "") }) else { return }
         menu.items.filter { useless.contains($0.identifier?.rawValue ?? "") }.forEach(menu.removeItem)
@@ -1954,7 +1962,7 @@ struct ComposerView: View {
         updated.bcc = PeopleField.merged(bcc, typed: bccText)
         updated.subject = subject
         updated.text = text.string
-        let rendered = RichTextHTML.render(text)
+        let rendered = RichTextHTML.render(text, signature: appliedSignature)
         updated.html = rendered.html
         updated.inlineImages = rendered.images
         updated.recoveryRichText = NoteRichText.rtf(text, type: .rtfd)

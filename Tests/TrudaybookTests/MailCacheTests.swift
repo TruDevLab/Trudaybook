@@ -42,7 +42,8 @@ struct MailCacheSealingTests {
         func header(_ id: String) -> Data { Data("Message-ID: <\(id)>\r\nSubject: x\r\n\r\n".utf8) }
         try cache.upsert([
             CachedMessage(mailbox: "INBOX", uid: 1, internalDate: Date(), flags: [], header: header("a@x"), size: 1),
-            CachedMessage(mailbox: "INBOX", uid: 2, internalDate: Date(), flags: [], header: header("b@x"), size: 1),
+            CachedMessage(mailbox: "INBOX", uid: 2, internalDate: Date(), flags: [],
+                          header: Data("References: <a@x>\r\n".utf8) + header("b@x"), size: 1),
             CachedMessage(mailbox: "INBOX", uid: 3, internalDate: Date(), flags: [], header: header("a@x"), size: 1),
         ], account: "a")
         try cache.markMoved([1, 2], mailbox: "INBOX", account: "a")

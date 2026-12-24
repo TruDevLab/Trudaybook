@@ -15,6 +15,7 @@ final class NoteSession: ObservableObject {
     let visualEditor = VisualNoteController()
     @Published private(set) var key: String?
     @Published private(set) var problem: String?
+    private(set) var hasUnsavedEdits = false
     private var loadedText = ""
     private var loadedFolder: URL?
     private weak var model: AppModel?
@@ -51,7 +52,7 @@ final class NoteSession: ObservableObject {
     }
 
     /// Открыть заметку. Та же — не перечитывается (курсор остаётся на месте).
-    func open(_ key: String, model: AppModel, automaticTitle: Bool = false) {
+    func open(_ key: String, model: AppModel, automaticTitle: Bool = false, atEnd: Bool = false) {
         if key == self.key, loadedFolder == model.noteFolder(for: key) {
             model.prepareDailyNote(key)
             return
@@ -65,7 +66,7 @@ final class NoteSession: ObservableObject {
         self.automaticTitle = automaticTitle
         namingBaseline = model.noteContent(key)
         initialPosition = nil
-        if automaticTitle || newDaily {
+        if automaticTitle || newDaily || atEnd {
             let source = namingBaseline as NSString
             let placeholder = source.range(of: String(localized: "Новая заметка"))
             if automaticTitle, model.noteFreeTemplate.contains("{{title}}"), placeholder.location != NSNotFound {
@@ -81,6 +82,7 @@ final class NoteSession: ObservableObject {
         if rename { finishNaming() } else { namingTask?.cancel(); automaticTitle = false }
         key = nil
         problem = nil
+        hasUnsavedEdits = false
         loadedKey = nil
         editor.load(NoteRichText.plain(""))
         visualEditor.load("", key: "", store: nil, editable: false)
@@ -93,6 +95,7 @@ final class NoteSession: ObservableObject {
 
     func reload(forceSource: Bool = false) {
         guard let key, let model else { return }
+        hasUnsavedEdits = false
         let content: String
         do {
             content = try model.readNote(key)?.text ?? ""
@@ -135,16 +138,23 @@ final class NoteSession: ObservableObject {
     }
 
     private func save(_ plain: String) {
-        guard let key, let model, loadedKey == key, plain != loadedText else { return }
-        guard loadedFolder == model.noteFolder(for: key) else { return }
-        if model.saveNote(plain, key: key, origin: self, expected: loadedText) {
+        guard let key, let model, loadedKey == key else { return }
+        if plain == loadedText {
+            if hasUnsavedEdits { hasUnsavedEdits = false; problem = nil }
+            return
+        }
+        if loadedFolder == model.noteFolder(for: key), model.saveNote(plain, key: key, origin: self, expected: loadedText) {
             loadedText = plain
             problem = nil
+            hasUnsavedEdits = false
             // При возврате из исходника визуальный редактор получит новый документ.
             visualEditor.cache(plain, key: key, store: model.noteStore(for: key))
             scheduleTitle()
         }
-        else { problem = String(localized: "Правки не сохранены. Скопируйте текст перед обновлением.") }
+        else {
+            hasUnsavedEdits = true
+            problem = String(localized: "Правки не сохранены. Скопируйте текст перед обновлением.")
+        }
     }
 
     /// Новая заметка получает имя по первой содержательной строке. Пока

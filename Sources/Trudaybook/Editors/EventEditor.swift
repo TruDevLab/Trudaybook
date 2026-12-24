@@ -33,6 +33,8 @@ final class EventEditorState: ObservableObject {
     /// (общая настройка или своя отметка встречи).
     @Published var autoJoin: Bool?
     var autoJoinInitial: Bool?
+    @Published var captureConsent: CaptureLinkConsent?
+    @Published var captureProblem: String?
     /// Выбор ссылки на созвон под «Местом» (`MeetingLinkPicker`).
     @Published var showLinkPicker = false
     @Published var creatingTelemost = false
@@ -43,6 +45,7 @@ final class EventEditorState: ObservableObject {
         original = request.draft
         kind = request.kind
         listID = request.reminderListID
+        captureConsent = request.capture
     }
 }
 
@@ -92,8 +95,12 @@ struct EventEditorSheet: View {
                 }
                 .padding(Space.xxl)
             }
+            if let problem = state.captureProblem {
+                InlineNotice(problem).font(.callout).padding(.horizontal, Space.xxl)
+            }
             footer
         }
+        .disabled(request.capture != nil && model.isSavingEvent)
         .frame(width: 720)
         .frame(maxHeight: .infinity)
         .animation(Motion.move, value: showsPlanner)
@@ -132,7 +139,8 @@ struct EventEditorSheet: View {
 
     /// Планировщик — только когда есть кого звать.
     private var showsPlanner: Bool {
-        state.kind == .meeting && hasGuests && canInvite && model.scheduling != nil && !state.draft.isAllDay
+        state.kind == .meeting && hasGuests && canInvite && !state.draft.isAllDay
+            && model.schedulingService(forCalendar: state.draft.calendarID) != nil
     }
 
     private var sheetHeight: CGFloat {
@@ -209,8 +217,12 @@ struct EventEditorSheet: View {
                     }
                 }
             }
-            Divider()
-            autoJoinRow
+            if request.capture != nil {
+                captureAutoJoinRow
+            } else {
+                Divider()
+                autoJoinRow
+            }
         }
         if showsPlanner {
             EditorCard {
@@ -326,6 +338,31 @@ struct EventEditorSheet: View {
         }
     }
 
+    /// Исключение из общей настройки можно надёжно привязать только к ID.
+    /// Поиск по теме и времени у двух внешних приглашений может дать чужую встречу.
+    @ViewBuilder
+    private var captureAutoJoinRow: some View {
+        let current = CaptureLinkConsent(state.draft, autoJoin: model.autoJoinMeetings)
+        if !current.links.isEmpty {
+            Divider()
+            labeled(String(localized: "Созвон"), systemImage: "video") {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Toggle(isOn: Binding(
+                        get: { state.captureConsent == current },
+                        set: { state.captureConsent = $0 ? current : nil }
+                    )) {
+                        Text(current.autoJoin
+                             ? String(localized: "Сохранить ссылки с включённым автоподключением")
+                             : String(localized: "Сохранить ссылки с выключенным автоподключением"))
+                    }
+                    .toggleStyle(GlassCheckboxStyle())
+                    Text("Действует общая настройка. Для этой встречи её можно изменить после сохранения.")
+                        .font(.caption).foregroundStyle(Palette.secondaryText)
+                }
+            }
+        }
+    }
+
     /// День, начало, конец; «весь день».
     private var timeRow: some View {
         labeled(String(localized: "Когда"), systemImage: "clock") {
@@ -432,7 +469,8 @@ struct EventEditorSheet: View {
         labeled(String(localized: "Участники"), systemImage: "person.2") {
             VStack(alignment: .leading, spacing: Space.sm) {
                 if canInvite || model.options.demo {
-                    PeopleField(people: $state.draft.attendees, text: $state.attendeeText, fieldLabel: String(localized: "Участники"))
+                    PeopleField(people: $state.draft.attendees, text: $state.attendeeText, fieldLabel: String(localized: "Участники"),
+                                calendarID: state.draft.calendarID)
                 } else if hasGuests {
                     PersonChips(people: $state.draft.attendees)
                     InlineNotice(String(localized: "Участников можно пригласить только во встречу календаря Exchange — выберите его у темы"))
@@ -452,7 +490,7 @@ struct EventEditorSheet: View {
 
     private var plannerKey: String {
         let addresses = ([myAddress] + state.draft.attendees.map(\.address)).compactMap { $0?.lowercased() }
-        return "\(EWSDay.key(state.draft.start))|\(addresses.joined(separator: ","))"
+        return "\(state.draft.calendarID ?? "")|\(EWSDay.key(state.draft.start))|\(addresses.joined(separator: ","))"
     }
 
     private var rows: [ScheduleRow] {
@@ -464,7 +502,12 @@ struct EventEditorSheet: View {
         var people: [ScheduleRow] = [
             ScheduleRow(id: "me", title: String(localized: "Вы"), detail: myAddress ?? "", availability: availability(myAddress)),
         ]
-        people += state.draft.attendees.enumerated().map { index, person in
+        var seen = Set([myAddress?.lowercased()].compactMap { $0 })
+        let guests = state.draft.attendees.filter { person in
+            guard let address = person.normalizedAddress else { return true }
+            return seen.insert(address).inserted
+        }
+        people += guests.enumerated().map { index, person in
             ScheduleRow(id: "p\(index)-\(person.address ?? "")", title: person.name ?? person.address ?? "",
                         detail: person.address ?? "", availability: availability(person.address))
         }
@@ -523,8 +566,8 @@ struct EventEditorSheet: View {
 
     private func loadAvailability() async {
         let key = plannerKey
-        let found = await model.availability(for: state.draft.attendees, me: myAddress, day: state.draft.start)
-        guard key == plannerKey else { return }
+        let found = await model.availability(for: state.draft.attendees, calendarID: state.draft.calendarID, day: state.draft.start)
+        guard !Task.isCancelled, key == plannerKey else { return }
         state.availability = found
         state.loadedKey = key
     }
@@ -573,7 +616,9 @@ struct EventEditorSheet: View {
                     save(.thisEvent)
                 }
             }
-            .keyboardShortcut(.defaultAction)
+            // Повтор Return из панели захвата не должен разослать приглашения
+            // в только что открывшемся окне.
+            .keyboardShortcut(request.capture == nil ? .defaultAction : KeyboardShortcut(.return, modifiers: .command))
             .buttonStyle(.borderedProminent)
             .disabled(model.isSavingEvent || state.creatingTelemost || (state.kind == .meeting && !canInvite && hasGuests)
                       || (state.kind == .reminder && state.draft.title.trimmingCharacters(in: .whitespaces).isEmpty))
@@ -585,7 +630,9 @@ struct EventEditorSheet: View {
 
     private var saveTitle: String {
         if state.kind == .reminder { return String(localized: "Создать напоминание") }
-        guard hasGuests, canInvite else { return String(localized: "Сохранить") }
+        // При сохранении учитывается и введённый, ещё не оформленный плашкой адрес.
+        let willInvite = hasGuests || !PeopleField.merged([], typed: state.attendeeText).isEmpty
+        guard willInvite, canInvite else { return String(localized: "Сохранить") }
         return request.editing == nil ? String(localized: "Отправить приглашения") : String(localized: "Сохранить и разослать")
     }
 
@@ -598,16 +645,36 @@ struct EventEditorSheet: View {
     private func saveReminder() {
         let reminder = ReminderDraft(title: state.draft.title, due: state.hasDue ? state.draft.start : nil,
                                      hasTime: state.dueHasTime, notes: state.draft.notes, listID: state.listID)
-        Task { _ = await model.saveReminder(reminder) }
+        if request.capture != nil {
+            saveCapture(state.draft, reminder: reminder)
+        } else {
+            Task { _ = await model.saveReminder(reminder, editorID: request.id) }
+        }
     }
 
     private func save(_ scope: RecurrenceScope) {
         var draft = state.draft
         draft.attendees = PeopleField.merged(draft.attendees, typed: state.attendeeText)
+        if request.capture != nil {
+            saveCapture(draft)
+            return
+        }
         // Отметку встречи — только если её меняли: иначе встреча и дальше
         // следует общей настройке.
         let autoJoin = state.autoJoin.flatMap { $0 == state.autoJoinInitial ? nil : $0 }
         Task { _ = await model.saveEvent(request, draft: draft, scope: scope, autoJoin: autoJoin) }
+    }
+
+    private func saveCapture(_ draft: EventDraft, reminder: ReminderDraft? = nil) {
+        state.captureProblem = nil
+        let consent = state.captureConsent
+        Task {
+            do {
+                try await model.saveCaptureEditor(request, draft: draft, consent: consent, reminder: reminder)
+            } catch {
+                state.captureProblem = error.localizedDescription
+            }
+        }
     }
 
     private var deleteTitle: String {
@@ -675,13 +742,15 @@ struct PeopleField: View {
     var preferredSuggestions: [Person] = []
     var inputFocus: FocusState<Bool>.Binding? = nil
     var fieldLabel: String? = nil
+    var calendarID: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.sm) {
             if !people.isEmpty {
                 PersonChips(people: $people)
             }
-            AttendeeSearch(placeholder: placeholder, text: $text, exclude: people, preferredSuggestions: preferredSuggestions, inputFocus: inputFocus, fieldLabel: fieldLabel) { person in
+            AttendeeSearch(placeholder: placeholder, text: $text, exclude: people, preferredSuggestions: preferredSuggestions,
+                           inputFocus: inputFocus, fieldLabel: fieldLabel, calendarID: calendarID) { person in
                 Self.add(person, to: &people)
             }
         }
@@ -721,6 +790,7 @@ struct AttendeeSearch: View {
     var preferredSuggestions: [Person] = []
     var inputFocus: FocusState<Bool>.Binding? = nil
     var fieldLabel: String? = nil
+    var calendarID: String? = nil
     @FocusState private var localFocus: Bool
     let add: (Person) -> Void
     @ViewState private var suggestions: [Person] = []
@@ -738,6 +808,12 @@ struct AttendeeSearch: View {
                     splitTyped()
                     lookup()
                 }
+                .onChange(of: calendarID) { _, _ in
+                    // При смене ящика не отправляем прежний запрос в новую адресную книгу.
+                    search?.cancel()
+                    suggestions = []
+                }
+                .onDisappear { search?.cancel() }
                 .suggestionKeys(count: suggestions.count, highlighted: $highlighted) { suggestions = [] }
             if !suggestions.isEmpty {
                 SuggestionList(people: suggestions, highlighted: highlighted) { person in
@@ -786,7 +862,7 @@ struct AttendeeSearch: View {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             let preferred = preferredSuggestions.filter { $0.formatted.localizedCaseInsensitiveContains(query) }
-            let found = await model.suggestions(for: query)
+            let found = await model.suggestions(for: query, calendarID: calendarID)
             guard !Task.isCancelled, text.trimmingCharacters(in: .whitespaces) == query else { return }
             var seen = chosen
             suggestions = (preferred + found).filter { person in

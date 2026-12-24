@@ -239,8 +239,10 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
 
     func textViewDidChangeTypingAttributes(_ notification: Notification) { refreshFormat() }
 
-    /// Меню правой кнопки: «ИИ» с правками выделенного — над пунктами системы.
+    /// Общий делегат для писем и Markdown-заметок. Создание из выделения
+    /// доступно даже при выключенной модели.
     func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+        if view.selectedRange().length > 0 { CaptureSources.addCommand(to: menu, for: view) }
         guard onRewrite != nil, selection() != nil else { return menu }
         let submenu = NSMenu()
         for action in ModelPrompts.Rewrite.allCases {
@@ -828,10 +830,11 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
 
 /// Поле, которое вставляет картинки и файлы по ⌘V
 /// (`RichTextController.pasteSpecial`).
-final class PastingTextView: NSTextView {
+class PastingTextView: NSTextView {
     weak var controller: RichTextController?
 
     override func paste(_ sender: Any?) {
+        guard isEditable else { return }
         if controller?.pasteSpecial(from: .general) == true { return }
         super.paste(sender)
     }
@@ -845,7 +848,13 @@ struct RichTextEditorView: NSViewRepresentable {
     var autofocus = true
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = PastingTextView.scrollableTextView()
+        let scroll = Self.makeScrollView(controller: controller, using: PastingTextView.self)
+        if autofocus { DispatchQueue.main.async { controller.focus() } }
+        return scroll
+    }
+
+    static func makeScrollView(controller: RichTextController, using type: PastingTextView.Type) -> NSScrollView {
+        let scroll = type.scrollableTextView()
         scroll.drawsBackground = false
         guard let text = scroll.documentView as? NSTextView else { return scroll }
         (text as? PastingTextView)?.controller = controller
@@ -865,7 +874,6 @@ struct RichTextEditorView: NSViewRepresentable {
         text.selectedTextAttributes = [.backgroundColor: RichTextController.selectionColor]
         text.delegate = controller
         controller.textView = text
-        if autofocus { DispatchQueue.main.async { controller.focus() } }
         return scroll
     }
 
@@ -882,15 +890,17 @@ struct RichFormatControls<Extras: View>: View {
     @ObservedObject var editor: RichTextController
     let noteTools: Bool
     let images: Bool
+    let shortcuts: Bool
     @ViewBuilder let extras: Extras
     @ViewState private var compact = false
     @ViewState private var advancedExpanded = false
 
-    init(editor: RichTextController, noteTools: Bool = false, images: Bool = false,
+    init(editor: RichTextController, noteTools: Bool = false, images: Bool = false, shortcuts: Bool = true,
          @ViewBuilder extras: () -> Extras) {
         self.editor = editor
         self.noteTools = noteTools
         self.images = images
+        self.shortcuts = shortcuts
         self.extras = extras()
     }
 
@@ -932,13 +942,13 @@ struct RichFormatControls<Extras: View>: View {
     }
 
     @ViewBuilder private var basicControls: some View {
-        RichFormatButton(symbol: "bold", help: String(localized: "Жирный (⌘B)"), selected: editor.format.bold, key: "b") {
+        RichFormatButton(symbol: "bold", help: String(localized: "Жирный (⌘B)"), selected: editor.format.bold, key: shortcuts ? "b" : nil) {
             editor.toggleBold(); editor.focus()
         }
-        RichFormatButton(symbol: "italic", help: String(localized: "Курсив (⌘I)"), selected: editor.format.italic, key: "i") {
+        RichFormatButton(symbol: "italic", help: String(localized: "Курсив (⌘I)"), selected: editor.format.italic, key: shortcuts ? "i" : nil) {
             editor.toggleItalic(); editor.focus()
         }
-        RichFormatButton(symbol: "underline", help: String(localized: "Подчёркнутый (⌘U)"), selected: editor.format.underline, key: "u") {
+        RichFormatButton(symbol: "underline", help: String(localized: "Подчёркнутый (⌘U)"), selected: editor.format.underline, key: shortcuts ? "u" : nil) {
             editor.toggleUnderline(); editor.focus()
         }
     }

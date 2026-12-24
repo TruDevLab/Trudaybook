@@ -104,6 +104,15 @@ public final class CombinedMailProvider: MailProvider {
         try await box(ofItem: itemID).provider.moveToInbox(itemID, messageID: messageID)
     }
 
+    public func moveMessage(_ item: TimelineItem, to folderID: String) async throws -> TimelineItem? {
+        let box = try box(ofItem: item.id)
+        // Общие папки годятся только для просмотра. Получатель операции —
+        // конкретная папка того же ящика, откуда взято письмо.
+        guard let target = Self.parseFolder(folderID), target.account == box.accountID,
+              target.account == item.mail?.accountID, !target.folder.isEmpty else { throw Failure.unknownAccount }
+        return try await box.provider.moveMessage(item, to: target.folder)
+    }
+
     public func send(_ mail: OutgoingMail, replyingTo itemID: String?) async throws {
         let box: Box
         if let accountID = mail.accountID {
@@ -194,6 +203,10 @@ public final class CombinedMailProvider: MailProvider {
             items += try await target.box.provider.messages(inFolder: target.folder, from: from, to: to)
         }
         return items.sorted { $0.time > $1.time }
+    }
+
+    public func localMessages() async -> [TimelineItem] {
+        (try? await gather(boxes) { await $0.provider.localMessages() }) ?? []
     }
 
     public func search(_ text: String, inFolder folderID: String?, fullText: Bool) async throws -> [TimelineItem] {

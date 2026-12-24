@@ -167,7 +167,7 @@ public actor IMAPMailProvider: MailProvider {
         else { operationWaiters.removeFirst().resume() }
     }
 
-    private func perform<T>(_ body: () async throws -> T) async throws -> T {
+    private func perform<T>(retry: Bool = true, _ body: () async throws -> T) async throws -> T {
         await acquireOperation()
         defer { releaseOperation() }
         try Task.checkCancellation()
@@ -176,9 +176,10 @@ public actor IMAPMailProvider: MailProvider {
             return try await body()
         } catch {
             guard Self.isConnectionLoss(error) else { throw error }
-            log("соединение оборвалось (\(error.localizedDescription)) — переподключаюсь")
             loggedIn = false
             await client.disconnect()
+            guard retry else { throw error }
+            log("соединение оборвалось (\(error.localizedDescription)) — переподключаюсь")
             try await connected()
             return try await body()
         }
@@ -217,11 +218,19 @@ public actor IMAPMailProvider: MailProvider {
         statusHandler?(new)
     }
 
+    /// После смены UIDVALIDITY тот же номер может указывать на чужое
+    /// письмо. Сбрасываем и разобранные заголовки, и данные на диске.
+    private func checkVersion(_ uidValidity: UInt32, mailbox: String) throws {
+        guard cache.uidValidity(mailbox: mailbox, account: account.id) != uidValidity else { return }
+        try cache.resetIfNeeded(uidValidity: uidValidity, mailbox: mailbox, account: account.id)
+        headers = headers.filter { !$0.key.hasPrefix("\(mailbox)\u{1}") }
+    }
+
     /// Привести кэш папки к серверу начиная с `since`: новое скачать,
     /// пропавшее (переложили с телефона) убрать, у остального обновить флаги.
     private func syncMailbox(_ name: String, since: Date) async throws {
         let selection = try await client.select(name)
-        try cache.resetIfNeeded(uidValidity: selection.uidValidity, mailbox: name, account: account.id)
+        try checkVersion(selection.uidValidity, mailbox: name)
 
         let onServer = Set(try await client.uidSearch("SINCE \(IMAPDate.searchDay(since))"))
         let known = Set(cache.uids(mailbox: name, account: account.id, since: since))
@@ -364,6 +373,75 @@ public actor IMAPMailProvider: MailProvider {
         }
         try cache.markMoved([uid], mailbox: mailbox, account: account.id)
         changeHandler?()
+    }
+
+    public func moveMessage(_ item: TimelineItem, to folderID: String) async throws -> TimelineItem? {
+        guard MailItemID.account(of: item.id) == account.id, item.mail?.accountID == account.id,
+              item.mail?.movedAway == false, let (folder, uid) = Self.parse(item.id), uid > 0,
+              folder != folderID, !IMAPArgument.needsLiteral(folder), !IMAPArgument.needsLiteral(folderID)
+        else { throw MoveError.unsupported }
+
+        // Если соединение оборвалось после COPY, повтор может создать вторую копию.
+        return try await perform(retry: false) {
+            let capabilities = await client.capabilities
+            let targetRole = role(of: folderID)
+            // Обычный EXPUNGE затронул бы и чужие пометки удаления.
+            guard capabilities.contains("MOVE") || capabilities.contains("UIDPLUS"),
+                  mailboxes.contains(where: { $0.rawName == folderID && $0.isSelectable }),
+                  role(of: folder) != .drafts, targetRole != .drafts else { throw MoveError.unsupported }
+            guard let source = cache.message(uid: uid, mailbox: folder, account: account.id),
+                  !source.flags.contains(MailCache.movedFlag), parsed(source).messageID == item.mail?.messageID else {
+                throw MailNetworkError.server(String(localized: "письма больше нет на сервере"))
+            }
+            try await verifyMoveSource(source)
+            var copy = try await client.uidMoveOne(uid, to: folderID)
+            defer { changeHandler?() }
+            if copy == nil { copy = try? await findMovedMessage(source, in: folderID) }
+            do {
+                let keep = role(of: folder) == .inbox && targetRole != .trash && targetRole != .junk
+                return try recordMove(source, to: folderID, copy: copy, keepTimeline: keep)
+            } catch {
+                // Сервер уже подтвердил перенос, старый номер больше не действует.
+                try? cache.markMoved([uid], mailbox: folder, account: account.id)
+                log("перенос выполнен, не удалось обновить кэш")
+                return nil
+            }
+        }
+    }
+
+    /// MOVE отсутствующего UID тоже завершается OK. Перед действием проверяем,
+    /// что UID всё ещё относится к открытому письму, и оставляем тело для чата.
+    private func verifyMoveSource(_ source: CachedMessage) async throws {
+        let selection = try await client.select(source.mailbox)
+        let version = cache.uidValidity(mailbox: source.mailbox, account: account.id)
+        let needsBody = cache.body(uid: source.uid, mailbox: source.mailbox, account: account.id) == nil
+        let section = needsBody ? "BODY.PEEK[]" : "BODY.PEEK[HEADER]"
+        guard version == nil || version == selection.uidValidity,
+              let fetch = try await client.uidFetch([source.uid], items: "(UID \(section))").first(where: { $0.uid == source.uid }),
+              let data = fetch.section(needsBody ? "BODY[]" : "BODY[HEADER]"), data.starts(with: source.header) else {
+            throw MailNetworkError.server(String(localized: "письма больше нет на сервере"))
+        }
+        if needsBody { try cache.storeBody(data, uid: source.uid, mailbox: source.mailbox, account: account.id) }
+    }
+
+    /// Без COPYUID команда SEARCH даёт лишь кандидата. Если копий несколько
+    /// или заголовок отличается, не связываем реплику с догадкой.
+    private func findMovedMessage(_ source: CachedMessage, in mailbox: String) async throws -> IMAPCopyUID? {
+        guard let messageID = parsed(source).messageID else { return nil }
+        let selection = try await client.select(mailbox)
+        let found = try await client.uidSearchMessageID(messageID)
+        guard selection.uidValidity > 0, found.count == 1, let uid = found.first, uid > 0 else { return nil }
+        let fetched = try await client.uidFetch([uid], items: "(UID BODY.PEEK[HEADER])")
+        guard fetched.contains(where: { $0.uid == uid && $0.section("BODY[HEADER]") == source.header }) else { return nil }
+        return IMAPCopyUID(uidValidity: selection.uidValidity, uid: uid)
+    }
+
+    func recordMove(_ source: CachedMessage, to mailbox: String, copy: IMAPCopyUID?,
+                    keepTimeline: Bool) throws -> TimelineItem? {
+        if let copy { try checkVersion(copy.uidValidity, mailbox: mailbox) }
+        headers["\(source.mailbox)\u{1}\(source.uid)"] = nil
+        let moved = try cache.relocate(source, to: mailbox, uid: copy?.uid, keepTimeline: keepTimeline, account: account.id)
+        return moved.map(item)
     }
 
     public func moveToInbox(_ itemID: String, messageID: String?) async throws {
@@ -532,6 +610,10 @@ public actor IMAPMailProvider: MailProvider {
         try await perform { try await syncMailbox(folderID, since: start) }
         return cache.messages(mailbox: folderID, account: account.id, from: from, to: to)
             .map(item).filter { $0.mail?.movedAway != true }
+    }
+
+    public func localMessages() async -> [TimelineItem] {
+        await cache.localMessages(account: account.id, headers: headers, repliedMessageIDs: repliedMessageIDs)
     }
 
     public func search(_ text: String, inFolder folderID: String?, fullText: Bool) async throws -> [TimelineItem] {

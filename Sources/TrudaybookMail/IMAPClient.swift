@@ -270,6 +270,14 @@ public actor IMAPClient {
         return try await uidSearch("\(field) \(IMAPArgument.quoted(text))")
     }
 
+    /// Message-ID из заголовка не должен попадать в журнал команд.
+    func uidSearchMessageID(_ messageID: String) async throws -> [UInt32] {
+        let value = "<\(messageID)>"
+        let charset = IMAPArgument.needsLiteral(value) ? "CHARSET UTF-8 " : ""
+        return Self.searchResults(try await run("UID SEARCH \(charset)HEADER Message-ID",
+                                                literals: [Data(value.utf8)], redacted: true))
+    }
+
     private static func searchResults(_ responses: [IMAPResponse]) -> [UInt32] {
         responses.flatMap { response -> [UInt32] in
             guard case .data(let values) = response, values.first?.text?.uppercased() == "SEARCH" else { return [] }
@@ -295,16 +303,24 @@ public actor IMAPClient {
     /// пометкой «удалено» и вычисткой.
     public func uidMove(_ uids: [UInt32], to mailbox: String) async throws {
         guard !uids.isEmpty else { return }
+        _ = try await move(uids, to: mailbox)
+    }
+
+    func uidMoveOne(_ uid: UInt32, to mailbox: String) async throws -> IMAPCopyUID? {
+        IMAPCopyUID(try await move([uid], to: mailbox), moving: uid)
+    }
+
+    private func move(_ uids: [UInt32], to mailbox: String) async throws -> [IMAPResponse] {
         let set = IMAPArgument.uidSet(uids)
         if capabilities.contains("MOVE") {
-            try await run("UID MOVE \(set) \(IMAPArgument.quoted(mailbox))")
-            return
+            return try await run("UID MOVE \(set) \(IMAPArgument.quoted(mailbox))", includeCompletion: true)
         }
-        try await run("UID COPY \(set) \(IMAPArgument.quoted(mailbox))")
+        let responses = try await run("UID COPY \(set) \(IMAPArgument.quoted(mailbox))", includeCompletion: true)
         try await run("UID STORE \(set) +FLAGS.SILENT (\\Deleted)")
         // UID EXPUNGE трогает только эти письма, а простой EXPUNGE вычистил бы
         // и чужие пометки «удалено» — если сервер его не умеет, так и быть.
         try await run(capabilities.contains("UIDPLUS") ? "UID EXPUNGE \(set)" : "EXPUNGE")
+        return responses
     }
 
     /// Стереть письма из выбранной папки насовсем. Только для прежних версий
@@ -328,18 +344,36 @@ public actor IMAPClient {
 
     // MARK: - Обмен
 
+    // «Вся цепочка» ищет по теме письма. Сервер может повторить запрос
+    // в ответе, поэтому скрываем обе стороны обмена независимо от кодировки.
+    struct LogEntry {
+        let command: String
+        private let hidden: Bool
+
+        init(_ value: String, redacted: Bool) {
+            let search = value.hasPrefix("UID SEARCH ")
+            hidden = redacted || search
+            command = search ? "UID SEARCH ***" : redacted ? String(value.prefix { $0 != " " }) + " ***" : value
+        }
+
+        func response(_ status: String, _ text: String) -> String {
+            hidden ? status : "\(status) \(text)"
+        }
+    }
+
     /// Отправить команду и собрать ответы до завершающей строки с тегом.
     /// `NO` и `BAD` превращаются в ошибку с текстом сервера.
     ///
     /// Литералы дописываются в конец команды: ` {n}`, ожидание `+` от сервера,
     /// байты; следующий литерал — так же, с пробелом перед `{`.
     @discardableResult
-    func run(_ command: String, literals: [Data] = [], redacted: Bool = false) async throws -> [IMAPResponse] {
+    func run(_ command: String, literals: [Data] = [], redacted: Bool = false,
+             includeCompletion: Bool = false) async throws -> [IMAPResponse] {
         guard let stream else { throw MailNetworkError.closed }
         tagCounter += 1
         let tag = "t\(tagCounter)"
-        let shown = redacted ? (command.split(separator: " ").first.map(String.init) ?? "") + " ***" : command
-        log?("→ \(tag) \(shown)")
+        let entry = LogEntry(command, redacted: redacted)
+        log?("→ \(tag) \(entry.command)")
 
         var responses: [IMAPResponse] = []
         if literals.isEmpty {
@@ -369,11 +403,12 @@ public actor IMAPClient {
         while true {
             let response = try await readResponse()
             if case .tagged(let responseTag, let status, let code, let text) = response, responseTag == tag {
-                log?("← \(tag) \(status) \(text)")
+                log?("← \(tag) \(entry.response(status, text))")
                 guard status == "OK" else {
                     throw MailNetworkError.server([code.map { "[\($0)]" }, text].compactMap { $0 }.joined(separator: " "))
                 }
                 if let code, code.uppercased().hasPrefix("CAPABILITY") { parseCapabilities(code) }
+                if includeCompletion { responses.append(response) }
                 return responses
             }
             if case .data(let values) = response, values.first?.text?.uppercased() == "CAPABILITY" {
@@ -397,7 +432,8 @@ public actor IMAPClient {
         do {
             return try IMAPParser.parse(line)
         } catch {
-            throw MailNetworkError.protocolError(String(decoding: line.prefix(200), as: UTF8.self))
+            // Сырая строка может содержать заголовок или фрагмент тела письма.
+            throw MailNetworkError.protocolError("IMAP")
         }
     }
 

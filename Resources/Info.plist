@@ -99,6 +99,27 @@
 	<string>Trudaybook слушает микрофон, только пока вы диктуете вопрос ассистенту (речь распознаётся на этом Mac) или говорите по телефону SIP (голос уходит только собеседнику через вашу АТС).</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Создать в Trudaybook…</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>captureInTrudaybook</string>
+			<key>NSPortName</key>
+			<string>Trudaybook</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.utf8-plain-text</string>
+				<string>NSStringPboardType</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Trudaybook превращает в текст вопрос, который вы диктуете ассистенту. Распознавание — только на этом Mac, голос в интернет не уходит.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>

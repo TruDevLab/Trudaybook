@@ -166,6 +166,13 @@ final class VisualNoteController: NSObject, WKScriptMessageHandler, WKNavigation
 final class VisualNoteWebView: WKWebView {
     weak var editor: VisualNoteController?
 
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        if menu.items.contains(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierCopy" && $0.isEnabled }) {
+            CaptureSources.addCommand(to: menu, for: self)
+        }
+    }
+
     @objc func paste(_ sender: Any?) {
         if editor?.pasteImage(from: .general) != true { editor?.command("pasteText", NSPasteboard.general.string(forType: .string) ?? "") }
     }

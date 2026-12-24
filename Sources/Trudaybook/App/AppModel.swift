@@ -128,8 +128,18 @@ struct LaunchOptions {
     var incomingCall = false
     /// Разговор в тестовом режиме — для снимка панели: `--phone-call`.
     var phoneCall = false
-    /// Новое письмо с вложениями: `--new mail --attach`.
+    /// Текст в поле ответа мессенджера перед снимком: `--select mail --message "…"`.
+    var conversationMessage: String?
+    /// Тестовые вложения у нового письма или ответа в мессенджере: `--attach`.
     var attach = false
+    static var demoAttachments: [MailBody.Attachment] {
+        let sample = Data("Trudaybook\n".utf8)
+        return [
+            .init(name: "Budget-Q4.xlsx", size: 48_200,
+                  mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", data: sample),
+            .init(name: "Contract.pdf", size: 312_000, mimeType: "application/pdf", data: sample),
+        ]
+    }
     /// Пропущенные звонки в тестовом режиме — плитка слева: `--missed 2`.
     var missed = 0
     /// Письмо из файла `.eml` — отдельным окном: `--open-file /путь/письмо.eml`.
@@ -165,6 +175,8 @@ struct LaunchOptions {
     var clickProbe: String?
     /// `--key-probe "текст,esc,cmd+z"` — нажатия клавиш по очереди (`KeyProbe`).
     var keyProbe: String?
+    /// Только имена встроенных примеров. Текст захвата не попадает в аргументы процесса.
+    var captureSample: String?
     /// Повторяем изменение размеров тестового окна и замеряем время кадров.
     var resizeProbe = false
     var mailSwitchProbe = false
@@ -205,6 +217,7 @@ struct LaunchOptions {
             case "--phone": options.phone = true
             case "--day-calendar": options.dayCalendar = true
             case "--incoming-call": options.incomingCall = true
+            case "--message": options.conversationMessage = iterator.next()
             case "--attach": options.attach = true
             case "--missed": options.missed = iterator.next().flatMap(Int.init) ?? 1
             case "--phone-call":
@@ -229,6 +242,7 @@ struct LaunchOptions {
             case "--drag-probe-inactive": options.dragProbeInactive = true
             case "--click-probe": options.clickProbe = iterator.next()
             case "--key-probe": options.keyProbe = iterator.next()
+            case "--capture-sample": options.captureSample = iterator.next()
             case "--resize-probe": options.resizeProbe = true
             case "--mail-switch-probe": options.mailSwitchProbe = true
             case "--scroll-probe": options.scrollProbe = iterator.next()
@@ -311,6 +325,10 @@ final class AppModel: ObservableObject {
     @Published var selectedID: String? {
         didSet {
             guard selectedID != oldValue else { return }
+            // Перенос меняет только серверный номер. Не сбрасываем тело,
+            // фокус ввода и ручную пометку непрочитанного письма.
+            if updatingChatSelection { return }
+            resetChatContext()
             pendingSectionSelection = nil
             if clickedSelectionID != selectedID { clickedSelectionID = nil }
             if showsDashboard, dashboardListOpen, oldValue == nil, let selectedID {
@@ -925,6 +943,35 @@ final class AppModel: ObservableObject {
     @Published var groupThreads = UserDefaults.standard.bool(forKey: "groupThreads") {
         didSet { if !options.demo { UserDefaults.standard.set(groupThreads, forKey: "groupThreads") } }
     }
+    @Published var mailMessenger = UserDefaults.standard.bool(forKey: "mailMessenger") {
+        didSet {
+            guard oldValue != mailMessenger else { return }
+            if section == .mail && !showsDashboard && !isShowingDrafts { clearMultiSelection() }
+            if !options.demo { UserDefaults.standard.set(mailMessenger, forKey: "mailMessenger") }
+            // Снимок отправленных годится до следующего обновления и при
+            // возврате с обычного вида. Повторный запрос папки может быть дорогим.
+            if !mailMessenger { conversationCache = nil; resetChatContext() }
+        }
+    }
+
+    var showsMailConversations: Bool { mailMessenger && section == .mail && !showsDashboard && !isShowingDrafts }
+
+    @Published var groupMailByPerson = UserDefaults.standard.bool(forKey: "groupMailByPerson") {
+        didSet {
+            guard groupMailByPerson != oldValue else { return }
+            resetChatContext()
+            if showsMailConversations { clearMultiSelection() }
+            if !options.demo { UserDefaults.standard.set(groupMailByPerson, forKey: "groupMailByPerson") }
+        }
+    }
+
+    var chatsByPerson: Bool { showsMailConversations && groupMailByPerson }
+    var mailGrouping: Bool? { showsMailConversations ? groupMailByPerson : nil }
+
+    @Published var chatSignatureMode = ChatSignatureMode(rawValue: UserDefaults.standard.string(forKey: "chatSignatureMode") ?? "") ?? .hidden {
+        didSet { if !options.demo { UserDefaults.standard.set(chatSignatureMode.rawValue, forKey: "chatSignatureMode") } }
+    }
+
     /// Раскрытые диалоги (`MailThread.key`) — до перезапуска.
     @Published var expandedThreads: Set<String> = []
     @Published private var collapsedSearchThreads: Set<String> = []
@@ -1369,6 +1416,7 @@ final class AppModel: ObservableObject {
     /// Открытый редактор встречи: новой или существующей.
     @Published var eventEditor: EventEditorRequest?
     @Published private(set) var isSavingEvent = false
+    private var isCommittingCapture = false
     @Published var errorMessage: String?
     @Published private(set) var monthAnchor: Date
     /// Дни месяца, в которые есть встречи.
@@ -1444,6 +1492,9 @@ final class AppModel: ObservableObject {
     let calendar = Calendar.current
 
     private var mail: MailProvider
+    var quickMailProvider: any MailProvider { mail }
+    var quickMailExclusions: Set<String> { trashed.union(archiving) }
+    var quickMailPreviews: [String: String] { listPreviews }
     private var providers: [String: any AccountMailProvider] = [:]
     private var mailCache: MailCache?
     private var recoveryStore = DraftRecoveryStore()
@@ -1457,9 +1508,18 @@ final class AppModel: ObservableObject {
     /// Календарь macOS (или тестовый) плюс календари ящиков Exchange.
     private let calendarSource: CombinedCalendar
     private let systemCalendar: CalendarProvider
+    private var demoCapturedNotes = 0
+
+    func logDemoCaptureCounts() {
+        guard options.demo, options.captureSample != nil || options.keyProbe != nil,
+              let demo = systemCalendar as? DemoCalendar else { return }
+        let counts = demo.creationCounts
+        DebugLog.write("проба выделения: записано встреч \(counts.events), напоминаний \(counts.reminders)")
+        DebugLog.write("проба выделения: записано заметок \(demoCapturedNotes)")
+    }
     private var exchangeCalendars: [String: ExchangeCalendar] = [:]
-    /// Занятость коллег и адресная книга — от Exchange (или тестовые).
-    private(set) var scheduling: SchedulingService?
+    /// Общая адресная книга для писем (в деморежиме также источник занятости).
+    private var scheduling: SchedulingService?
     private let store: ItemStateStore
     private let clockOffset: TimeInterval
     private var allMail: [TimelineItem] = []
@@ -2036,6 +2096,7 @@ final class AppModel: ObservableObject {
             providers[account.id].map { CombinedMailProvider.Box(accountID: account.id, name: account.email, provider: $0) }
         }
         mail = boxes.isEmpty ? DemoMailProvider(clock: clock) : CombinedMailProvider(boxes)
+        resetConversationHistory()
         dashboardLoadGeneration += 1
         dashboardLoadTask?.cancel()
         dashboardLoadTask = nil
@@ -2316,6 +2377,10 @@ final class AppModel: ObservableObject {
         try? AccountStore.save(remaining)
         DebugLog.write("почта: ящик \(account.email) отключён")
         providers[accountID] = nil
+        for (id, draft) in conversationDrafts where draft.reply.accountID == accountID {
+            draft.detach()
+            conversationDrafts[id] = nil
+        }
         syncStatuses[accountID] = nil
         accounts = remaining
         let pins = todayPinnedDates.filter { !$0.key.hasPrefix("mail:\(accountID):") }
@@ -2547,6 +2612,15 @@ final class AppModel: ObservableObject {
         person.normalizedAddress.map { mail.ownAddresses.contains($0) } ?? false
     }
 
+    func correspondent(of item: TimelineItem) -> String {
+        guard let info = item.mail else { return item.subtitle }
+        if chatsByPerson {
+            return MailConversations.correspondent(of: info, ownAddresses: mail.ownAddresses).display
+        }
+        if isMine(info.from), let recipient = info.to.first ?? info.cc.first { return recipient.display }
+        return info.from.display
+    }
+
     struct ReplyTemplateError: Error, Equatable {
         let code: String
         let message: String
@@ -2589,6 +2663,7 @@ final class AppModel: ObservableObject {
     /// Диалоги списка: при включённой группировке — письма одной переписки
     /// вместе, иначе каждое письмо само по себе.
     var listThreads: [MailThread] {
+        if showsMailConversations { return conversations.threads }
         let items = listItems
         return threads(for: items, context: effectiveSearch.isEmpty ? [] : folderListBase)
     }
@@ -2605,6 +2680,197 @@ final class AppModel: ObservableObject {
         let threads: [MailThread]
     }
     private var threadCache: ThreadCache?
+
+    // В IMAP и Exchange чтение папки может включать синхронизацию за месяц.
+    // Один снимок на весь раздел, независимо от числа открытых переписок.
+    struct SentRequest: Equatable {
+        let provider: ObjectIdentifier
+        let folders: [String]
+        let revision: Int
+        let interval: Int
+    }
+
+    @Published private var sentRevision = 0
+    @Published private var conversationSent: [TimelineItem] = []
+    @Published private(set) var sentHistoryIncomplete = false
+    private var lastSentRequest: SentRequest?
+    private var conversationCache: (input: ConversationInput, result: MailConversations)?
+    private var conversationDrafts: [String: ConversationDraft] = [:]
+    @Published private(set) var chatMoves = ConversationMoves()
+    @Published var chatContext = ChatContext()
+    var chatChainTask: Task<Void, Never>?
+    @Published var chatArchiveRequest: ChatContext.ArchiveRequest?
+    @Published var chatArchivePreview: ChatContext.ArchivePreview?
+    private var updatingChatSelection = false
+    @Published private var chatHistoryRevision = 0
+
+    struct ChatHistoryRequest: Equatable {
+        let provider: ObjectIdentifier
+        let folders: Set<String>
+        let byPerson: Bool
+        let revision: Int
+    }
+
+    var chatHistoryRequest: ChatHistoryRequest? {
+        guard showsMailConversations, relatedTarget == nil else { return nil }
+        // Не включаем черновики, спам, корзину и папки отключённых ящиков.
+        let allowed = folders.filter { [.inbox, .sent, .archive, .other].contains($0.role) }
+        guard !allowed.isEmpty else { return nil }
+        return ChatHistoryRequest(provider: ObjectIdentifier(mail), folders: Set(allowed.map(\.id)),
+                                  byPerson: groupMailByPerson, revision: chatHistoryRevision)
+    }
+
+    @Published private var chatHistory: MailConversations.History? {
+        didSet { openHistory = nil }
+    }
+    private var openHistory: (thread: MailThread, excluded: Set<String>, letters: [TimelineItem])?
+
+    func loadChatHistory() async {
+        guard !Task.isCancelled else { return }
+        chatHistory = nil
+        guard let request = chatHistoryRequest else { return }
+        let source = mail
+        let history = await Self.localHistory(source, request: request)
+        guard !Task.isCancelled, source === mail, request == chatHistoryRequest else { return }
+        chatHistory = history
+    }
+
+    /// Расшифровка заголовков и сборка указателя по адресам не должны
+    /// задерживать набор ответа. На сервер за старыми письмами не обращаемся.
+    private nonisolated static func localHistory(_ source: any MailProvider,
+                                                 request: ChatHistoryRequest) async -> MailConversations.History {
+        let local = await source.localMessages()
+        let combined = source is CombinedMailProvider
+        let letters = local.filter { item in
+            guard let folder = chatFolderID(item, combined: combined) else { return false }
+            return request.folders.contains(folder)
+        }
+        return MailConversations.History(letters, ownAddresses: source.ownAddresses, groupByPerson: request.byPerson)
+    }
+
+    func conversation(for item: TimelineItem) -> MailThread {
+        let index = conversations
+        func containsLetter(_ thread: MailThread) -> Bool { thread.items.contains { $0.id == item.id } }
+        guard var thread = index.threads.first(where: containsLetter)
+                ?? index.detached.flatMap({ containsLetter($0) ? $0 : nil }) else {
+            return MailThread(key: "letter:\(item.id)", items: [item])
+        }
+        guard relatedTarget == nil, let chatHistory else { return thread }
+        let excluded = trashed.union(archiving)
+        if let cached = openHistory, cached.thread == thread, cached.excluded == excluded {
+            return MailThread(key: thread.key, items: cached.letters)
+        }
+        let current = listFolderID
+        let inSent = folders.contains { $0.id == current && $0.role == .sent }
+        let letters = chatHistory.letters(in: thread, excluding: excluded,
+                                            recentSent: inSent ? folderItems : conversationSent)
+        openHistory = (thread, excluded, letters)
+        thread.items = letters
+        return thread
+    }
+
+    func hasChatDraft(for id: String) -> Bool { conversationDrafts[id]?.isEmpty == false }
+
+    /// Цель ответа фиксируется до первой правки. Смена строки или обновление
+    /// списка не должны подставлять в набранный текст другого адресата.
+    func conversationDraft(for item: TimelineItem) -> ConversationDraft? {
+        if let draft = conversationDrafts[item.id] { return draft }
+        guard var reply = windowReply(to: item, body: nil, all: true) else { return nil }
+        if !options.demo { reply.accountID = item.mail?.accountID ?? reply.accountID }
+        let draft = ConversationDraft(model: self, id: item.id, reply: reply)
+        conversationDrafts[item.id] = draft
+        return draft
+    }
+
+    func releaseEmptyDraft(_ draft: ConversationDraft) {
+        if draft.isEmpty, !draft.sending, conversationDrafts[draft.id] === draft {
+            conversationDrafts[draft.id] = nil
+        }
+    }
+
+    var sentRequest: SentRequest? {
+        guard showsMailConversations, relatedTarget == nil else { return nil }
+        let sent = folders.filter { $0.role == .sent }
+        let current = listFolderID
+        guard !sent.isEmpty, !sent.contains(where: { $0.id == current }) else { return nil }
+        // У общей папки один лимит на все ящики. Запрашиваем каждую отдельно.
+        let individual = sent.filter { $0.accountName != nil }
+        return SentRequest(provider: ObjectIdentifier(mail), folders: (individual.isEmpty ? sent : individual).map(\.id),
+                           revision: sentRevision, interval: Int(now.timeIntervalSince1970 / 300))
+    }
+
+    func loadConversationSent() async {
+        guard let request = sentRequest, request != lastSentRequest else { return }
+        let source = mail
+        var sent: [TimelineItem] = []
+        var incomplete = false
+        for folder in request.folders {
+            guard !Task.isCancelled, request == sentRequest else { return }
+            do { sent += try await source.messages(inFolder: folder, limit: 300) }
+            catch { incomplete = true }
+        }
+        guard !Task.isCancelled, request == sentRequest, source === mail else { return }
+        lastSentRequest = request
+        sentHistoryIncomplete = incomplete
+        conversationSent = sent
+        if let chain = chatContext.chain, !chain.loading, chatArchiveRequest == nil {
+            chatContext.chain?.letters = ConversationChain.letters(around: chain.anchor, among: chain.letters + sent)
+        }
+    }
+
+    private func resetConversationHistory() {
+        resetChatContext()
+        chatArchiveRequest = nil
+        chatMoves = ConversationMoves()
+        chatHistory = nil
+        lastSentRequest = nil
+        conversationCache = nil
+        sentHistoryIncomplete = false
+        conversationSent = []
+    }
+
+    private func sentMailChanged() {
+        sentRevision += 1
+        let current = listFolderID
+        if showsMailConversations && folders.contains(where: { $0.id == current && $0.role == .sent }) {
+            Task { await reloadList() }
+        }
+    }
+
+    private struct ConversationInput: Equatable {
+        let matches, folder, inbox, sent: [TimelineItem]
+        let moved: [TimelineItem]
+        let retainedID: String?
+        let excluded: Set<String>
+        let byPriority: Bool
+        let byPerson: Bool
+        let ownAddresses: Set<String>
+    }
+
+    private var conversations: MailConversations {
+        let current = listFolderID
+        let role = folders.first { $0.id == current }?.role
+        let related = relatedTarget != nil
+        let input = ConversationInput(
+            matches: listItems, folder: related ? [] : folderListBase,
+            inbox: !related && (role != .inbox || groupMailByPerson) ? allMail : [],
+            sent: !related && role != .sent ? conversationSent : [],
+            moved: related ? [] : chatMoves.context,
+            retainedID: selectedID.flatMap { chatMoves.item($0)?.id },
+            excluded: trashed.union(archiving), byPriority: sortByPriority,
+            byPerson: groupMailByPerson, ownAddresses: mail.ownAddresses
+        )
+        if let cache = conversationCache, cache.input == input { return cache.result }
+        let context = (input.moved + input.folder + input.inbox + input.sent).filter {
+            $0.mail?.movedAway != true && !input.excluded.contains($0.id)
+        }
+        let result = MailConversations(matches: input.matches, context: context, byPriority: input.byPriority,
+                                       groupByPerson: input.byPerson, ownAddresses: input.ownAddresses,
+                                       retaining: input.retainedID)
+        openHistory = nil
+        conversationCache = (input, result)
+        return result
+    }
 
     private func threads(for items: [TimelineItem], context: [TimelineItem]) -> [MailThread] {
         if let target = relatedTarget, !items.isEmpty { return [MailThread(key: "related:" + target.id, items: items)] }
@@ -2742,18 +3008,22 @@ final class AppModel: ObservableObject {
         return result
     }
 
-    func listPreview(of id: String) async -> String {
-        if let preview = listPreviews[id] { return preview }
-        // Полное тело без серверного сниппета — фоновая работа. Не ставим
-        // десятки запросов перед чтением выбранного письма.
+    // У списка и видимых реплик одна очередь. Не ставим десятки запросов
+    // перед чтением выбранного письма.
+    private func previewBody(of id: String, skipCached: Bool) async -> MailBody? {
         while previewLoading || selectionBodyTask != nil {
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return "" }
-            if let preview = listPreviews[id] { return preview }
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return nil }
+            if skipCached && listPreviews[id] != nil { return nil }
         }
-        guard !Task.isCancelled else { return "" }
+        guard !Task.isCancelled else { return nil }
         previewLoading = true
         defer { previewLoading = false }
-        guard let body = await fetchedBody(id) else { return "" }
+        return await fetchedBody(id)
+    }
+
+    func listPreview(of id: String) async -> String {
+        if let preview = listPreviews[id] { return preview }
+        guard let body = await previewBody(of: id, skipCached: true) else { return listPreviews[id] ?? "" }
         let preview = await Task.detached(priority: .utility) {
             let text = ReplyHistory.stripQuoted(MailModel.plainText(body))
             return String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(360))
@@ -2761,6 +3031,78 @@ final class AppModel: ObservableObject {
         if listPreviews.count >= 1000 { listPreviews.removeAll() }
         listPreviews[id] = preview
         return preview
+    }
+
+    /// Предпросмотр соседних реплик не меняет прочитанность. У обычных
+    /// вложений оставляем только имена, встроенные картинки входят в текст.
+    func conversationPreview(for item: TimelineItem) async -> (message: ConversationMessage, files: [String])? {
+        let id = item.id
+        let letter: MailBody?
+        if selectedID == id {
+            if body == nil { await selectionBodyTask?.value }
+            guard !Task.isCancelled, selectedID == id else { return nil }
+            letter = body
+        } else {
+            letter = await previewBody(of: id, skipCached: false)
+        }
+        guard let letter, !Task.isCancelled else { return nil }
+        let files = letter.attachments.filter { $0.contentID == nil }.map { AttachmentSaver.safeName($0.name) }
+        let sender = item.mail?.from.name
+        let message = await Task.detached(priority: .utility) { ConversationMessage(letter, sender: sender) }.value
+        return (message, files)
+    }
+
+    func loadChatChain(_ anchor: TimelineItem, known: [TimelineItem], liveID: UUID? = nil) async
+        -> (letters: [TimelineItem], incomplete: Bool)? {
+        let source = mail
+        let revision = chatHistoryRevision
+        let folders = chatFolders(for: anchor).filter { [.inbox, .sent, .archive, .other].contains($0.role) }
+        let allowed = Set(folders.map(\.id))
+        let combined = source is CombinedMailProvider
+        let subject = ThreadGrouping.searchSubject(anchor.title)
+        let account = anchor.mail?.accountID
+        // Не даём имени/теме собеседника склеить разные ящики. Из локальной
+        // истории нужны и письма с переименованной темой и теми же References.
+        let local = await (account.flatMap { providers[$0] as (any MailProvider)? } ?? source).localMessages()
+        guard !Task.isCancelled, source === mail else { return nil }
+        let excluded = trashed.union(archiving)
+        let base = known + chatMoves.context + allMail + folderItems + conversationSent + local
+        let candidates = await Task.detached(priority: .userInitiated) {
+            let candidates = base.filter { letter in
+                guard letter.mail?.accountID == account, !excluded.contains(letter.id),
+                      let folder = Self.chatFolderID(letter, combined: combined) else { return false }
+                return allowed.contains(folder)
+            }
+            return candidates
+        }.value
+        guard !Task.isCancelled, source === mail else { return nil }
+        if let liveID {
+            let cached = await Task.detached(priority: .userInitiated) {
+                ConversationChain.letters(around: anchor, among: candidates)
+            }.value
+            guard !Task.isCancelled, chatContext.chain?.id == liveID, revision == chatHistoryRevision else { return nil }
+            chatContext.chain?.letters = cached
+        }
+        var extra: [TimelineItem] = []
+        var incomplete = folders.isEmpty || subject.isEmpty
+        if !subject.isEmpty {
+            for folder in folders {
+                guard !Task.isCancelled, source === mail else { return nil }
+                do { extra += try await source.conversationCandidates(subject: subject, inFolder: folder.id) }
+                catch { incomplete = true }
+            }
+        }
+        guard !Task.isCancelled, source === mail else { return nil }
+        let rejected = trashed.union(archiving)
+        let additions = extra.filter { item in
+            guard !rejected.contains(item.id), let folder = Self.chatFolderID(item, combined: combined) else { return false }
+            return allowed.contains(folder)
+        }
+        let resolved = await Task.detached(priority: .userInitiated) {
+            ConversationChain.letters(around: anchor, among: candidates + additions)
+        }.value
+        guard !Task.isCancelled, source === mail, revision == chatHistoryRevision else { return nil }
+        return (resolved, incomplete)
     }
 
     /// Ищем во всех пользовательских папках, в том числе в отправленных.
@@ -2817,7 +3159,15 @@ final class AppModel: ObservableObject {
     /// Строки списка в порядке показа: у диалога — первое письмо и, если он
     /// раскрыт, остальные.
     func rows(of threads: [MailThread]) -> [ListRow] {
-        threads.flatMap { thread -> [ListRow] in
+        if showsMailConversations {
+            // Секции уже получены из listThreads. Не запускаем поиск и
+            // сортировку ещё раз для каждой даты.
+            let index = conversationCache?.result ?? conversations
+            return threads.compactMap { thread in
+                index.target(of: thread).map { ListRow(item: $0, thread: thread, isMember: false) }
+            }
+        }
+        return threads.flatMap { thread -> [ListRow] in
             guard thread.count > 1 else { return [ListRow(item: thread.head, thread: nil, isMember: false)] }
             let open = isThreadOpen(thread.key)
             var rows = [ListRow(item: thread.head, thread: thread, isMember: false)]
@@ -3047,21 +3397,13 @@ final class AppModel: ObservableObject {
         return true
     }
 
-    func createNote(in folder: String) -> String? {
-        guard let noteFiles else { return nil }
-        let title = String(localized: "Новая заметка")
-        let content = MarkdownNotes.template(noteFreeTemplate, date: noteKey(.day, for: now), title: title)
-        let template = content.isEmpty || content.hasSuffix("\n") ? content : content + "\n"
-        var index = 1
-        while true {
-            let name = title + (index == 1 ? "" : " (\(index))") + ".md"
-            let key = noteFiles.fileKey(for: folder.isEmpty ? name : folder + "/" + name)
-            do {
-                try noteFiles.write(template, key: key, createOnly: true)
-                return key
-            } catch let error as CocoaError where error.code == .fileWriteFileExists { index += 1 }
-            catch { errorMessage = String(localized: "Заметка не сохранилась: \(error.localizedDescription)"); return nil }
-        }
+    func createNote(in folder: String, from text: String = "") -> String? {
+        do {
+            guard let noteFiles else { throw CocoaError(.fileWriteNoPermission) }
+            return try noteFiles.createFreeNote(in: folder, from: text, template: noteFreeTemplate,
+                                                date: noteKey(.day, for: now), fallbackTitle: String(localized: "Новая заметка"),
+                                                dailyRoot: dailyNoteFiles?.root)
+        } catch { errorMessage = String(localized: "Заметка не сохранилась: \(error.localizedDescription)"); return nil }
     }
 
     func renameNote(_ key: String, title: String, expected: String) -> String? {
@@ -3493,7 +3835,9 @@ final class AppModel: ObservableObject {
     }
 
     func item(_ id: String?) -> TimelineItem? {
-        id.flatMap { byID[$0] }
+        guard let id else { return nil }
+        if showsMailConversations, let moved = chatMoves.item(id) { return moved }
+        return byID[id]
     }
 
     var selectedItem: TimelineItem? { item(selectedID) }
@@ -3511,7 +3855,13 @@ final class AppModel: ObservableObject {
     }
 
     func availability(of action: ItemAction, for item: TimelineItem) -> Availability {
-        StatusRules.availability(of: action, for: item, local: states[item.id], now: now)
+        if action == .archive, item.kind == .mail {
+            if chatMoves.destination(item.id) != nil { return .disabled(String(localized: "Письмо уже перемещено")) }
+            if showsMailConversations, chatFolder(for: item)?.role == .archive {
+                return .disabled(String(localized: "Письмо уже в архиве"))
+            }
+        }
+        return StatusRules.availability(of: action, for: item, local: states[item.id], now: now)
     }
 
     private func loadBody() {
@@ -4030,6 +4380,14 @@ final class AppModel: ObservableObject {
         }
         switch (action, item.kind) {
         case (.archive, .mail):
+            if showsMailConversations {
+                guard let archive = chatArchive(for: item) else {
+                    errorMessage = String(localized: "на сервере нет папки «Архив»")
+                    return
+                }
+                moveChatMessage(item, to: archive)
+                return
+            }
             // Первое письмо диалога уходит в архив вместе со всей цепочкой.
             let chain = threadTail(ofHead: id)
             archiveMail(item, accompanying: chain)
@@ -4078,8 +4436,7 @@ final class AppModel: ObservableObject {
         Task {
             let quoted = item.kind == .mail ? try? await mail.peekBody(of: id) : nil
             guard selectedID == id else { return }
-            var reply = ReplyBuilder.reply(to: item, body: quoted, all: all, ownAddresses: mail.ownAddresses)
-            reply?.accountID = senderAccount(for: item)
+            var reply = windowReply(to: item, body: quoted, all: all)
             if let prefill { reply?.text = prefill }
             draft = reply
             draftReplyTo = item.kind == .mail ? id : nil
@@ -4100,6 +4457,7 @@ final class AppModel: ObservableObject {
             defer { isSending = false }
             do {
                 try await mail.send(draft, replyingTo: replyTo)
+                sentMailChanged()
                 if let replyTo { mark(replyTo) { $0.answeredAt = self.now } }
                 if draftSerial == serial { self.draft = nil; draftReplyTo = nil }
                 if let id = draft.recoveryID { removeDraftRecovery(id) }
@@ -4162,6 +4520,199 @@ final class AppModel: ObservableObject {
         registerUndo(String(localized: "Вернуть в работу")) { $0.restore(before, select: id) }
     }
 
+    // MARK: - Папки отдельных реплик
+
+    private nonisolated static func chatFolderID(_ item: TimelineItem, combined: Bool) -> String? {
+        if let folder = MailItemID.folderID(of: item.id) { return folder }
+        guard let info = item.mail, let folder = info.mailboxID else { return nil }
+        return combined ? "\(info.accountID):\(folder)" : folder
+    }
+
+    func chatFolder(for item: TimelineItem) -> MailFolder? {
+        if let target = chatMoves.destination(item.id) { return target }
+        let id = Self.chatFolderID(item, combined: mail is CombinedMailProvider)
+        return folders.first { $0.id == id }
+    }
+
+    func chatFolders(for item: TimelineItem) -> [MailFolder] {
+        guard let account = item.mail?.accountID, MailItemID.account(of: item.id) == account else { return [] }
+        let combined = mail is CombinedMailProvider
+        let prefix = account + ":"
+        return folders.filter { $0.role != .drafts && (!combined || $0.id.hasPrefix(prefix)) }
+    }
+
+    func chatArchive(for item: TimelineItem) -> MailFolder? {
+        if let folder = chatFolders(for: item).first(where: { $0.role == .archive }) { return folder }
+        // Exchange создаёт отсутствующий архив при первом переносе.
+        guard let account = item.mail?.accountID, providers[account] is EWSMailProvider else { return nil }
+        return MailFolder(id: "\(account):\(EWSMailProvider.defaultArchiveID)", name: String(localized: "Архив"), role: .archive)
+    }
+
+    private func chatMoveOrigin(_ item: TimelineItem) -> MailFolder? {
+        guard !archiving.contains(item.id), !trashed.contains(item.id), !EmailFile.isFileItem(item.id),
+              conversationDrafts[item.id]?.sending != true,
+              let folder = chatFolder(for: item), folder.role != .drafts else { return nil }
+        return folder
+    }
+
+    func canMoveChatMessage(_ item: TimelineItem) -> Bool {
+        chatMoves.canMove(item) && chatMoveOrigin(item) != nil
+    }
+
+    func chatArchiveCandidates(_ chain: [TimelineItem]) -> [TimelineItem] {
+        guard showsMailConversations, let first = chain.first, chatArchive(for: first) != nil else { return [] }
+        return chatMoves.archiveCandidates(chain, origin: chatMoveOrigin)
+    }
+
+    func archiveChatChain(_ confirmed: [TimelineItem]) {
+        // Поиск мог обновиться за время подтверждения. Не расширяем
+        // выбор и не отправляем молча часть устаревшего списка.
+        guard let first = confirmed.first, let archive = chatArchive(for: first),
+              chatArchiveCandidates(confirmed).count == confirmed.count else {
+            errorMessage = String(localized: "Список писем изменился. Откройте цепочку и проверьте её ещё раз.")
+            return
+        }
+        moveChatMessages(confirmed, to: archive)
+    }
+
+    func moveChatMessage(_ item: TimelineItem, to destination: MailFolder) {
+        guard showsMailConversations, canMoveChatMessage(item), chatFolder(for: item)?.id != destination.id,
+              chatFolders(for: item).contains(destination) || chatArchive(for: item) == destination else { return }
+        moveChatMessages([item], to: destination)
+    }
+
+    private var chatMoveWorkers: [String: Task<Void, Never>] = [:]
+    private var pendingChatChains: Set<String> = []
+    var hasPendingChatChain: Bool { !pendingChatChains.isEmpty }
+
+    private typealias ChatMove = (item: TimelineItem, origin: MailFolder)
+
+    private func moveChatMessages(_ items: [TimelineItem], to destination: MailFolder) {
+        let steps: [ChatMove] = items.compactMap { item in chatFolder(for: item).map { (item, $0) } }
+        guard steps.count == items.count, !items.isEmpty else { return }
+        let ids = items.map(\.id)
+        let key = "chat-move:\(UUID().uuidString)"
+        let source = mail
+        let archive = destination.role == .archive
+        if ids.count > 1 { pendingChatChains.insert(key) }
+        chatMoves.begin(items, to: destination)
+        registerUndo(archive ? String(localized: "В архив") : String(localized: "Перенос"),
+                     notice: archive ? .archive : .move, count: ids.count) { [weak source] model in
+            if model.cancelServer(key) {
+                model.pendingChatChains.remove(key)
+                if source === model.mail { model.chatMoves.cancel(ids) }
+            } else if ids.count > 1 {
+                model.errorMessage = String(localized: "Перенос уже начался. Вернуть письма можно через меню каждого сообщения.")
+            } else {
+                model.errorMessage = String(localized: "Перенос уже начался. Вернуть письмо можно через меню сообщения.")
+            }
+        }
+        deferToServer(key) { [weak self] in
+            guard let self else { return }
+            // С этого момента отмена уже недоступна, но при выходе
+            // из приложения нужно дождаться и оставшихся писем.
+            let worker = Task { await self.performChatMoves(steps, to: destination, source: source) }
+            chatMoveWorkers[key] = worker
+            await worker.value
+            chatMoveWorkers[key] = nil
+            pendingChatChains.remove(key)
+        }
+    }
+
+    private func performChatMoves(_ steps: [ChatMove], to destination: MailFolder, source: any MailProvider) async {
+        var remaining = steps[...]
+        var confirmed = 0
+        var sentChanged = false
+        var problem: String?
+        while let (item, origin) = remaining.first {
+            let id = item.id
+            if source === mail { await readWorkers[id]?.value }
+            guard source === mail, chatMoves.isPending(id), conversationDrafts[id]?.sending != true,
+                  folders.contains(where: { $0.id == origin.id && $0.role == origin.role }) else {
+                problem = String(localized: "Список писем изменился. Откройте цепочку и проверьте её ещё раз.")
+                break
+            }
+            do {
+                let moved = try await source.moveMessage(item, to: destination.id)
+                confirmed += 1
+                if origin.role == .sent || destination.role == .sent { sentChanged = true }
+                if source === mail { finishChatMove(item, from: origin, to: destination, moved: moved) }
+            } catch {
+                problem = MailAccounts.describe(error)
+                // Только отсутствие конкретного письма не затрагивает
+                // следующий перенос. После обрыва связи повтор опасен.
+                guard source === mail, case MailNetworkError.gone = error else { break }
+                chatMoves.cancel(id)
+            }
+            remaining.removeFirst()
+        }
+        if source === mail {
+            if !remaining.isEmpty { chatMoves.cancel(remaining.map { $0.item.id }) }
+            if confirmed > 0 {
+                // Номера обновляем сразу. Перечитывать всю историю чата
+                // и «Отправленные» достаточно один раз на всю цепочку.
+                if sentChanged { sentMailChanged() }
+                chatHistoryRevision += 1
+                scheduleLiveSearch()
+                // Настоящие ящики сами вызывают mailChanged после записи кэша.
+                if providers.isEmpty { await mailChanged() }
+            }
+        }
+        if let problem {
+            errorMessage = steps.count == 1
+                ? String(localized: "Не удалось переместить письмо: \(problem)")
+                : String(localized: "Сервер подтвердил перенос \(confirmed) из \(steps.count) писем в архив. \(problem)")
+        }
+    }
+
+    private func finishChatMove(_ item: TimelineItem, from origin: MailFolder, to destination: MailFolder,
+                                moved: TimelineItem?) {
+        let id = item.id
+        chatMoves.finish(id, moved: moved)
+        updateChainAfterMove(item, moved: moved)
+        // Реальное письмо теперь в другой папке. Открытый чат сохраняет
+        // цель ответа и переписку, список слева следует фильтру папки.
+        if origin.id == listFolderID || listFolderID == "all:\(origin.role.rawValue)" {
+            folderItems.removeAll { $0.id == id }
+        }
+        liveMatches.removeAll { $0.id == id }
+        searchResults?.removeAll { $0.id == id }
+        conversationSent.removeAll { $0.id == id }
+        if let index = relatedResults.firstIndex(where: { $0.id == id }) {
+            relatedResults[index] = moved ?? item
+        }
+        if let moved, moved.id != id {
+            if let label = labels[id] { setLabel(label.label, for: moved.id, source: label.source) }
+            if let priority = priorities[id] {
+                do {
+                    try store.setPriority(priority, for: moved.id)
+                    priorities[moved.id] = priority
+                } catch {
+                    errorMessage = String(localized: "Приоритет не сохранился: \(error.localizedDescription)")
+                }
+            }
+            if let draft = conversationDrafts.removeValue(forKey: id) {
+                draft.relocate(to: moved.id)
+                conversationDrafts[moved.id] = draft
+            }
+            if manualReadSuppression.remove(id) != nil { manualReadSuppression.insert(moved.id) }
+            if selectedID == id {
+                updatingChatSelection = true
+                selectedID = moved.id
+                updatingChatSelection = false
+                if body == nil { loadBody() }
+            }
+        }
+        if destination.role == .inbox, let moved {
+            if item.time < mailCutoff { loadMail(since: item.time) }
+            mark(moved.id) { $0 = LocalState(reopenedAt: self.now) }
+        } else if origin.role == .inbox && destination.role != .trash && destination.role != .junk {
+            mark(id) { $0.archivedAt = self.now }
+        } else {
+            recompute()
+        }
+    }
+
     // MARK: - Переместить во Входящие
 
     /// `Message-ID` писем, которые унесли во Входящие на сервере: там у них
@@ -4174,6 +4725,9 @@ final class AppModel: ObservableObject {
     func canReopen(_ item: TimelineItem) -> Bool {
         guard item.kind == .mail else { return states[item.id] != nil }
         guard let info = item.mail, !EmailFile.isFileItem(item.id), !isMine(info.from) else { return false }
+        if showsMailConversations {
+            return canMoveChatMessage(item) && chatFolder(for: item)?.role != .inbox
+        }
         // Письмо таймлайна лежит в кэше Входящих — даже унесённое в архив:
         // по этой копии сервер его не найдёт. Переносят его из папки архива.
         if allMail.contains(where: { $0.id == item.id }) || dashboardInboxHistory.contains(where: { $0.id == item.id }) || todayPinnedHistory.contains(where: { $0.id == item.id }) ||
@@ -4185,7 +4739,12 @@ final class AppModel: ObservableObject {
     /// копия получает отметку «вернули»: она перекрывает и «отвечено»
     /// с сервера, и порог старых писем, — письмо снова ждёт разбора.
     func moveToInbox(_ id: String) {
+        guard chatMoves.destination(id) == nil else { return }
         guard let item = item(id), let info = item.mail, !EmailFile.isFileItem(id), canReopen(item) else { return }
+        if showsMailConversations, let inbox = chatFolders(for: item).first(where: { $0.role == .inbox }) {
+            moveChatMessage(item, to: inbox)
+            return
+        }
         if item.time < mailCutoff { loadMail(since: item.time) }
         if let messageID = info.messageID { pendingReopen.insert(messageID) }
         folderItems.removeAll { $0.id == id }
@@ -4377,6 +4936,7 @@ final class AppModel: ObservableObject {
 
     /// Новая встреча: с ближайших получаса выбранного дня (или с `start`), на полчаса.
     func startNewEvent(at start: Date? = nil, attendees: [Person] = []) {
+        guard !keepCaptureEditor() else { return }
         defer { eventEditor?.reminderListID = newReminderListID }
         let begin = start ?? defaultEventStart(on: day)
         let draft = EventDraft(start: begin, end: begin.addingTimeInterval(Double(newEventMinutes) * 60),
@@ -4387,6 +4947,7 @@ final class AppModel: ObservableObject {
     /// Новая встреча с заполненными полями — из карточки ассистента.
     /// Сохраняет и рассылает приглашения человек сам, в окне встречи.
     func startNewEvent(title: String, start: Date, end: Date?, attendees: [Person], location: String) {
+        guard !keepCaptureEditor() else { return }
         let draft = EventDraft(title: title, start: start,
                                end: end ?? start.addingTimeInterval(Double(newEventMinutes) * 60),
                                location: location, calendarID: newEventCalendarID, attendees: attendees)
@@ -4396,7 +4957,7 @@ final class AppModel: ObservableObject {
 
     /// MCP передаёт поля обычному редактору. Уже открытую форму не подменяем.
     func openMCPEvent(_ draft: EventDraft) -> Bool {
-        guard eventEditor == nil, !isSavingEvent else { return false }
+        guard eventEditorAvailable else { return false }
         let calendars = eventCalendars.filter { draft.attendees.isEmpty || $0.supportsAttendees }
         guard let target = calendars.first(where: { $0.id == newEventCalendarID }) ?? calendars.first else { return false }
         var proposed = draft
@@ -4404,6 +4965,104 @@ final class AppModel: ObservableObject {
         eventEditor = EventEditorRequest(draft: proposed, editing: nil)
         eventEditor?.reminderListID = newReminderListID
         return true
+    }
+
+    private var eventEditorAvailable: Bool { eventEditor == nil && !isSavingEvent }
+
+    /// Другой запрос из приложения не должен подменять уже переданное выделение.
+    private func keepCaptureEditor() -> Bool {
+        guard eventEditor?.capture != nil else { return false }
+        EventEditorWindow.bringForward(model: self)
+        return true
+    }
+
+    static func hasCaptureLink(_ draft: EventDraft) -> Bool {
+        !CaptureLinkConsent.links(in: draft).isEmpty
+    }
+
+    /// Панель не владеет текущим письмом, редактором календаря и выбранным днём.
+    /// Смену раздела можно запросить только при открытии созданной заметки.
+    func commitCapture(_ action: CaptureAction) async throws {
+        guard !isCommittingCapture else {
+            throw CalendarError.notAllowed(String(localized: "Дождитесь окончания записи."))
+        }
+        isCommittingCapture = true
+        defer { isCommittingCapture = false }
+        switch action {
+        case .reminder(let draft):
+            try await createCapturedReminder(draft)
+        case .event(let draft, let consent, let openEditor):
+            let route = try CaptureMeeting.route(draft, calendars: eventCalendars, editorAvailable: eventEditorAvailable,
+                                                 autoJoin: autoJoinMeetings, linkConsent: consent, openEditor: openEditor)
+            switch route {
+            case .save:
+                try await createCapturedMeeting(draft)
+            case .editor(let approval):
+                eventEditor = EventEditorRequest(draft: draft, editing: nil, reminderListID: newReminderListID,
+                                                 capture: approval)
+            }
+        case .mail(let proposed):
+            guard (accounts.contains(where: { $0.id == proposed.accountID }) && !isMissingAccount(proposed))
+                    || (options.demo && accounts.isEmpty && proposed.accountID == nil) else {
+                throw CalendarError.notAllowed(String(localized: "Выберите доступный ящик отправителя."))
+            }
+            // Из выделения разрешены только видимые поля нового письма. Данные
+            // ответа, вложения, HTML и идентификаторы старого черновика не переносим.
+            var outgoing = newDraft(to: proposed.to, subject: proposed.subject, text: proposed.text)
+            outgoing.accountID = proposed.accountID
+            ComposeWindow.show(outgoing, model: self, fromCapture: true)
+        case .note(let title, let text, let folder, let open):
+            do {
+                guard let noteFiles else { throw CocoaError(.fileWriteNoPermission) }
+                let key = try noteFiles.createFreeNote(in: folder, title: title, body: text, template: noteFreeTemplate,
+                                                      date: noteKey(.day, for: currentTime), dailyRoot: dailyNoteFiles?.root)
+                if options.demo { demoCapturedNotes += 1 }
+                finishCapturedNote(key, open: open)
+            } catch {
+                throw CalendarError.notAllowed(String(localized: "Заметка не сохранилась: \(error.localizedDescription)"))
+            }
+        }
+    }
+
+    private func createCapturedReminder(_ draft: ReminderDraft) async throws {
+        guard !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw CalendarError.notAllowed(String(localized: "Укажите название напоминания."))
+        }
+        guard reminderLists.contains(where: { $0.id == draft.listID }) else {
+            throw CalendarError.unavailableDestination(.reminders)
+        }
+        try await calendarSource.createReminder(draft)
+        Task { await reload() }
+    }
+
+    private func createCapturedMeeting(_ draft: EventDraft) async throws {
+        try await calendarSource.create(draft)
+        // Запись уже завершена. Закрытие панели не должно ждать загрузки
+        // всей почты и занятости за месяц с удалённого сервера.
+        Task {
+            await reload()
+            await loadBusyDays()
+        }
+    }
+
+    /// Внешний редактор обслуживает только свой запрос. Согласие на ссылку
+    /// сверяем повторно после правок в окне и изменений в настройках.
+    func saveCaptureEditor(_ request: EventEditorRequest, draft: EventDraft, consent: CaptureLinkConsent?,
+                           reminder: ReminderDraft? = nil) async throws {
+        guard request.capture != nil, eventEditor?.id == request.id, !isSavingEvent else {
+            throw CalendarError.notAllowed(String(localized: "Закончите работу в открытом редакторе встречи или напоминания."))
+        }
+        isSavingEvent = true
+        defer { isSavingEvent = false }
+        if let reminder {
+            try await createCapturedReminder(reminder)
+        } else {
+            let current = CaptureLinkConsent(draft, autoJoin: autoJoinMeetings)
+            _ = try CaptureMeeting.route(draft, calendars: eventCalendars, editorAvailable: true,
+                                         autoJoin: autoJoinMeetings, linkConsent: current == consent ? current.autoJoin : nil)
+            try await createCapturedMeeting(draft)
+        }
+        if eventEditor?.id == request.id { eventEditor = nil }
     }
 
     // MARK: - Ассистенту
@@ -4465,14 +5124,23 @@ final class AppModel: ObservableObject {
         Array(allMail.sorted { $0.time > $1.time }.prefix(limit))
     }
 
+    /// Ящик могли отключить, пока открыто окно письма. После удаления
+    /// последнего ящика тестовый источник не должен принять реальный черновик.
+    private func isMissingAccount(_ draft: OutgoingMail) -> Bool {
+        guard !options.demo, let id = draft.accountID else { return false }
+        return providers[id] == nil
+    }
+
     /// Отправить письмо из отдельного окна (не черновик правой панели).
     /// Ошибку — словами, для самого окна.
     func send(_ draft: OutgoingMail, replyingTo: String? = nil) async -> String? {
+        if isMissingAccount(draft) { return String(localized: "Выберите доступный ящик отправителя.") }
         guard !(draft.to + draft.cc + draft.bcc).isEmpty else { return String(localized: "Не указан получатель") }
         sendingInWindows += 1
         defer { sendingInWindows -= 1 }
         do {
             try await mail.send(draft, replyingTo: replyingTo)
+            sentMailChanged()
             if let id = draft.recoveryID { removeDraftRecovery(id) }
             if let replyingTo { mark(replyingTo) { $0.answeredAt = self.now } }
             if let handle = draft.draftHandle { await deleteDraft(handle) }
@@ -4493,6 +5161,39 @@ final class AppModel: ObservableObject {
     /// Встречи и напоминания за период — для контекста ассистента.
     func calendarItems(from: Date, to: Date) async -> [TimelineItem] {
         decorate(await calendarSource.items(from: from, to: to))
+    }
+
+    /// Общий календарь при обычном чтении обращается к Exchange. В палитре
+    /// используем его уже загруженные встречи и отдельную выборку macOS.
+    func quickCalendarItems(in span: Range<Date>, extraDay: Bool = false) async -> [TimelineItem] {
+        if options.demo {
+            return await systemCalendar.items(from: span.lowerBound, to: span.upperBound)
+        }
+        let local = await EventKitCalendar.localSearchItems(in: span, hidden: hiddenCalendars,
+                                                           includeReminders: !extraDay)
+        guard !Task.isCancelled else { return [] }
+        return extraDay ? local : local + exchangeCalendars.values.flatMap(\.localSearchItems)
+    }
+
+    var quickNavigationProblem: String? {
+        if draft != nil { return String(localized: "Сохраните или завершите письмо перед сменой раздела") }
+        if notesSectionState.session.hasUnsavedEdits {
+            return String(localized: "Правки не сохранены. Скопируйте текст перед обновлением.")
+        }
+        return nil
+    }
+
+    func openQuickDay(_ date: Date, selecting item: TimelineItem? = nil) {
+        show(.calendar, restore: false)
+        assistantOpen = false
+        dayCalendarOpen = false
+        phoneOpen = false
+        showCalendar(.day)
+        show(day: date)
+        // Если искали вне открытого месяца, карточка должна стать доступна
+        // сразу, пока обычная загрузка дня ещё ждёт сервер.
+        if let item { byID[item.id] = decorate([item]).first }
+        selectedID = item?.id
     }
 
     /// Человек по тому, как его назвала модель: адрес («Имя <a@b>» или
@@ -4562,6 +5263,7 @@ final class AppModel: ObservableObject {
 
     /// Новая встреча на весь день — «Создать» или заготовку завели в полосу дня.
     func startNewEvent(allDayOn date: Date) {
+        guard !keepCaptureEditor() else { return }
         let start = calendar.startOfDay(for: date)
         startNewEvent(at: start)
         eventEditor?.draft.isAllDay = true
@@ -4748,9 +5450,23 @@ final class AppModel: ObservableObject {
         await fetchedBody(id)
     }
 
-    /// Ответ для отдельного окна с собственным черновиком.
+    /// Совпадения отправителя с одним из своих адресов недостаточно:
+    /// письмо могло прийти из другого подключённого ящика.
+    private func continuingSent(_ item: TimelineItem) -> Bool {
+        guard showsMailConversations else { return false }
+        if let folder = MailItemID.folderID(of: item.id) {
+            return folders.contains { $0.id == folder && $0.role == .sent }
+        }
+        // У тестового провайдера имя папки не входит в идентификатор.
+        if conversationSent.contains(where: { $0.id == item.id }) { return true }
+        let current = listFolderID
+        return folders.contains { $0.id == current && $0.role == .sent } && folderItems.contains { $0.id == item.id }
+    }
+
+    /// Единый выбор адресата для панели и отдельного окна.
     func windowReply(to item: TimelineItem, body: MailBody?, all: Bool) -> OutgoingMail? {
-        var reply = ReplyBuilder.reply(to: item, body: body, all: all, ownAddresses: mail.ownAddresses)
+        var reply = ReplyBuilder.reply(to: item, body: body, all: all, ownAddresses: mail.ownAddresses,
+                                       continuingSent: continuingSent(item))
         reply?.accountID = senderAccount(for: item)
         return reply
     }
@@ -4825,6 +5541,9 @@ final class AppModel: ObservableObject {
 
     /// Сохранить черновик в «Черновики» ящика. Ошибка — словами, для окна письма.
     func saveDraft(_ mail: OutgoingMail) async -> Result<String, ReplyTemplateError> {
+        if isMissingAccount(mail) {
+            return .failure(.init(code: "draft", message: String(localized: "Выберите доступный ящик отправителя.")))
+        }
         if options.demo, options.demoDraftFailure {
             return .failure(.init(code: "draft", message: String(localized: "Не удалось обновить")))
         }
@@ -4953,6 +5672,7 @@ final class AppModel: ObservableObject {
     /// Встреча из файла `.ics` — окном новой встречи. Текст файла в журнал
     /// не пишется; большой файл (выгрузка календаря) не читается.
     private func openCalendarFile(_ url: URL) {
+        guard !keepCaptureEditor() else { return }
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         guard size <= CalendarFile.maxSize, let data = try? Data(contentsOf: url),
               let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1),
@@ -4993,9 +5713,13 @@ final class AppModel: ObservableObject {
 
     /// Встречу — в редактор; у повторяющейся — вместе с правилом серии.
     func startEditing(_ item: TimelineItem) {
+        guard !keepCaptureEditor() else { return }
+        let previousEditor = eventEditor?.id
         Task {
             do {
                 let draft = try await calendarSource.draft(for: item)
+                // За время чтения календаря уже могли открыть другой черновик.
+                guard eventEditor?.id == previousEditor else { return }
                 eventEditor = EventEditorRequest(draft: draft, editing: item)
             } catch {
                 errorMessage = String(localized: "Встреча не открылась: \(MailAccounts.describe(error))")
@@ -5005,6 +5729,7 @@ final class AppModel: ObservableObject {
 
     /// Встречу с этими людьми — например, из письма.
     func startMeeting(with item: TimelineItem) {
+        guard !keepCaptureEditor() else { return }
         guard let info = item.mail else { return startNewEvent() }
         let people = ([info.from] + info.to + info.cc).filter { !isMine($0) }
         var unique: [Person] = []
@@ -5032,7 +5757,7 @@ final class AppModel: ObservableObject {
                 try await calendarSource.create(draft)
                 if let autoJoin { await setAutoJoin(autoJoin, forCreated: draft) }
             }
-            eventEditor = nil
+            if eventEditor?.id == request.id { eventEditor = nil }
             show(day: draft.start)
             await reload()
             await loadBusyDays()
@@ -5108,6 +5833,7 @@ final class AppModel: ObservableObject {
 
     /// Новое напоминание — в том же окне, что и встреча, с переключателем.
     func startNewReminder(at date: Date? = nil) {
+        guard !keepCaptureEditor() else { return }
         let due = date ?? (calendar.isDate(day, inSameDayAs: now)
             ? Date(timeIntervalSinceReferenceDate: (now.timeIntervalSinceReferenceDate / 3600).rounded(.up) * 3600)
             : day.addingTimeInterval(10 * 3600))
@@ -5116,10 +5842,10 @@ final class AppModel: ObservableObject {
                                          editing: nil, kind: .reminder, reminderListID: newReminderListID)
     }
 
-    func saveReminder(_ draft: ReminderDraft) async -> Bool {
+    func saveReminder(_ draft: ReminderDraft, editorID: UUID? = nil) async -> Bool {
         do {
             try await calendarSource.createReminder(draft)
-            eventEditor = nil
+            if let editorID, eventEditor?.id == editorID { eventEditor = nil }
             if let due = draft.due { show(day: due) }
             await reload()
             return true
@@ -5140,13 +5866,25 @@ final class AppModel: ObservableObject {
         return accounts.first(where: { $0.kind == .exchange })?.email ?? accounts.first?.email ?? Demo.me.address
     }
 
+    /// Если нужный Exchange отключили, не передаём его адреса другому серверу.
+    func schedulingService(forCalendar id: String?) -> SchedulingService? {
+        if options.demo { return scheduling }
+        guard let id else { return nil }
+        return exchangeCalendars.values.first { $0.calendarID == id }?.service
+    }
+
     /// Занятость за сутки дня `day` — моя и участников.
-    func availability(for people: [Person], me: String?, day: Date) async -> [String: PersonAvailability] {
-        guard let scheduling else { return [:] }
-        let addresses = ([me] + people.map(\.address)).compactMap { $0?.lowercased() }
+    func availability(for people: [Person], calendarID: String?, day: Date) async -> [String: PersonAvailability] {
+        guard let service = schedulingService(forCalendar: calendarID), !Task.isCancelled else { return [:] }
+        // Своё имя может оказаться и среди выделенных адресов. Одинаковые
+        // ключи недопустимы в словаре, в том числе в ветке сетевой ошибки.
+        var seen = Set<String>()
+        let addresses = ([myAddress(forCalendar: calendarID)] + people.map(\.address))
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
         let start = calendar.startOfDay(for: day)
         do {
-            return try await scheduling.availability(of: addresses, from: start, to: start.addingTimeInterval(86_400))
+            return try await service.availability(of: addresses, from: start, to: start.addingTimeInterval(86_400))
         } catch {
             return Dictionary(uniqueKeysWithValues: addresses.map {
                 ($0, PersonAvailability(problem: MailAccounts.describe(error)))
@@ -5156,7 +5894,7 @@ final class AppModel: ObservableObject {
 
     /// Подсказки для поля «Кому» и участников: переписка, Контакты,
     /// адресная книга Exchange. Свои адреса не предлагаются.
-    func suggestions(for text: String) async -> [Person] {
+    func suggestions(for text: String, calendarID: String? = nil) async -> [Person] {
         let needle = text.trimmingCharacters(in: .whitespaces).lowercased()
         guard !needle.isEmpty else { return [] }
         func matches(_ person: Person) -> Bool {
@@ -5164,7 +5902,9 @@ final class AppModel: ObservableObject {
         }
         let recent = (allMail + folderItems).compactMap(\.mail).flatMap { [$0.from] + $0.to + $0.cc }.filter(matches)
         let contacts = options.demo ? [] : await PeopleSearch.contacts(matching: needle)
-        let directory = needle.count >= 2 ? ((try? await scheduling?.searchDirectory(text)) ?? []) : []
+        guard !Task.isCancelled else { return [] }
+        let service = calendarID == nil ? scheduling : schedulingService(forCalendar: calendarID)
+        let directory = needle.count >= 2 ? ((try? await service?.searchDirectory(text)) ?? []) : []
 
         var result: [Person] = []
         var seen = mail.ownAddresses
@@ -5304,20 +6044,46 @@ final class AppModel: ObservableObject {
     func moveSelection(by step: Int) {
         if showsDashboard, !dashboardReaderIDs.isEmpty { stepDashboardReader(step); return }
         let list = visibleListItems
+        let current = selectedRowID
         let timeline = showsDashboard ? [] : dayItems.filter { !$0.isAllDayBand }.sorted { effectiveTime(of: $0) < effectiveTime(of: $1) }
         let sequence: [TimelineItem]
-        if let id = selectedID, !list.contains(where: { $0.id == id }), timeline.contains(where: { $0.id == id }) {
+        if let id = current, !list.contains(where: { $0.id == id }), timeline.contains(where: { $0.id == id }) {
             sequence = timeline
         } else {
             sequence = list.isEmpty ? timeline : list
         }
         guard !sequence.isEmpty else { return }
-        let index = sequence.firstIndex { $0.id == selectedID }
+        let index = sequence.firstIndex { $0.id == current }
         let next = index.map { min(max($0 + step, 0), sequence.count - 1) } ?? 0
         selectedID = sequence[next].id
     }
 
     // MARK: - Несколько писем
+
+    /// При смене вида или появлении нового ответа открытое письмо может
+    /// оказаться в середине переписки. Стрелки идут от её видимой строки.
+    private var selectedRowID: String? {
+        guard showsMailConversations, let id = selectedID, let index = conversationCache?.result,
+              let thread = index.threads.first(where: { $0.items.contains { $0.id == id } }) else { return selectedID }
+        return index.target(of: thread)?.id ?? id
+    }
+
+    /// При смене вида то же письмо может оказаться внутри другой группы.
+    /// Раскрываем только её, сохраняя исходную цель ответа и строку поиска.
+    func revealMailRowAfterViewChange() -> String? {
+        guard section == .mail, !showsDashboard, !isShowingDrafts, let selectedID,
+              let thread = listThreads.first(where: { $0.items.contains { $0.id == selectedID } }) else { return nil }
+        if !showsMailConversations, thread.head.id != selectedID, !isThreadOpen(thread.key) {
+            if isSearchingThreads { collapsedSearchThreads.remove(thread.key) }
+            else { expandedThreads.insert(thread.key) }
+        }
+        if !collapsedSections.isEmpty,
+           let group = listSections?.first(where: { $0.threads.contains { $0.head.id == thread.head.id } }),
+           collapsedSections.contains(group.section.key) {
+            collapsedSections.remove(group.section.key)
+        }
+        return selectedRowID
+    }
 
     func isSelected(_ id: String) -> Bool {
         multiSelection.isEmpty ? selectedID == id : multiSelection.contains(id)
@@ -5340,7 +6106,7 @@ final class AppModel: ObservableObject {
             return
         }
         let order = visibleListItems.map(\.id)
-        if extend, let anchor = selectionAnchor ?? selectedID,
+        if extend, let anchor = selectionAnchor ?? selectedRowID,
            let from = order.firstIndex(of: anchor), let to = order.firstIndex(of: item.id) {
             let range = Set(order[min(from, to)...max(from, to)])
             if range.count > 1 {
@@ -5351,7 +6117,7 @@ final class AppModel: ObservableObject {
                 multiSelection = []
                 selectedID = item.id
             }
-        } else if toggle, let current = selectedID, order.contains(item.id) {
+        } else if toggle, let current = selectedRowID, order.contains(item.id) {
             var chosen = multiSelection.isEmpty ? [current] : multiSelection
             if chosen.contains(item.id) { chosen.remove(item.id) } else { chosen.insert(item.id) }
             if chosen.count > 1 {
@@ -5377,7 +6143,7 @@ final class AppModel: ObservableObject {
     /// ⇧↑ / ⇧↓ — растянуть выделение: двигается дальний от якоря край.
     func extendSelection(by step: Int) {
         let list = visibleListItems
-        guard let anchor = selectionAnchor ?? selectedID, list.contains(where: { $0.id == anchor }) else {
+        guard let anchor = selectionAnchor ?? selectedRowID, list.contains(where: { $0.id == anchor }) else {
             return moveSelection(by: step)
         }
         let edgeID = multiSelection.isEmpty ? anchor : (selectionEdge ?? anchor)
@@ -5462,6 +6228,8 @@ final class AppModel: ObservableObject {
     /// Остальные письма диалога, если `id` — его первое (видимое) письмо.
     /// Свои письма не трогаются: их «архив» перенёс бы их из «Отправленных».
     func threadTail(ofHead id: String) -> [TimelineItem] {
+        // Просмотр истории не даёт действию над письмом затрагивать соседние.
+        guard !showsMailConversations else { return [] }
         guard relatedTarget == nil, !showsDashboard, !showsTodayQueue, groupThreads, let thread = listThreads.first(where: { $0.head.id == id }), thread.count > 1 else { return [] }
         let matchingIDs = Set(listItems.map(\.id))
         return thread.items.dropFirst().filter { letter in
@@ -5473,6 +6241,10 @@ final class AppModel: ObservableObject {
 
     /// Выделенное — в архив: письма, встречи и напоминания, что можно разобрать.
     func archiveSelection() {
+        if showsMailConversations, !chatsByPerson {
+            requestChatArchive(for: selectionItems)
+            return
+        }
         let items = selectionItems.filter { availability(of: .archive, for: $0).isEnabled }
         clearMultiSelection()
         // Проверка — на каждом шаге: письмо диалога могло уйти в архив вместе
@@ -5484,7 +6256,9 @@ final class AppModel: ObservableObject {
     /// Письма из выделения (или выбранное) — в «Корзину» ящика.
     /// Не навсегда: вернуть можно из «Корзины» в любой почте.
     func trash(_ ids: [String]) {
-        let letters = ids.compactMap(item).filter { $0.kind == .mail && !EmailFile.isFileItem($0.id) }
+        let letters = ids.compactMap(item).filter {
+            $0.kind == .mail && !EmailFile.isFileItem($0.id) && chatMoves.destination($0.id) == nil
+        }
         guard !letters.isEmpty else { return }
         let gone = Set(letters.map(\.id))
         trashed.formUnion(gone)
@@ -5565,7 +6339,6 @@ final class AppModel: ObservableObject {
 
     /// «Отменить» на плашке — то же, что ⌘Z в главном окне.
     func undoFromNotice() {
-        undoNotice = nil
         UndoMenuTarget.perform(redo: false, on: undo)
     }
 
@@ -5631,7 +6404,7 @@ final class AppModel: ObservableObject {
         return true
     }
 
-    var hasPendingServer: Bool { !pendingServer.isEmpty || !readWorkers.isEmpty }
+    var hasPendingServer: Bool { !pendingServer.isEmpty || !readWorkers.isEmpty || !chatMoveWorkers.isEmpty }
 
     /// Выход из программы: отложенное — на сервер сейчас, иначе письма
     /// вернулись бы во Входящие при следующем запуске.
@@ -5643,6 +6416,7 @@ final class AppModel: ObservableObject {
             await pending.run()
         }
         undoNotice = nil
+        for task in Array(chatMoveWorkers.values) { await task.value }
         for task in Array(readWorkers.values) { await task.value }
     }
 
@@ -5675,7 +6449,7 @@ final class AppModel: ObservableObject {
     }
 
     private func requestRead(_ item: TimelineItem, read: Bool) {
-        guard item.kind == .mail, !EmailFile.isFileItem(item.id), isRead(item) != read else { return }
+        guard item.kind == .mail, !EmailFile.isFileItem(item.id), !chatMoves.needsSync(item.id), isRead(item) != read else { return }
         let id = item.id
         pendingReadFlags[id] = read
         guard readWorkers[id] == nil else { return }
@@ -5738,6 +6512,10 @@ final class AppModel: ObservableObject {
         if let value = updated(liveMatches) { liveMatches = value }
         if let searchResults, let value = updated(searchResults) { self.searchResults = value }
         if let value = updated(relatedResults) { relatedResults = value }
+        if let value = updated(conversationSent) { conversationSent = value }
+        chatHistory?.setRead(read, id: id)
+        if let chain = chatContext.chain, let value = updated(chain.letters) { chatContext.chain?.letters = value }
+        if chatMoves.item(id) != nil { chatMoves.setRead(read, id: id) }
         for (key, items) in dashboardFolderItems {
             if let value = updated(items) { dashboardFolderItems[key] = value }
         }
@@ -5832,6 +6610,7 @@ final class AppModel: ObservableObject {
         reply.text = signature.isEmpty ? text : text + "\n\n" + signature
         do {
             try await mail.send(reply, replyingTo: id)
+            sentMailChanged()
             mark(id) { $0.answeredAt = self.now }
             DebugLog.write("уведомления: быстрый ответ отправлен")
         } catch {
@@ -5990,7 +6769,7 @@ final class AppModel: ObservableObject {
                     state.open(key, model: self)
                 }
                 if preview == "tags" { state.tag = "project" }
-                if preview == "settings" { state.settingsOpen = true }
+                if preview == "settings", !options.tour { SettingsWindow.show(model: self, tab: .notes) }
             }
         }
         if options.demo, let probe = options.clickProbe {
@@ -6000,7 +6779,7 @@ final class AppModel: ObservableObject {
             if parts.count == 2 || parts.count == 3 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + (parts.count == 3 ? parts[2] : 2)) {
                     // Снимок редактора или настроек должен проверять именно это окно.
-                    guard let window = EventEditorWindow.current ?? SettingsWindow.current ?? NSApp.keyWindow
+                    guard let window = QuickPanel.current ?? CaptureCoordinator.shared?.window ?? EventEditorWindow.current ?? SettingsWindow.current ?? NSApp.keyWindow
                             ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }),
                           let height = window.contentView?.bounds.height else { return }
                     NSApp.activate(ignoringOtherApps: true)
@@ -6083,14 +6862,7 @@ final class AppModel: ObservableObject {
         case "mail":
             startNewMail(to: [Demo.people[0]])
             // `--new mail --attach` — с вложениями, для снимка плиток над текстом.
-            if options.attach {
-                let sample = Data("Trudaybook\n".utf8)
-                draft?.attachments = [
-                    MailBody.Attachment(name: "Budget-Q4.xlsx", size: 48_200,
-                                        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", data: sample),
-                    MailBody.Attachment(name: "Contract.pdf", size: 312_000, mimeType: "application/pdf", data: sample),
-                ]
-            }
+            if options.attach { draft?.attachments = LaunchOptions.demoAttachments }
         case "event": startNewEvent(attendees: Array(Demo.people[0...2]))
         case "meeting": startNewEvent()
         case "reminder": startNewReminder()
@@ -6126,6 +6898,13 @@ final class AppModel: ObservableObject {
     }
 }
 
+enum CaptureAction {
+    case reminder(ReminderDraft)
+    case event(EventDraft, linkConsent: Bool?, openEditor: Bool)
+    case mail(OutgoingMail)
+    case note(title: String, text: String, folder: String, open: Bool)
+}
+
 /// Что открыто в редакторе встречи.
 struct EventEditorRequest: Identifiable {
     enum Kind: Hashable { case meeting, reminder }
@@ -6138,4 +6917,6 @@ struct EventEditorRequest: Identifiable {
     var kind: Kind = .meeting
     /// Список для напоминания.
     var reminderListID: String?
+    /// Пришли из панели захвата. Запрос хранит согласие с режимом на момент показа.
+    var capture: CaptureLinkConsent?
 }

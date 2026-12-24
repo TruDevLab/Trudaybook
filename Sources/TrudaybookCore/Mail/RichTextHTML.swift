@@ -34,7 +34,7 @@ public enum RichTextHTML {
 
     /// HTML и картинки из текста (подпись с логотипом): картинка — `<img
     /// src="cid:…">` того же размера, что в редакторе, её содержимое — в `images`.
-    public static func render(_ text: NSAttributedString) -> (html: String, images: [MailBody.Attachment]) {
+    public static func render(_ text: NSAttributedString, signature: String? = nil) -> (html: String, images: [MailBody.Attachment]) {
         var images: [MailBody.Attachment] = []
         let string = text.string as NSString
         var blocks: [String] = []
@@ -70,7 +70,18 @@ public enum RichTextHTML {
             table = nil
         }
 
+        // Логотип может быть единственным содержимым подписи. Отмечаем
+        // её границу, только если подпись в конце по-прежнему на месте.
+        var signatureStart: Int?
+        if let signature, signature.contains("\u{fffc}"), string.hasSuffix("\n\n" + signature) {
+            signatureStart = string.length - signature.utf16.count
+        }
         for line in lines {
+            if line.location == signatureStart {
+                flushList()
+                flushTable()
+                blocks.append(#"<div class="signature">"#)
+            }
             let content = string.substring(with: line)
             let style = line.location < text.length
                 ? text.attribute(.paragraphStyle, at: line.location, effectiveRange: nil) as? NSParagraphStyle
@@ -110,6 +121,7 @@ public enum RichTextHTML {
         }
         flushList()
         flushTable()
+        if signatureStart != nil { blocks.append("</div>") }
         return (blocks.joined(), images)
     }
 

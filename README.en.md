@@ -58,6 +58,34 @@ call or note. Click the adjacent arrow or hover to choose.
 - Conversation previews, Find Related for the complete thread including sent replies,
   and configurable read marking. Unread messages and threads containing unread
   mail are highlighted.
+- At the top of **Mail**, choose **Mail** or **Chats** next to **Filters**.
+  The app remembers your choice. You can also change it in **Settings → Mail → Mail view**.
+  Choose **By thread** or **By person** above the chat list. By person groups
+  emails from the same address and your replies across subjects within each mailbox.
+  Incoming messages appear on the left and your replies on the right. Click the
+  number next to a message’s time to see its To and Cc recipients.
+  Click the reply arrow on a message. The subject, author and preview appear
+  above the input field. Click the preview to jump back or **Full thread** to
+  see replies from other participants. In **By thread**, ⌘E, an archive swipe
+  and the archive button select the entire thread, including sent mail. Review
+  the list before confirming. In **By person**, choose **Archive thread…** on
+  a message and include sent mail if needed.
+  The top right of each message shows its folder. Right-click a message and
+  choose **Archive** or **Move to…**. The message stays in the chat.
+  You have 10 seconds to undo the move.
+  Embedded images appear automatically. Click the photo icon in the header to
+  choose **Load remote images in this chat** or enable loading from a message.
+  Permission lasts while this chat is open. Loading images may tell the sender
+  you opened their email. Detected signatures and promotional banners at the end
+  of messages are collapsed by default. Click **…** below a message to reveal them.
+  Use the photo menu or Mail settings to choose **Hide**, **Text only** or
+  **Show all** for all chats.
+  Click the name below the reply field to add, move, or remove recipients.
+  Long lists scroll. **Send** and ⌘↩ use everyone in To. **Send to All**
+  also includes Cc. Return adds a line and **+** attaches files.
+  Click **Aa** next to **+** to show the formatting toolbar. Click it again
+  or press Esc to hide the toolbar and keep the formatting.
+  The document icon shows the full email with formatting and recipients.
 - Search by subject and people, and on the server — by message text.
 - To and Cc recipients are expanded when reading a message; long lists can
   be collapsed.
@@ -74,6 +102,8 @@ call or note. Click the adjacent arrow or hover to choose.
   colleagues and external senders; block your calendar for the same period.
 - Priorities, swipes on a row, several emails at once, undo for archive and
   delete (⌘Z).
+
+![A chat with a reply to a selected email and two attachments](docs/chats-en.png)
 
 ---
 
@@ -153,14 +183,46 @@ Search and read messages, prepare replies, archive messages, view events and pre
 
 ## More
 
+**Find or Create (⌘O).** Type “Buy bread tomorrow” to see matching meetings,
+reminders, emails and notes above four creation actions. Use the arrow keys
+and Return to open a result. Tab switches between results and actions.
+⌘1, ⌘2 and ⌘3 let you review a reminder, meeting or email. ⌘4 creates a note
+with the original text. Press Esc to close. Type “tomorrow” to jump to that
+day or leave the field empty to switch sections. Search runs on your Mac
+using local data, including cached email and previously loaded Exchange
+calendar dates. Narrow the search with the filters below the field.
+
+**Create from Selection.** Select text such as “Review the budget tomorrow
+from 2:30 PM to 3:15 PM” and choose **Services → Create in Trudaybook…**
+in the app's menu. In the panel, press ⌘1 for a reminder, ⌘2 for a meeting,
+⌘3 for an email or ⌘4 for a note. You can edit the note's file name and full text.
+You send email and invitations from the editor. “Rewrite with AI” offers
+wording from a local Ollama model.
+
+In Trudaybook, use the Create menu or right-click selected text in a message
+or note. **⌃⇧N** (Control + Shift + N) opens the panel while Trudaybook is running.
+In **Settings → Text Capture**, choose **⌥Space**, record your own shortcut
+or turn off the shortcut in other apps. Click “Select Example” and press the
+shortcut to try it. Esc closes the panel without saving.
+To capture selections from other apps, turn on “Get selected text when I press
+the shortcut” and click “Open System Settings…”. On macOS 27.3, use + to add
+Trudaybook under [System & App Protection Override](https://support.apple.com/en-us/149699)
+and select only the apps you want to capture from. On earlier versions,
+enable Trudaybook under Accessibility. Services work without this permission.
+If the app can't share the selection,
+paste it into the panel and press ⌘↩. In a chat, try the shortcut with the
+pointer over the selected text.
+
 - **Menu bar** — the month, today's meetings and “Join”.
 - **Widgets** “Today” and “Inbox” (unread) on the desktop.
 - **Notifications** for new emails, with a reply right from the notification.
 - **Look** — Liquid Glass on macOS 26, light and dark, backgrounds and the
   “Sky” theme that follows the time of day and the weather. Russian, English
   and Chinese.
-- **Tutorial** on first launch, on sample data; repeat it from the profile
-  menu or Help.
+- The **tutorial** covers ⌘O search, text capture, chats and the note editor
+  using sample data. Replay it in **Settings → General**, the profile menu or Help.
+- In **Settings**, press ⌘F, type a setting and press ↩ to open it.
+  Find folders and templates under Notes.
 - **Together with [Trunook](https://github.com/TruDevLab/Trunook)** (optional) —
   emails and calls as banners in the MacBook notch, a shared day note, weather.
 
@@ -172,6 +234,8 @@ Search and read messages, prepare replies, archive messages, view events and pre
 |---|---|
 | ⌃⌘1 … ⌃⌘5 | Home, Mail, Calendar, Notes, Phone |
 | ⌘N / ⇧⌘N / ⌥⌘N | New email / meeting / reminder |
+| ⌃⇧N | Create from selection (customize in Text Capture settings) |
+| ⌘O / ⌥⌘O | Find or create / open message in a separate window |
 | ⌘E / ⌘R / ⇧⌘F | Archive / reply / forward |
 | ⌘S | Snooze or reschedule |
 | ⌘Z / ⇧⌘Z | Undo / redo |
@@ -191,9 +255,10 @@ Search and read messages, prepare replies, archive messages, view events and pre
   version, with the app's name and version in the header; a new version is
   downloaded from GitHub. Turn it off in Settings → Updates. The app connects
   nowhere else on its own: no analytics, no server of its own.
-- **Remote images in emails** don't load until you click “Load” above the email —
-  otherwise the sender would learn you opened the email. JavaScript in emails
-  is always off.
+- **Remote images** are blocked by default. Click **Load** above an email to
+  allow them for that email. In Chats, permission covers the entire conversation
+  while it stays open. Loading images may tell the sender you opened their email.
+  JavaScript in emails is always off.
 - **Passwords** — in the macOS Keychain, never written to the log. The mail
   cache on disk is encrypted with a key kept in the Keychain.
 - **Weather** comes from Trunook, if installed. Without it — only if you turn it

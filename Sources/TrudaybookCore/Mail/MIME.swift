@@ -217,7 +217,8 @@ public enum MIME {
             let encoded = key.hasSuffix("*")
             if encoded { key.removeLast() }
             let pieces = key.split(separator: "*", maxSplits: 1)
-            let base = String(pieces[0])
+            guard let first = pieces.first else { continue }
+            let base = String(first)
             let index = pieces.count > 1 ? Int(pieces[1]) ?? 0 : 0
             extended[base, default: []].append((index, encoded, raw))
         }
@@ -563,7 +564,14 @@ public struct ParsedMessage: Sendable {
             }
             html = document
         }
-        return MailBody(html: html, text: text, attachments: attachments, calendar: calendar)
+        var result = MailBody(html: html, text: text, attachments: attachments, calendar: calendar)
+        if !inline.isEmpty, text?.localizedCaseInsensitiveContains("[cid:") == true
+            || html?.localizedCaseInsensitiveContains("cid:") == true {
+            for (id, image) in inline where InlineImage.extensions[image.type] != nil {
+                result.inlinePictures[id.lowercased()] = image.data
+            }
+        }
+        return result
     }
 
     /// Первые слова письма для подсказки в списке.

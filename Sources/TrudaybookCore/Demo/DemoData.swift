@@ -5,6 +5,19 @@ import Foundation
 /// Всё строится детерминированно от даты: один и тот же день выглядит
 /// одинаково при каждом запуске, а правки (архив, перенос) живут в памяти.
 public enum Demo {
+    public static func captureSample(_ name: String) -> String {
+        switch name {
+        case "interval": return "Обсудить смету завтра с 14:30 до 15:15. Анна — anna@example.com"
+        case "ambiguous": return "Созвон по проекту в пятницу в 12:00 или в понедельник в 15:00"
+        case "reminder": return "Перезвонить Александру завтра в 11"
+        case "mail": return "Напиши Ивану ivan@example.com по поводу договора"
+        case "note": return "Заметка: Идеи для созвона завтра\n\n- Обсудить сроки\n- Сверить смету с Анной"
+        case "link": return "Встреча по проекту завтра в 14:00\nhttps://meet.google.com/abc-defg-hij"
+        case "long": return String(repeating: "Сводка за неделю. Поручение для отдела продаж.\n", count: 40)
+        default: return ""
+        }
+    }
+
     public static let me = Person(name: String(localized: "Я"), address: "me@company.test")
 
     public static let people: [Person] = [
@@ -102,7 +115,10 @@ public actor DemoMailProvider: MailProvider {
     private let variant: Int
     private let clock: @Sendable () -> Date
     private let calendar: Calendar
-    private var archived: Set<String> = []
+    private let prototypeDay: Int?
+    // У тестовых писем номер не меняется. Перенос из чата сохраняет и
+    // заголовок, чтобы, например, ответ из «Отправленных» нашёлся в «Проектах».
+    private var moves: [String: (folder: String, item: TimelineItem?)] = [:]
     private var answered: Set<String> = []
     private var readFlags: [String: Bool] = [:]
     private var trashed: Set<String> = []
@@ -117,27 +133,42 @@ public actor DemoMailProvider: MailProvider {
         self.accountID = accountID
         self.me = me
         self.variant = variant
+        let now = clock()
+        prototypeDay = variant == 0 && !calendar.isDateInWeekend(now) ? Demo.dayKey(now, calendar: calendar) : nil
         displayName = variant == 0 ? String(localized: "Тестовая почта") : (me.address ?? accountID)
         ownAddresses = Set([me.normalizedAddress].compactMap { $0 })
     }
 
-    public func messages(from: Date, to: Date) -> [TimelineItem] {
-        let now = clock()
+    /// Ответ с телефона есть только у исходно отвеченного письма. Если добавить
+    /// сюда отметку из send, на каждый настоящий ответ появится ещё и выдуманный.
+    private func generated(from: Date, to: Date, now: Date) -> [TimelineItem] {
         let today = calendar.startOfDay(for: now)
         return Demo.days(from: from, to: to, calendar: calendar).flatMap { day in
             generate(day: day, today: today)
         }
         .filter { $0.time >= from && $0.time < to && $0.time <= now && !trashed.contains($0.id) }
-        .map { item in
+    }
+
+    public func messages(from: Date, to: Date) -> [TimelineItem] {
+        let now = clock()
+        let incoming = generated(from: from, to: to, now: now).map { item in
             guard case .mail(var info) = item.detail else { return item }
             var item = item
             if let read = readFlags[item.id] { info.isRead = read }
-            if answered.contains(item.id) { info.isAnsweredOnServer = true }
-            // Как у настоящих ящиков: ушедшее в архив остаётся на таймлайне.
-            if archived.contains(item.id) { info.movedAway = true }
+            info.isAnsweredOnServer = answered.contains(item.id) || (info.isAnsweredOnServer && item.time.addingTimeInterval(1800) <= now)
+            // Ушедшее из Входящих остаётся на таймлайне, но не в самой папке.
+            let oldAnswer = info.isAnsweredOnServer && item.time < now.addingTimeInterval(-7 * 86_400)
+            info.mailboxID = moves[item.id]?.folder ?? (oldAnswer ? "Archive" : "INBOX")
+            info.movedAway = info.mailboxID != "INBOX"
             item.detail = .mail(info)
             return item
         }
+        let returned = moves.values.compactMap { move -> TimelineItem? in
+            guard move.folder == "INBOX", let item = move.item, item.id.hasPrefix("mail:\(accountID):sent-"),
+                  !trashed.contains(item.id), item.time >= from, item.time < to else { return nil }
+            return located(item, in: move.folder)
+        }
+        return incoming + returned
     }
 
     public func setRead(_ read: Bool, itemID: String) { readFlags[itemID] = read }
@@ -151,6 +182,8 @@ public actor DemoMailProvider: MailProvider {
         if let draft = drafts.values.first(where: { $0.item.id == itemID })?.mail {
             return MailBody(html: draft.html, text: draft.text, attachments: draft.attachments)
         }
+        if let message = sent[itemID] { return message.body }
+        if let text = exampleText(for: itemID) { return MailBody(text: text) }
         if itemID.hasSuffix("-invite") { return invitationBody() }
         if itemID.hasSuffix("-cancel") { return cancellationBody() }
         let seed = itemID.unicodeScalars.reduce(7) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF_FFFF }
@@ -190,7 +223,29 @@ public actor DemoMailProvider: MailProvider {
     }
 
     public func archive(_ itemID: String) {
-        archived.insert(itemID)
+        moves[itemID] = ("Archive", moves[itemID]?.item)
+    }
+
+    public func moveMessage(_ item: TimelineItem, to folderID: String) async throws -> TimelineItem? {
+        guard MailItemID.account(of: item.id) == accountID, item.mail?.accountID == accountID,
+              !trashed.contains(item.id), !drafts.values.contains(where: { $0.item.id == item.id }),
+              folders().contains(where: { $0.id == folderID && $0.role != .drafts }) else {
+            throw MoveError.unsupported
+        }
+        let moved = located(item, in: folderID)
+        moves[item.id] = (folderID, moved)
+        return moved
+    }
+
+    private func located(_ item: TimelineItem, in folderID: String) -> TimelineItem {
+        guard case .mail(var info) = item.detail else { return item }
+        info.mailboxID = folderID
+        info.movedAway = false
+        if let read = readFlags[item.id] { info.isRead = read }
+        if answered.contains(item.id) { info.isAnsweredOnServer = true }
+        var result = item
+        result.detail = .mail(info)
+        return result
     }
 
     public func trash(_ itemID: String) {
@@ -200,22 +255,42 @@ public actor DemoMailProvider: MailProvider {
     /// В тестовом ящике письмо в архиве и во Входящих — под одним номером:
     /// вернуть — значит снять «в архиве» и «отвечено».
     public func moveToInbox(_ itemID: String, messageID: String?) {
-        archived.remove(itemID)
+        let item = moves[itemID]?.item ?? messages(inFolder: "Archive", limit: .max).first { $0.id == itemID }
+        moves[itemID] = ("INBOX", item)
         answered.remove(itemID)
     }
 
     public func send(_ mail: OutgoingMail, replyingTo itemID: String?) {
         if let itemID { answered.insert(itemID) }
-        sent.append(TimelineItem(
-            id: "mail:\(accountID):sent-\(sent.count)",
+        let id = "mail:\(accountID):sent-\(sent.count)"
+        let item = TimelineItem(
+            id: id,
             title: mail.subject,
             time: clock(),
             detail: .mail(MailInfo(accountID: accountID, from: me, to: mail.to, cc: mail.cc,
-                                   snippet: String(mail.text.prefix(120)), isRead: true))
-        ))
+                                   messageID: "\(id)@company.test", references: mail.references, inReplyTo: mail.inReplyTo,
+                                   snippet: String(mail.text.prefix(120)), isRead: true, hasAttachments: !mail.attachments.isEmpty))
+        )
+        sent[id] = (item, MailBody(html: MessageBuilder.htmlDocument(of: mail), text: MessageBuilder.plainText(of: mail),
+                                   attachments: mail.attachments + mail.inlineImages))
     }
 
-    private var sent: [TimelineItem] = []
+    private var sent: [String: (item: TimelineItem, body: MailBody)] = [:]
+
+    private func exampleText(for id: String) -> String? {
+        if let day = prototypeDay {
+            switch id {
+            case "mail:\(accountID):\(day)-4":
+                return String(localized: "Какой вариант оставим в прототипе — с меню сверху или слева?")
+            case "mail:\(accountID):sent-\(day)-4":
+                return String(localized: "Давай слева. Так названия разделов будут видны целиком.")
+            case "mail:\(accountID):\(day)-8":
+                return String(localized: "Готово! Обновила прототип. Покажу команде на встрече в 11:00.")
+            default: break
+            }
+        }
+        return id.hasPrefix("mail:\(accountID):sent-") ? String(localized: "Спасибо за материалы! Посмотрю до пятницы.") : nil
+    }
 
     public func folders() -> [MailFolder] {
         [
@@ -233,25 +308,30 @@ public actor DemoMailProvider: MailProvider {
 
     public func messages(inFolder folderID: String, limit: Int) -> [TimelineItem] {
         let now = clock()
-        let week = messages(from: now.addingTimeInterval(-7 * 86_400), to: now.addingTimeInterval(60))
+        let since = now.addingTimeInterval(-7 * 86_400)
         let items: [TimelineItem]
         switch folderID {
         case "INBOX":
-            items = week
+            items = messages(from: since, to: now.addingTimeInterval(60)).filter { $0.mail?.movedAway != true }
         case "Archive":
-            // В архиве — то, что туда переложили, плюс старые отвеченные.
-            let all = Demo.days(from: now.addingTimeInterval(-14 * 86_400), to: now, calendar: calendar)
-                .flatMap { generate(day: $0, today: calendar.startOfDay(for: now)) }
-            items = all.filter { archived.contains($0.id) || $0.mail?.isAnsweredOnServer == true }
+            // Ответы за текущую неделю уже есть во Входящих. Дубль с тем же
+            // номером в архиве показал бы в чате две разные папки.
+            items = messages(from: now.addingTimeInterval(-14 * 86_400), to: now.addingTimeInterval(60))
+                .filter { $0.mail?.mailboxID == "Archive" }
         case "Sent":
             // Ответы на отвеченные письма — как будто их отправили с телефона.
-            items = sent + week.filter { $0.mail?.isAnsweredOnServer == true }.map { original in
-                TimelineItem(
-                    id: original.id.replacingOccurrences(of: "mail:\(accountID):", with: "mail:\(accountID):sent-"),
+            let week = generated(from: since, to: now, now: now)
+            items = sent.values.map(\.item) + week.compactMap { original -> TimelineItem? in
+                let time = original.time.addingTimeInterval(1800)
+                guard time <= now, let info = original.mail, info.isAnsweredOnServer else { return nil }
+                let id = original.id.replacingOccurrences(of: "mail:\(accountID):", with: "mail:\(accountID):sent-")
+                return TimelineItem(
+                    id: id,
                     title: ReplyBuilder.replySubject(original.title),
-                    time: original.time.addingTimeInterval(1800),
-                    detail: .mail(MailInfo(accountID: accountID, from: me,
-                                           to: [original.mail?.from].compactMap { $0 }, isRead: true))
+                    time: time,
+                    detail: .mail(MailInfo(accountID: accountID, from: me, to: [info.from], messageID: "\(id)@company.test",
+                                           references: info.references + [info.messageID].compactMap { $0 }, inReplyTo: info.messageID,
+                                           snippet: exampleText(for: id) ?? "", isRead: true))
                 )
             }
         case "Drafts":
@@ -259,13 +339,23 @@ public actor DemoMailProvider: MailProvider {
         default:
             items = []
         }
-        return Array(items.filter { !trashed.contains($0.id) }.map { item in
-            guard let read = readFlags[item.id], case .mail(var info) = item.detail else { return item }
-            info.isRead = read
-            var updated = item
-            updated.detail = .mail(info)
-            return updated
-        }.sorted { $0.time > $1.time }.prefix(limit))
+        let moved = moves.values.compactMap { $0.folder == folderID ? $0.item : nil }
+        let original = items.filter { moves[$0.id]?.item == nil }
+        let result = (original + moved).filter { !trashed.contains($0.id) }
+            .sorted { $0.time > $1.time }.prefix(limit)
+        return result.map { located($0, in: folderID) }
+    }
+
+    public func localMessages() async -> [TimelineItem] {
+        var result: [TimelineItem] = []
+        var seen = Set<String>()
+        for folder in folders() {
+            guard !Task.isCancelled else { return [] }
+            for item in messages(inFolder: folder.id, limit: 500) where item.mail?.movedAway != true {
+                if seen.insert(item.id).inserted { result.append(item) }
+            }
+        }
+        return result
     }
 
     public func search(_ text: String, inFolder folderID: String?, fullText: Bool) -> [TimelineItem] {
@@ -406,6 +496,20 @@ public actor DemoMailProvider: MailProvider {
                 ? Array(Demo.people.prefix(8))
                 : Bool.random(using: &random) ? [Demo.people[Int.random(in: 0..<Demo.people.count, using: &random)]] : []
             let id = "mail:\(accountID):\(key)-\(index)"
+            // Два обычных слота и ответ с телефона составляют одну переписку.
+            // Случайные числа уже выбраны, остальные примеры не меняются.
+            if key == prototypeDay, let text = exampleText(for: id) {
+                let subject = String(localized: "Прототип главной страницы")
+                let first = index == 4
+                let chain = first ? [] : ["mail:\(accountID):\(key)-4@company.test", "mail:\(accountID):sent-\(key)-4@company.test"]
+                return TimelineItem(
+                    id: id, title: first ? subject : ReplyBuilder.replySubject(subject),
+                    time: Demo.at(day, slot.0, slot.1, calendar: calendar),
+                    detail: .mail(MailInfo(accountID: accountID, from: Demo.people[0], to: [me],
+                                           messageID: "\(id)@company.test", references: chain, inReplyTo: chain.last,
+                                           snippet: text, isRead: first, isAnsweredOnServer: first))
+                )
+            }
             return TimelineItem(
                 id: id,
                 title: subject,
@@ -481,6 +585,7 @@ public final class DemoCalendar: CalendarProvider {
     private var deletedSeries: [String: Date] = [:]
     private var created: [(id: Int, draft: EventDraft)] = []
     private var createdReminders: [(id: Int, draft: ReminderDraft)] = []
+    public var creationCounts: (events: Int, reminders: Int) { (created.count, createdReminders.count) }
 
     nonisolated static let work = RGB(0.23, 0.48, 0.95)
     nonisolated static let personal = RGB(0.24, 0.68, 0.42)
@@ -530,7 +635,7 @@ public final class DemoCalendar: CalendarProvider {
     }
 
     /// Картинка 96×32 — полоски на синем, в тело письма и описание встречи.
-    static let inlinePicture = "iVBORw0KGgoAAAANSUhEUgAAAGAAAAAgCAIAAABiouoDAAABOUlEQVR42u3XN1qCURSEYZYjKIIiKIIiKK4Jc845ophzzi5CMCAYEAwIBgQD7kDn/v3tLCzmPF851dsdVYbrSFSBvOpKr7rKhzTVPk3NMcqsPRHVnWbVKzWcaRuRX9vkz24+F7WggK41oGsLIn17UN9xgXI6L0VdV7ndSj3Xhl4UMvSF8vpvRAMobBwMG4ciyDQcMY3covzRO5H7vmBMafzB7EFR80S0cPJRNIVilumYZSaOrLNx69wTKpp/Fi28FC8qLb3allHCtpIoWX0TraGkfT1p30ghx2bKsfWOSrc/RDufZbtKe1/OfZR2HqTLD79VBCIQgQhEIAIRiEAEItCfAP1ITgYk28uAZHsZkGwvA5LtCUQgAhGIQAQiEIEIRCACEeg/A/FZJRCBCEQgAhGIQAQiEIEA9AtJb1I7bUPaJAAAAABJRU5ErkJggg=="
+    nonisolated static let inlinePicture = "iVBORw0KGgoAAAANSUhEUgAAAGAAAAAgCAIAAABiouoDAAABOUlEQVR42u3XN1qCURSEYZYjKIIiKIIiKK4Jc845ophzzi5CMCAYEAwIBgQD7kDn/v3tLCzmPF851dsdVYbrSFSBvOpKr7rKhzTVPk3NMcqsPRHVnWbVKzWcaRuRX9vkz24+F7WggK41oGsLIn17UN9xgXI6L0VdV7ndSj3Xhl4UMvSF8vpvRAMobBwMG4ciyDQcMY3covzRO5H7vmBMafzB7EFR80S0cPJRNIVilumYZSaOrLNx69wTKpp/Fi28FC8qLb3allHCtpIoWX0TraGkfT1p30ghx2bKsfWOSrc/RDufZbtKe1/OfZR2HqTLD79VBCIQgQhEIAIRiEAEItCfAP1ITgYk28uAZHsZkGwvA5LtCUQgAhGIQAQiEIEIRCACEeg/A/FZJRCBCEQgAhGIQAQiEIEA9AtJb1I7bUPaJAAAAABJRU5ErkJggg=="
 
     public func move(_ item: TimelineItem, to start: Date) async throws {
         guard let key = Self.baseKey(of: item.id) else { throw CalendarError.notFound }
@@ -756,13 +861,14 @@ public final class DemoCalendar: CalendarProvider {
         }
         for (number, draft) in createdReminders {
             guard let due = draft.due, calendar.isDate(due, inSameDayAs: day) else { continue }
+            let list = draft.listID.flatMap { id in calendars().first { $0.id == id && $0.kind == .reminders } }
             result.append(TimelineItem(
                 id: "reminder:demo-new\(number)-\(key)",
                 title: draft.title.isEmpty ? String(localized: "Напоминание") : draft.title,
                 time: draft.hasTime ? due : day,
                 isAllDay: !draft.hasTime,
-                color: Self.tasks,
-                detail: .reminder(ReminderInfo(listTitle: String(localized: "Работа"), notes: draft.notes, hasTime: draft.hasTime))
+                color: list?.color ?? Self.tasks,
+                detail: .reminder(ReminderInfo(listTitle: list?.title ?? String(localized: "Работа"), notes: draft.notes, hasTime: draft.hasTime))
             ))
         }
 

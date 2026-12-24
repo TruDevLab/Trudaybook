@@ -77,7 +77,7 @@ extension AppModel {
     func canSwipe(_ action: SwipeAction, on item: TimelineItem) -> Bool {
         switch action {
         case .none: false
-        case .archive: availability(of: .archive, for: item).isEnabled
+        case .archive: listAvailability(of: .archive, for: item).isEnabled
         case .done: item.kind == .mail && !status(of: item).isDone
         case .priorityHigh, .priorityMedium, .priorityLow: true
         case .snoozeHour, .snoozeTomorrow: availability(of: .reschedule, for: item).isEnabled
@@ -89,6 +89,7 @@ extension AppModel {
     func swipeTitle(_ action: SwipeAction, on item: TimelineItem) -> String {
         if let priority = action.priority, self.priority(of: item) == priority { return String(localized: "Снять приоритет") }
         switch action {
+        case .archive where showsMailConversations && !chatsByPerson: return String(localized: "Цепочку в архив…")
         case .snoozeHour: return String(localized: "На час")
         case .snoozeTomorrow: return String(localized: "Завтра")
         case .priorityHigh, .priorityMedium, .priorityLow: return String(localized: "Приоритет")
@@ -101,7 +102,7 @@ extension AppModel {
         case .none:
             break
         case .archive:
-            perform(.archive, on: item.id)
+            performListAction(.archive, on: item.id)
         case .done:
             markDone(item.id)
         case .priorityHigh, .priorityMedium, .priorityLow:

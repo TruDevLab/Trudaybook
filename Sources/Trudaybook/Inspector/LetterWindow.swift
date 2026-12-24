@@ -223,7 +223,7 @@ struct LetterWindowView: View {
                 .padding(Space.xxl)
                 Divider()
                 if let body = document.body {
-                    LetterBodyPane(letter: body, allowRemote: showRemote, paper: $paper)
+                    LetterBodyPane(letter: body, allowRemote: showRemote, messageID: fromFile ? nil : item.id, paper: $paper)
                 } else if document.failed {
                     Text("Письмо не загрузилось — проверьте подключение к почте.")
                         .foregroundStyle(Palette.secondaryText)

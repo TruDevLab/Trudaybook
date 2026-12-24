@@ -117,6 +117,12 @@ public enum CalendarError: LocalizedError {
     case notFound
     case notAllowed(String)
 
+    public static func unavailableDestination(_ kind: CalendarSourceInfo.Kind) -> CalendarError {
+        .notAllowed(kind == .events
+            ? String(localized: "Выбранный календарь недоступен для записи. Выберите другой календарь.")
+            : String(localized: "Выбранный список недоступен для записи. Выберите другой список напоминаний."))
+    }
+
     public var errorDescription: String? {
         switch self {
         case .notFound: return String(localized: "Элемент не найден в календаре — возможно, его уже удалили")
@@ -224,6 +230,35 @@ public final class EventKitCalendar: CalendarProvider {
     }
 
     // MARK: - Чтение
+
+    /// Широкая выборка для поиска не должна занимать главный поток. Экземпляры
+    /// EventKit остаются у своего хранилища, наружу выходят только значения.
+    public nonisolated static func localSearchItems(in span: Range<Date>, hidden: Set<String>,
+                                                    includeReminders: Bool = true) async -> [TimelineItem] {
+        let store = EKEventStore()
+        var result: [TimelineItem] = []
+        if EKEventStore.authorizationStatus(for: .event) == .fullAccess {
+            let visible = store.calendars(for: .event).filter { !hidden.contains($0.calendarIdentifier) }
+            if !visible.isEmpty {
+                let predicate = store.predicateForEvents(withStart: span.lowerBound, end: span.upperBound, calendars: visible)
+                for event in store.events(matching: predicate) where event.status != .canceled {
+                    if Task.isCancelled { return [] }
+                    if let item = item(from: event) { result.append(item) }
+                }
+            }
+        }
+        guard includeReminders, !Task.isCancelled,
+              EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else { return result }
+        let lists = store.calendars(for: .reminder).filter { !hidden.contains($0.calendarIdentifier) }
+        guard !lists.isEmpty else { return result }
+        // Ищем и старые сроки. Выполнение не всегда приходится на день срока.
+        let reminders: [TimelineItem] = await withCheckedContinuation { continuation in
+            store.fetchReminders(matching: store.predicateForReminders(in: lists)) { values in
+                continuation.resume(returning: (values ?? []).compactMap(Self.item(from:)))
+            }
+        }
+        return result + reminders
+    }
 
     public func items(from: Date, to: Date) async -> [TimelineItem] {
         var result: [TimelineItem] = []
@@ -452,8 +487,8 @@ public final class EventKitCalendar: CalendarProvider {
 
     public func createReminder(_ draft: ReminderDraft) async throws {
         let reminder = EKReminder(eventStore: store)
-        if let listID = draft.listID, let list = store.calendar(withIdentifier: listID) {
-            reminder.calendar = list
+        if let listID = draft.listID {
+            reminder.calendar = try writableDestination(listID, kind: .reminders)
         } else if let list = store.defaultCalendarForNewReminders() {
             reminder.calendar = list
         } else {
@@ -471,16 +506,18 @@ public final class EventKitCalendar: CalendarProvider {
     }
 
     private func writableCalendar(_ id: String?) throws -> EKCalendar {
-        if let id, let calendar = store.calendar(withIdentifier: id) {
-            guard calendar.allowsContentModifications else {
-                throw CalendarError.notAllowed(String(localized: "Календарь «\(calendar.title)» только для чтения"))
-            }
-            return calendar
-        }
+        if let id { return try writableDestination(id, kind: .events) }
         guard let fallback = store.defaultCalendarForNewEvents else {
             throw CalendarError.notAllowed(String(localized: "Нет календаря для новых событий"))
         }
         return fallback
+    }
+
+    private func writableDestination(_ id: String, kind: CalendarSourceInfo.Kind) throws -> EKCalendar {
+        let type: EKEntityType = kind == .events ? .event : .reminder
+        guard let calendar = store.calendars(for: type).first(where: { $0.calendarIdentifier == id }),
+              calendar.allowsContentModifications else { throw CalendarError.unavailableDestination(kind) }
+        return calendar
     }
 
     private func apply(_ draft: EventDraft, to event: EKEvent, withRecurrence: Bool) {
@@ -576,7 +613,7 @@ public final class EventKitCalendar: CalendarProvider {
         return String(id[id.index(id.startIndex, offsetBy: "event:".count)..<at])
     }
 
-    static func item(from event: EKEvent) -> TimelineItem? {
+    nonisolated static func item(from event: EKEvent) -> TimelineItem? {
         guard let start = event.startDate else { return nil }
         let identifier = event.eventIdentifier ?? event.calendarItemIdentifier
         let attendees = (event.attendees ?? []).map { participant in
@@ -613,7 +650,7 @@ public final class EventKitCalendar: CalendarProvider {
         )
     }
 
-    static func item(from reminder: EKReminder) -> TimelineItem? {
+    nonisolated static func item(from reminder: EKReminder) -> TimelineItem? {
         guard let components = reminder.dueDateComponents,
               let due = Calendar.current.date(from: components) else { return nil }
         let hasTime = hasTime(components)
@@ -640,13 +677,13 @@ public final class EventKitCalendar: CalendarProvider {
         return hour != 0 || (components.minute ?? 0) != 0 || (components.second ?? 0) != 0
     }
 
-    static func person(_ participant: EKParticipant) -> Person {
+    nonisolated static func person(_ participant: EKParticipant) -> Person {
         let url = participant.url.absoluteString
         let address = url.lowercased().hasPrefix("mailto:") ? String(url.dropFirst("mailto:".count)) : nil
         return Person(name: participant.name, address: address?.removingPercentEncoding ?? address)
     }
 
-    private static func response(_ status: EKParticipantStatus) -> Attendee.Response {
+    private nonisolated static func response(_ status: EKParticipantStatus) -> Attendee.Response {
         switch status {
         case .accepted: return .accepted
         case .declined: return .declined
@@ -656,7 +693,7 @@ public final class EventKitCalendar: CalendarProvider {
         }
     }
 
-    private static func rgb(_ calendar: EKCalendar?) -> RGB? {
+    private nonisolated static func rgb(_ calendar: EKCalendar?) -> RGB? {
         guard let color = calendar?.color?.usingColorSpace(.sRGB) else { return nil }
         return RGB(Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent))
     }

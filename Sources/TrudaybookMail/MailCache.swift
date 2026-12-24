@@ -241,6 +241,70 @@ public final class MailCache: @unchecked Sendable {
         }
     }
 
+    /// Снимок для ⌘O живёт только до закрытия палитры. Лимит одного ящика
+    /// распределяем между папками, чтобы большой архив не вытеснил остальные.
+    /// Разбор MIME идёт вне блокировки базы и вне актора синхронизации.
+    func localMessages(account: String, headers: [String: ParsedMessage], repliedMessageIDs: Set<String> = [],
+                       limit: Int = 10_000) async -> [TimelineItem] {
+        guard !Task.isCancelled, limit > 0 else { return [] }
+        var folders: [(name: String, count: Int)] = []
+        var previews = Set<String>()
+        locked {
+            db.query("""
+                SELECT mailbox, count(*) FROM messages
+                WHERE account = ? AND instr(flags, ?) = 0
+                GROUP BY mailbox ORDER BY count(*), mailbox
+                """, [.text(account), .text(Self.movedFlag)]) { row in
+                if let name = row.text(0), let count = row.integer(1) { folders.append((name, Int(count))) }
+            }
+            // Полное тело может включать мегабайты вложений. Для поиска берём
+            // только недавние небольшие письма, не создавая открытого индекса на диске.
+            db.query("""
+                SELECT mailbox, uid FROM bodies WHERE account = ? AND length(raw) <= 65536
+                ORDER BY fetched_at DESC LIMIT 100
+                """, [.text(account)]) { row in
+                if let name = row.text(0), let uid = row.integer(1) { previews.insert("\(name)\u{1}\(uid)") }
+            }
+        }
+        var result: [TimelineItem] = []
+        for (index, folder) in folders.enumerated() {
+            let quota = min(folder.count, (limit - result.count) / (folders.count - index))
+            // Указатель по индексу messages_by_date не перечитывает предыдущие
+            // страницы. При поступлении свежих писем граница не сдвигается.
+            var before = Double.greatestFiniteMagnitude
+            var rowID = Int64.max
+            for offset in stride(from: 0, to: quota, by: 128) {
+                guard !Task.isCancelled else { return [] }
+                let page = locked {
+                    read("""
+                        SELECT mailbox, uid, internal_date, flags, header, size, rowid FROM messages
+                        WHERE account = ? AND mailbox = ? AND instr(flags, ?) = 0
+                            AND (internal_date, rowid) < (?, ?)
+                        ORDER BY internal_date DESC, rowid DESC LIMIT ?
+                        """, [.text(account), .text(folder.name), .text(Self.movedFlag),
+                              .real(before), .integer(rowID), .integer(Int64(min(128, quota - offset)))]) { row in
+                        if let date = row.real(2), let id = row.integer(6) { before = date; rowID = id }
+                    }
+                }
+                for message in page {
+                    guard !Task.isCancelled else { return [] }
+                    let key = "\(folder.name)\u{1}\(message.uid)"
+                    let header = headers[key] ?? ParsedMessage(headerData: message.header)
+                    var item = CachedItem.make(message, header: header, accountID: account, repliedMessageIDs: repliedMessageIDs)
+                    guard case .mail(var info) = item.detail, !info.movedAway else { continue }
+                    if previews.contains(key), let raw = body(uid: message.uid, mailbox: folder.name, account: account),
+                       raw.count <= 65_536 {
+                        info.snippet = CachedItem.snippet(raw)
+                        item.detail = .mail(info)
+                    }
+                    result.append(item)
+                }
+                await Task.yield()
+            }
+        }
+        return result
+    }
+
     // MARK: - Ушедшие письма
 
     /// Отметка письма, которое мы сами убрали из папки (в архив, ответом на
@@ -248,15 +312,53 @@ public final class MailCache: @unchecked Sendable {
     /// а тело открывается из кэша. Сверка с сервером таких не видит.
     public static let movedFlag = "$TrudaybookMoved"
 
+    /// После переноса и IMAP, и Exchange выдают новый номер. Копируем
+    /// зашифрованные данные внутри SQLite, чтобы не раскрывать заново
+    /// большие вложения. Пока номера нет, оставляем читаемую копию для чата.
+    func relocate(_ source: CachedMessage, to mailbox: String, uid: UInt32?,
+                  keepTimeline: Bool, account: String) throws -> CachedMessage? {
+        guard source.mailbox != mailbox else { throw MoveError.unsupported }
+        let key: [SQLiteDatabase.Value] = [.text(account), .text(source.mailbox), .integer(Int64(source.uid))]
+        try locked {
+            try db.transaction {
+                if let uid {
+                    let values = key + [.text(mailbox), .integer(Int64(uid))]
+                    try db.run("""
+                        INSERT OR REPLACE INTO messages (account, mailbox, uid, internal_date, flags, header, size)
+                        SELECT account, ?4, ?5, internal_date, flags, header, size FROM messages
+                        WHERE account = ?1 AND mailbox = ?2 AND uid = ?3
+                        """, values)
+                    try db.run("""
+                        INSERT OR REPLACE INTO bodies (account, mailbox, uid, raw, fetched_at)
+                        SELECT account, ?4, ?5, raw, fetched_at FROM bodies
+                        WHERE account = ?1 AND mailbox = ?2 AND uid = ?3
+                        """, values)
+                }
+                if keepTimeline || uid == nil {
+                    try markMovedInTransaction(source.uid, mailbox: source.mailbox, account: account)
+                } else {
+                    try db.run("DELETE FROM messages WHERE account = ? AND mailbox = ? AND uid = ?", key)
+                    try db.run("DELETE FROM bodies WHERE account = ? AND mailbox = ? AND uid = ?", key)
+                }
+            }
+        }
+        if let messageID = ParsedMessage(headerData: source.header).messageID {
+            try deleteMoved(messageID: messageID, mailbox: mailbox, account: account)
+        }
+        return uid.flatMap { message(uid: $0, mailbox: mailbox, account: account) }
+    }
+
+    private func markMovedInTransaction(_ uid: UInt32, mailbox: String, account: String) throws {
+        try db.run("""
+            UPDATE messages SET flags = TRIM(flags || ' ' || ?1)
+            WHERE account = ?2 AND mailbox = ?3 AND uid = ?4 AND instr(flags, ?1) = 0
+            """, [.text(Self.movedFlag), .text(account), .text(mailbox), .integer(Int64(uid))])
+    }
+
     public func markMoved(_ uids: [UInt32], mailbox: String, account: String) throws {
         try locked {
             try db.transaction {
-                for uid in uids {
-                    try db.run("""
-                        UPDATE messages SET flags = TRIM(flags || ' ' || ?1)
-                        WHERE account = ?2 AND mailbox = ?3 AND uid = ?4 AND instr(flags, ?1) = 0
-                        """, [.text(Self.movedFlag), .text(account), .text(mailbox), .integer(Int64(uid))])
-                }
+                for uid in uids { try markMovedInTransaction(uid, mailbox: mailbox, account: account) }
             }
         }
     }
@@ -271,7 +373,8 @@ public final class MailCache: @unchecked Sendable {
                 WHERE account = ? AND mailbox = ? AND instr(flags, ?) > 0
                 """, [.text(account), .text(mailbox), .text(Self.movedFlag)])
         }
-        let uids = moved.filter { String(decoding: $0.header, as: UTF8.self).contains(messageID) }.map(\.uid)
+        // В References соседних ответов тоже есть этот идентификатор.
+        let uids = moved.filter { ParsedMessage(headerData: $0.header).messageID == messageID }.map(\.uid)
         guard !uids.isEmpty else { return }
         try delete(uids, mailbox: mailbox, account: account)
     }
@@ -309,9 +412,11 @@ public final class MailCache: @unchecked Sendable {
         }
     }
 
-    private func read(_ sql: String, _ values: [SQLiteDatabase.Value]) -> [CachedMessage] {
+    private func read(_ sql: String, _ values: [SQLiteDatabase.Value],
+                      visit: (SQLiteDatabase.Row) -> Void = { _ in }) -> [CachedMessage] {
         var result: [CachedMessage] = []
         db.query(sql, values) { row in
+            visit(row)
             guard let mailbox = row.text(0), let uid = row.integer(1), let date = row.date(2),
                   let header = unseal(row.blob(4)) else { return }
             result.append(CachedMessage(

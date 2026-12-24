@@ -14,11 +14,18 @@ import SwiftUI
 /// У каждой модели своё окно: у окна обучения — тестовая модель.
 @MainActor
 enum EventEditorWindow {
-    @MainActor private final class Entry {
+    @MainActor private final class Entry: NSObject, NSWindowDelegate {
+        weak var model: AppModel?
         var window: NSWindow?
         var requestID: UUID?
+        var fromCapture = false
         var watch: AnyCancellable?
         var closeObserver: NSObjectProtocol?
+
+        func windowShouldClose(_ sender: NSWindow) -> Bool {
+            // После подтверждения запрос мог уже дойти до сервера.
+            model?.eventEditor?.capture == nil || model?.isSavingEvent != true
+        }
     }
 
     private static var entries: [ObjectIdentifier: Entry] = [:]
@@ -35,6 +42,7 @@ enum EventEditorWindow {
     /// которым встаёт редактор.
     static func attach(model: AppModel, parent: @escaping () -> NSWindow?) {
         let entry = Entry()
+        entry.model = model
         entries[ObjectIdentifier(model)] = entry
         // Запрос правят сразу после создания (тема встречи по письму, список
         // напоминаний) — окно строится уже по итоговому, в следующем такте.
@@ -54,6 +62,10 @@ enum EventEditorWindow {
         close(entry)
     }
 
+    static func bringForward(model: AppModel) {
+        entries[ObjectIdentifier(model)]?.window?.makeKeyAndOrderFront(nil)
+    }
+
     private static func sync(model: AppModel, entry: Entry, parent: NSWindow?) {
         guard let request = model.eventEditor else {
             close(entry)
@@ -61,6 +73,11 @@ enum EventEditorWindow {
         }
         guard request.id != entry.requestID else { return }
         entry.requestID = request.id
+        // Захват вызывается над чужим приложением, когда главное окно
+        // Trudaybook может быть скрыто или находиться на другом рабочем столе.
+        entry.fromCapture = request.capture != nil
+        let parent = entry.fromCapture ? nil : parent
+        let behavior: NSWindow.CollectionBehavior = entry.fromCapture ? [.moveToActiveSpace, .fullScreenAuxiliary] : []
         let content = NSHostingView(rootView: EventEditorSheet(request: request).environmentObject(model).glassControls())
         // Высоту окна задаёт редактор (`fit`), а не SwiftUI: иначе окно
         // растёт вниз от нижнего края, а не от заголовка.
@@ -70,6 +87,11 @@ enum EventEditorWindow {
             // История отмены — от прежнего редактора, а его поля сейчас
             // уйдут: ⌘Z звал бы удалённый текст и ронял приложение.
             window.undoManager?.removeAllActions()
+            if window.parent !== parent {
+                window.parent?.removeChildWindow(window)
+                parent?.addChildWindow(window, ordered: .above)
+            }
+            window.collectionBehavior = behavior
             window.contentView = content
             window.title = title(request)
             window.makeKeyAndOrderFront(nil)
@@ -84,6 +106,8 @@ enum EventEditorWindow {
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
+        window.collectionBehavior = behavior
+        window.delegate = entry
         window.contentView = content
         window.appearance = parent?.appearance
         if let parent {
@@ -102,12 +126,14 @@ enum EventEditorWindow {
         ) { [weak model] _ in
             MainActor.assumeIsolated {
                 // Закрыли кнопкой окна — как «Отмена».
-                window.saveFrame(usingName: frameName)
+                // Временное окно над другой программой не двигает обычный редактор.
+                if !entry.fromCapture { window.saveFrame(usingName: frameName) }
+                let closedID = entry.requestID
                 entry.window = nil
                 entry.requestID = nil
                 if let observer = entry.closeObserver { NotificationCenter.default.removeObserver(observer) }
                 entry.closeObserver = nil
-                if model?.eventEditor != nil { model?.eventEditor = nil }
+                if let closedID, model?.eventEditor?.id == closedID { model?.eventEditor = nil }
             }
         }
         entry.window = window

@@ -1,6 +1,14 @@
 import Foundation
 import TrudaybookCore
 
+/// Переадресация с локального порта не должна унести текст за пределы Mac.
+private final class LocalOllamaOnly: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 /// Сеть Ollama: только `127.0.0.1:11434` — адрес зашит, а не берётся из
 /// настроек: письма отдаются модели только на этом Mac.
 ///
@@ -25,7 +33,7 @@ struct OllamaClient: Sendable {
         // Ответ местной модели — десятки секунд, загрузка модели — минуты.
         configuration.timeoutIntervalForRequest = 600
         configuration.timeoutIntervalForResource = 6 * 3600
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: LocalOllamaOnly(), delegateQueue: nil)
     }()
 
     private func url(_ path: String) -> URL { Ollama.address.appendingPathComponent(path) }

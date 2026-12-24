@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: AppModel?
     private var menuBar: MenuBarCalendar?
     private var hotKey: MeetingHotKey?
+    private var captureSources: CaptureSources?
     private var mailMCP: MailMCPBridge?
     private var pendingURLs: [URL] = []
 
@@ -34,12 +35,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let model = AppModel(options: LaunchOptions.parse(CommandLine.arguments))
+        var options = LaunchOptions.parse(CommandLine.arguments)
+        // Службу запускает macOS, аргументы процесса задать нельзя. Только
+        // отдельная проверочная копия использует тестовые данные без --demo.
+        if CaptureSources.testingService {
+            options = LaunchOptions.parse(["Trudaybook", "--demo", "--now", "2026-09-23 10:15"])
+        }
+        let model = AppModel(options: options)
         self.model = model
         if model.options.demo, let appearance = model.options.appearance {
             NSApp.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
         }
-        NSApp.mainMenu = MainMenu.build(model: model)
+        let capture = CaptureCoordinator(model: model)
+        CaptureCoordinator.shared = capture
+        let sources = CaptureSources(model: model)
+        captureSources = sources
+        if model.options.demo && model.options.captureSample == "cold" {
+            capture.showSample("interval", sources: sources)
+        }
+        let captureItem = ClosureItem(CaptureSources.menuTitle, key: "", enabled: { TourWindow.keyModel == nil }) {
+            [weak sources] in sources?.captureSelection()
+        }
+        NSApp.mainMenu = MainMenu.build(model: model, captureItem: captureItem)
+        sources.connect(to: captureItem)
         // AppKit дописывает свои пункты при первом показе меню — проверять после.
         DispatchQueue.main.async { ShortcutsWindow.logDuplicates() }
 
@@ -68,9 +86,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.setFrameAutosaveName("TrudaybookMain")
         if let size = model.options.windowSize { window.setContentSize(size) }
         window.isReleasedWhenClosed = false
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
         self.window = window
+        // Запуск из Служб не должен перекрывать исходное окно. Файлы и ссылки
+        // поднимут главное окно сами, в том числе из очереди раннего запуска.
+        let ordinaryLaunch = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
+        let showMain = (model.options.demo && !CaptureSources.testingService) || ordinaryLaunch || !pendingURLs.isEmpty
+        if showMain && !capture.receivedService {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+        }
+        #if DEBUG
+        if CaptureSources.testingService {
+            Task {
+                try? await Task.sleep(for: .seconds(4))
+                let result = capture.receivedService && capture.window?.isVisible == true && !window.isVisible
+                    ? "ok" : "service=\(capture.receivedService) panel=\(capture.window?.isVisible == true) main=\(window.isVisible)"
+                let directory = Bundle.main.bundleURL.deletingLastPathComponent()
+                try? result.write(to: directory.appendingPathComponent("service-result.txt"), atomically: true, encoding: .utf8)
+                NSApp.terminate(nil)
+            }
+        }
+        #endif
         let bridge = MailMCPBridge(model: model, window: window)
         mailMCP = bridge
         do { try bridge.start() } catch { DebugLog.write("MCP: локальный сокет недоступен") }
@@ -84,6 +120,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // ⌘F в главном окне вне текста — в поиск по почте.
         FindMenuTarget.shared.focusSearch = { [weak self, weak model] window in
+            if window === SettingsWindow.current {
+                NotificationCenter.default.post(name: SettingsWindow.focusSearch, object: window)
+                return true
+            }
             guard window === self?.window, let model else { return false }
             model.focusSearch()
             return true
@@ -104,6 +144,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let handled = MainActor.assumeIsolated { () -> Bool in
                 KeyboardInteraction.shared.observe(incoming)
                 guard incoming.type == .keyDown, let self, let model = self.model else { return false }
+                if self.captureSources?.handleLocalKey(incoming) == true { return true }
+                if let palette = QuickPanel.current, incoming.window === palette {
+                    return palette.handle(incoming)
+                }
                 // В окне обучения — его тестовые данные.
                 if let tour = TourWindow.active, incoming.window === tour.window {
                     return KeyNavigation.handle(incoming, window: tour.window, model: tour.model)
@@ -130,8 +174,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if let path = model.options.openFile { model.open(urls: [URL(fileURLWithPath: path)]) }
             // Обучение — при первом запуске; пропустить можно, повторить — из настроек.
-            if !model.options.demo, !UserDefaults.standard.bool(forKey: TourWindow.shownKey) {
+            if showMain, !capture.receivedService, !model.options.demo, !UserDefaults.standard.bool(forKey: TourWindow.shownKey) {
                 TourWindow.show(main: model)
+            }
+            if model.options.demo, let sample = model.options.captureSample, sample != "cold" {
+                capture.showSample(sample, sources: sources)
             }
             DebugLog.write("данные: на дне \(model.dayItems.count), не разобрано \(model.unresolved.count)")
             if model.options.labelMail { model.labelUnresolved(manual: true) }
@@ -156,29 +203,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if let path = model.options.snapshotPath {
                 model.applyDebugSelection()
+                if let step = model.options.tourStep { TourWindow.show(main: model, step: step) }
+                if model.options.demo, model.showsMailConversations, model.options.select == .mail,
+                   model.options.new == nil, !model.options.reply,
+                   model.options.conversationMessage != nil || model.options.attach,
+                   let item = model.selectedItem, item.kind == .mail, let draft = model.conversationDraft(for: item) {
+                    if let message = model.options.conversationMessage { draft.richText = NoteRichText.plain(message) }
+                    if model.options.attach { draft.files = LaunchOptions.demoAttachments }
+                }
                 if model.options.demo, model.options.dashboardPreview == "related", let item = model.selectedItem {
                     model.findRelated(to: item)
+                }
+                if let tab = model.options.settings {
+                    if model.options.demo && tab == "capture-access" {
+                        sources.hotKeyEnabled = true
+                        sources.readSelection = true
+                    }
+                    let name = tab == "capture-access" ? "capture" : tab.replacingOccurrences(of: "-bottom", with: "")
+                    SettingsWindow.show(model: model, tab: SettingsWindow.Tab(rawValue: name) ?? .mail)
                 }
                 // Дать окну дорисоваться и выполнить всю заданную пробу клавиш.
                 let keySteps = model.options.keyProbe?.split(separator: ",").count ?? 0
                 let snapshotDelay = keySteps > 0 ? max(2.5, 2.6 + Double(keySteps - 1) * 0.6) : 2.5
                 try? await Task.sleep(for: .seconds(snapshotDelay))
                 // Пересказ и разметка — ждём ответа Trunook, а не снимаем «читает…».
-                if model.options.summary || model.options.labelMail || model.options.ask != nil || model.options.tile != nil {
+                if model.options.summary || model.options.labelMail || model.options.ask != nil || model.options.tile != nil || capture.isWriting {
                     let deadline = Date().addingTimeInterval(300)
                     while Date() < deadline {
                         let summaryBusy = model.options.summary
                             && model.selectedID.map { model.summaries[$0] == .loading } == true
                         var labelBusy = false
                         if case .running = model.labeling { labelBusy = true }
-                        if !summaryBusy && !labelBusy && !model.assistant.busy { break }
+                        if !summaryBusy && !labelBusy && !model.assistant.busy && !capture.isWriting { break }
                         try? await Task.sleep(for: .seconds(1))
                     }
                     try? await Task.sleep(for: .seconds(0.5))
-                }
-                if let tab = model.options.settings {
-                    SettingsWindow.show(model: model, tab: SettingsWindow.Tab(rawValue: tab.replacingOccurrences(of: "-bottom", with: "")) ?? .mail)
-                    try? await Task.sleep(for: .seconds(1))
                 }
                 if let period = model.options.note {
                     await Self.prepareNoteWindow(model: model, period: period)
@@ -194,10 +253,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     ComposeWindow.show(model.newDraft(to: letter.to, subject: letter.subject, text: letter.text), model: model)
                     try? await Task.sleep(for: .seconds(1.5))
                 }
-                if let step = model.options.tourStep {
-                    TourWindow.show(main: model, step: step)
-                    try? await Task.sleep(for: .seconds(3))
-                }
                 if model.options.shortcuts {
                     ShortcutsWindow.show()
                     try? await Task.sleep(for: .seconds(1))
@@ -207,12 +262,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     try? await Task.sleep(for: .seconds(1.5))
                 }
                 // Редактор встречи — отдельное окно поверх главного.
-                WindowSnapshot.write(IncomingCallWindow.current ?? menuBar?.popoverWindow ?? EventEditorWindow.current ?? TourWindow.current
+                if model.options.demo && model.options.keyProbe != nil { TourWindow.logExample() }
+                model.logDemoCaptureCounts()
+                WindowSnapshot.write(QuickPanel.current ?? capture.window ?? IncomingCallWindow.current ?? menuBar?.popoverWindow ?? EventEditorWindow.current ?? TourWindow.current
                                      ?? LetterWindow.current ?? ComposeWindow.current ?? NoteWindow.current ?? SettingsWindow.current
                                      ?? ShortcutsWindow.current
                                      ?? (model.options.demo ? window.attachedSheet : nil)
                                      ?? window, to: path)
                 // Закрыть тестовый лист, чтобы завершение не ждало его кнопки.
+                if model.options.demo, model.chatArchiveRequest != nil {
+                    model.chatArchiveRequest = nil
+                    try? await Task.sleep(for: .milliseconds(350))
+                }
                 if model.options.demo, let sheet = window.attachedSheet {
                     window.endSheet(sheet)
                 }
@@ -260,13 +321,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Щелчок по значку в Dock — вернуть спрятанное главное окно.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { window?.makeKeyAndOrderFront(nil) }
+        if !flag || window?.isVisible == false { window?.makeKeyAndOrderFront(nil) }
         return true
     }
 
     /// Архив и корзина ждут секунды отмены; выходят раньше — сначала
     /// отправить их на сервер, иначе письма вернулись бы во Входящие.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if CaptureCoordinator.shared?.isSaving == true ||
+            (model?.eventEditor?.capture != nil && model?.isSavingEvent == true) { return .terminateCancel }
         if model?.hasMailInFlight == true {
             let alert = NSAlert()
             alert.messageText = String(localized: "Дождитесь окончания отправки письма")
@@ -294,7 +357,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await model.flushServer()
             finish()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { finish() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            guard !replied else { return }
+            if model.hasPendingChatChain {
+                // На большом диалоге восемь секунд могут истечь между
+                // двумя успешными переносами. Не обрываем их молча.
+                let alert = NSAlert()
+                alert.messageText = String(localized: "Перенос цепочки ещё идёт")
+                alert.informativeText = String(localized: "Если выйти сейчас, часть писем может остаться в прежних папках.")
+                alert.addButton(withTitle: String(localized: "Вернуться"))
+                alert.addButton(withTitle: String(localized: "Выйти сейчас"))
+                if alert.runModal() == .alertFirstButtonReturn, !replied {
+                    replied = true
+                    sender.reply(toApplicationShouldTerminate: false)
+                    return
+                }
+            }
+            finish()
+        }
         return .terminateLater
     }
 
@@ -311,7 +391,7 @@ enum MainMenu {
     /// Подключение к ближайшей встрече — у настоящего приложения.
     static var joinMeeting: (() -> Void)?
 
-    static func build(model primary: AppModel) -> NSMenu {
+    static func build(model primary: AppModel, captureItem: NSMenuItem) -> NSMenu {
         // Пока впереди окно обучения — команды относятся к его тестовым данным.
         var model: AppModel { TourWindow.keyModel ?? primary }
         let main = NSMenu()
@@ -329,6 +409,15 @@ enum MainMenu {
         ]))
 
         main.addItem(submenu(String(localized: "Создать"), [
+            ClosureItem(String(localized: "Найти или создать…"), key: "o",
+                        enabled: { TourWindow.keyModel == nil && NSApp.modalWindow == nil && NSApp.keyWindow?.sheetParent == nil }) {
+                QuickPanel.show(model: primary)
+            },
+            captureItem,
+            ClosureItem(String(localized: "Настроить захват текста…"), key: "") {
+                SettingsWindow.show(model: primary, tab: .capture)
+            },
+            .separator(),
             ClosureItem(String(localized: "Показать варианты создания"), key: "n", modifiers: [.command, .control]) { model.createFocusRequest += 1 },
             ClosureItem(String(localized: "Новое письмо"), key: "n") { model.create(.mail) },
             ClosureItem(String(localized: "Новая встреча"), key: "n", modifiers: [.command, .shift]) { model.create(.event) },
@@ -363,9 +452,15 @@ enum MainMenu {
                 }
                 guard !typing, model.draft == nil else { return false }
                 if !model.multiSelection.isEmpty {
-                    return action == .archive && model.selectionItems.contains { model.availability(of: .archive, for: $0).isEnabled }
+                    return action == .archive && model.selectionItems.contains { model.listAvailability(of: .archive, for: $0).isEnabled }
                 }
-                return model.selectedItem.map { model.availability(of: action, for: $0).isEnabled } ?? false
+                if action == .archive, model.showsMailConversations, let chain = model.chatContext.chain {
+                    return model.chatArchive(for: chain.anchor) != nil
+                }
+                if action == .archive, model.chatsByPerson, let reply = model.chatContext.reply {
+                    return model.canMoveChatMessage(reply) && model.chatFolder(for: reply)?.role != .archive
+                }
+                return model.selectedItem.map { model.listAvailability(of: action, for: $0).isEnabled } ?? false
             }) {
                 if let document = LetterWindow.key, action == .reply || action == .replyAll {
                     document.beginReply(model: model, all: action == .replyAll)
@@ -374,8 +469,8 @@ enum MainMenu {
                 // Выделено несколько — пачкой только архив; остальное — про одно письмо.
                 if !model.multiSelection.isEmpty {
                     if action == .archive { model.archiveSelection() }
-                } else if let id = model.selectedID {
-                    model.perform(action, on: id)
+                } else {
+                    model.performSelectedAction(action)
                 }
             }
         }
@@ -406,7 +501,7 @@ enum MainMenu {
             },
             ClosureItem(String(localized: "Напечатать письмо…"), key: "p",
                         enabled: { LetterWindow.key != nil || model.selectedItem?.kind == .mail }) { LetterPrint.run() },
-            ClosureItem(String(localized: "Открыть письмо в окне"), key: "o",
+            ClosureItem(String(localized: "Открыть письмо в окне"), key: "o", modifiers: [.command, .option],
                         enabled: { !ComposeWindow.isKey && LetterWindow.key == nil && (model.draft != nil || model.selectedItem?.kind == .mail) }) {
                 if model.draft != nil { NotificationCenter.default.post(name: .openDraftInWindow, object: nil) }
                 else if let item = model.selectedItem, item.kind == .mail { LetterWindow.show(item, model: model) }
@@ -587,11 +682,19 @@ final class UndoMenuTarget: NSObject, NSMenuItemValidation {
         Self.perform(redo: redo, on: manager)
     }
 
-    /// Группа шагов закрывается в конце прохода цикла событий; пока она
-    /// открыта, `undo()` бросает исключение — тогда на следующем проходе.
-    static func perform(redo: Bool, on manager: UndoManager) {
-        guard manager.groupingLevel == 0 else {
-            DispatchQueue.main.async { perform(redo: redo, on: manager) }
+    /// undo() сам закрывает верхнюю автоматическую группу. Ожидание её
+    /// закрытия в главной очереди могло задержать отмену до отправки на сервер.
+    static func perform(redo: Bool, on manager: UndoManager, retry: Bool = true) {
+        guard !manager.isUndoing, !manager.isRedoing else { return }
+        let level = manager.groupingLevel
+        guard level == 0 || (!redo && level == 1 && manager.groupsByEvent) else {
+            // Вложенную группу закрывает её владелец. Даём ему один проход
+            // цикла событий, без бесконечной очереди повторных вызовов.
+            if retry {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(10)) {
+                    perform(redo: redo, on: manager, retry: false)
+                }
+            }
             return
         }
         if redo {
@@ -639,9 +742,13 @@ final class ClosureItem: NSMenuItem, NSMenuItemValidation {
 
     required init(coder: NSCoder) { fatalError("не используется") }
 
-    @objc private func run() { handler() }
+    @MainActor @objc private func run() {
+        guard !CaptureCoordinator.isKey, QuickPanel.current?.isKeyWindow != true else { return }
+        handler()
+    }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard !CaptureCoordinator.isKey, QuickPanel.current?.isKeyWindow != true else { return false }
         if let checked { state = checked() ? .on : .off }
         return availability?() ?? true
     }
