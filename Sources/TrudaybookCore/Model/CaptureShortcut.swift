@@ -10,13 +10,6 @@ public struct CaptureShortcut: Hashable, Sendable {
     public var combo: KeyCombo { KeyCombo(key, modifiers) }
     public var storage: String { "\(code):\(modifiers.rawValue)" }
 
-    private static let ansi: [UInt16: String] = [
-        0: "a", 1: "s", 2: "d", 3: "f", 4: "h", 5: "g", 6: "z", 7: "x", 8: "c", 9: "v",
-        11: "b", 12: "q", 13: "w", 14: "e", 15: "r", 16: "y", 17: "t", 18: "1", 19: "2",
-        20: "3", 21: "4", 22: "6", 23: "5", 25: "9", 26: "7", 28: "8", 29: "0", 31: "o",
-        32: "u", 34: "i", 35: "p", 37: "l", 38: "j", 40: "k", 45: "n", 46: "m", 49: " "
-    ]
-
     public static let standard = CaptureShortcut(code: 45, modifiers: [.control, .shift])!
     public static let presets = [
         standard,
@@ -28,7 +21,7 @@ public struct CaptureShortcut: Hashable, Sendable {
     public init?(code: UInt16, modifiers: KeyCombo.Modifiers) {
         // Не перехватываем обычный набор, ввод символов через ⌥, ⌘C, ⌘V
         // или системный пробел переключения раскладки и Spotlight.
-        guard let key = Self.ansi[code],
+        guard let key = KeyCombo.ansi[code],
               modifiers.isSubset(of: [.control, .option, .command, .shift]),
               key == " " ? modifiers == .option : modifiers.rawValue.nonzeroBitCount >= 2,
               KeyCombo(key, modifiers) != KeyCombo("j", [.control, .option, .command]) else { return nil }

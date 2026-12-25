@@ -135,7 +135,7 @@ struct AISettingsView: View {
     }
 
     private func offerRow(_ offer: Ollama.Offer, advised: Bool, fit: Ollama.Fit) -> some View {
-        let installed = ai.installed.contains { Ollama.same($0.name, offer.tag) }
+        let installed = ai.localModels.contains { Ollama.same($0.name, offer.tag) }
         let selected = ai.activeModel.map { Ollama.same($0, offer.tag) } ?? false
         return HStack(alignment: .firstTextBaseline, spacing: Space.xl) {
             VStack(alignment: .leading, spacing: Space.xxs) {

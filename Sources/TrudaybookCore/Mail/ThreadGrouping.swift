@@ -1,11 +1,11 @@
 import Foundation
 
-/// Диалог: письма одной переписки, самое свежее — первым.
+/// Диалог: первая строка определяет цель действий в списке.
 public struct MailThread: Equatable, Sendable {
     /// Устойчивый ключ — по нему запоминается, что диалог раскрыт. Не номер
     /// письма: он меняется с каждым новым ответом.
     public var key: String
-    /// Письма от нового к старому.
+    /// После первой строки письма идут от нового к старому.
     public var items: [TimelineItem]
 
     public init(key: String, items: [TimelineItem]) {
@@ -35,6 +35,25 @@ public enum ThreadGrouping {
     /// при нехватке заголовков, чтобы не показать рядом чужой ответ.
     public static func conversations(_ items: [TimelineItem], time: (TimelineItem) -> Date) -> [MailThread] {
         build(items, time: time, messenger: true)
+    }
+
+    /// В папке дата, порядок строк и действия зависят от найденного письма.
+    /// Отправленные дополняют цепочку, даже когда последний ответ наш.
+    public static func folderThreads(matches: [TimelineItem], context: [TimelineItem], sent: [TimelineItem],
+                                     time: (TimelineItem) -> Date) -> [MailThread] {
+        guard !matches.isEmpty else { return [] }
+        let hits = Set(matches.map(\.id))
+        let folder = matches + context
+        let local = Set(folder.map(\.id))
+        let candidates = MailConversations.unique(folder + sent)
+        return conversations(candidates, time: time).compactMap { thread in
+            guard let index = thread.items.firstIndex(where: { hits.contains($0.id) }) else { return nil }
+            var letters = thread.items
+            let head = letters.remove(at: index)
+            // Дозагрузка отправленных не должна сворачивать уже открытый диалог.
+            let key = key(of: thread.items.filter { local.contains($0.id) })
+            return MailThread(key: "folder:\(head.mail?.accountID ?? ""):\(key)", items: [head] + letters)
+        }
     }
 
     private struct Header: Hashable {
@@ -124,12 +143,14 @@ public enum ThreadGrouping {
     private static func key(of members: [TimelineItem]) -> String {
         guard let oldest = members.last else { return "" }
         if members.count == 1 { return oldest.id }
-        let ids = members.compactMap { $0.mail?.messageID }.map(normalize).sorted()
-        return ids.first.map { "thread:\($0)" } ?? "thread:" + oldest.id
+        let first = members.lazy.compactMap { $0.mail?.messageID }.map(normalize).min()
+        return "thread:" + (first ?? oldest.id)
     }
 
+    private static let headerDelimiters = CharacterSet(charactersIn: "<> \t\r\n")
+
     static func normalize(_ id: String) -> String {
-        id.trimmingCharacters(in: CharacterSet(charactersIn: "<> \t\r\n")).lowercased()
+        id.trimmingCharacters(in: headerDelimiters).lowercased()
     }
 
     private static let prefixes = ["re:", "fw:", "fwd:", "отв:", "ответ:", "пересл:", "fw :", "re :"]
@@ -150,7 +171,8 @@ public enum ThreadGrouping {
             let lower = text.lowercased()
             if let prefix = prefixes.first(where: { lower.hasPrefix($0) }) {
                 text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
-            } else if let match = lower.range(of: "^(re|fwd?)\\[\\d+\\]:", options: .regularExpression) {
+            } else if lower.hasPrefix("re[") || lower.hasPrefix("fw[") || lower.hasPrefix("fwd["),
+                      let match = lower.range(of: "^(re|fwd?)\\[\\d+\\]:", options: .regularExpression) {
                 text = String(text[match.upperBound...]).trimmingCharacters(in: .whitespaces)
             } else {
                 break

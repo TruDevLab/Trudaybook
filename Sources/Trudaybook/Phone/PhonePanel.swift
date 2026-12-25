@@ -507,7 +507,6 @@ struct RoundCallButton: View {
     /// Залитая — зелёная и красная трубки; переключатели — на подложке.
     let filled: Bool
     let action: () -> Void
-    @Environment(\.isEnabled) private var isEnabled
 
     init(symbol: String, tint: Color, title: String, filled: Bool = true, action: @escaping () -> Void) {
         self.symbol = symbol
@@ -532,9 +531,8 @@ struct RoundCallButton: View {
                     .fixedSize()
             }
             .contentShape(Rectangle())
-            .opacity(isEnabled ? 1 : Alpha.disabled)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .accessibilityLabel(Text(title))
     }
 }
@@ -614,7 +612,7 @@ private struct KeypadKey: View {
                 .fill(hovering ? Fill.hover : Fill.subtle))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .onHover { hovering = $0 }
         .accessibilityLabel(Text(String(digit)))
     }

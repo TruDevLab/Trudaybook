@@ -7,6 +7,7 @@ struct ConversationComposer: View {
     let letter: TimelineItem
     let jump: () -> Void
     @StateObject private var editor = RichTextController()
+    @StateObject private var writing = MailWriting()
     @ViewState private var focused = false
     @ViewState private var height = ControlMetrics.groupItem
     @ViewState private var formatting = false
@@ -28,20 +29,26 @@ struct ConversationComposer: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             if formatting {
-                RichFormatControls(editor: editor, shortcuts: false) { EmptyView() }
+                RichFormatControls(editor: editor) { EmptyView() }
                     .buttonStyle(.borderless)
-                    .transition(.opacity)
+                    .transition(Motion.disclosure(anchor: .bottomLeading))
             }
+            MailWritingStatus(writing: writing, editor: editor, check: checkMail, handle: fixIssue)
             input
+            // Обе раскладки используют одних адресатов. В длинной рассылке
+            // сборка подсказок и проверка адресов заметны при смене ширины.
+            let names = draft.recipientNames
+            let addressButton = recipients(names: names.all)
+            let actions = sendButtons(names: names)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Space.md) {
-                    recipients
+                    addressButton
                     Spacer(minLength: 0)
-                    sendButtons
+                    actions
                 }
                 VStack(alignment: .leading, spacing: Space.sm) {
-                    recipients
-                    sendButtons.frame(maxWidth: .infinity, alignment: .trailing)
+                    addressButton
+                    actions.frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
             // Длина изменённого списка может переключить раскладку.
@@ -57,7 +64,28 @@ struct ConversationComposer: View {
             draft.add(urls)
             return true
         } isTargeted: { targeted = $0 }
+        .onAppear {
+            writing.connect(editor, model: model)
+            if model.options.demo, model.options.snapshotPath != nil {
+                DispatchQueue.main.async {
+                    if let action = model.options.rewriteSample { draft.richText = NoteRichText.plain(Demo.writingSample(for: action)) }
+                    if let sample = model.options.reviewSample { draft.richText = NoteRichText.plain(Demo.reviewDraft(for: sample)) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        guard editor.textView?.window != nil else { return }
+                        if model.options.reviewSample != nil { checkMail() }
+                        else { writing.probe(editor, item: letter, signature: nil, model: model) }
+                    }
+                }
+            }
+        }
+        .onChange(of: letter.id) { _, _ in writing.cancel() }
+        .onChange(of: draft.richText) { writing.invalidateReview() }
+        .onChange(of: draft.files.count) { writing.invalidateReview() }
+        .onChange(of: draft.recipients) { writing.invalidateReview() }
+        .onChange(of: draft.recipientInput) { writing.invalidateReview() }
+        .onChange(of: model.aiEnabled) { _, _ in writing.connect(editor, model: model) }
         .onChange(of: draft.sending) { _, sending in
+            if sending { writing.cancel() }
             // После отправки можно сразу набрать следующую реплику. Фокус
             // у поиска или другого окна за время ожидания не забираем.
             if !sending, let window = NSApp.keyWindow as? MainWindow, window.firstResponder === window {
@@ -72,10 +100,31 @@ struct ConversationComposer: View {
                 model.chatContext.focus = nil
             }
         }
-        .onDisappear { model.releaseEmptyDraft(draft) }
+        .onDisappear {
+            writing.cancel()
+            editor.onRewrite = nil
+            model.releaseEmptyDraft(draft)
+        }
     }
 
-    private var sendButtons: some View {
+    private func checkMail() {
+        guard !draft.sending, !draft.loading else { return }
+        let valid = !draft.recipients.to.isEmpty && draft.recipientQuery.isEmpty
+            && (draft.recipients.to + draft.recipients.cc).allSatisfy(ConversationRecipients.isValid)
+        writing.check(editor: editor, model: model, signature: nil, subject: draft.reply.subject,
+                      hasRecipients: valid, attachments: draft.files, item: letter,
+                      replyID: letter.id, quote: draft.reply.quote)
+    }
+
+    private func fixIssue(_ issue: MailChecks.Issue) {
+        switch issue {
+        case .missingRecipients: showRecipients = true
+        case .missingAttachment: draft.add(AttachmentFiles.chooseURLs())
+        default: editor.focus()
+        }
+    }
+
+    private func sendButtons(names: (to: String, all: String)) -> some View {
         HStack(spacing: Space.sm) {
             Button {
                 draft.send(all: false)
@@ -83,11 +132,11 @@ struct ConversationComposer: View {
                 Label("Отправить", systemImage: "paperplane.fill")
             }
             .buttonStyle(.borderedProminent)
-            .help(String(localized: "Отправить · ⌘↩") + "\n" + Person.formatList(draft.reply.to))
+            .help(String(localized: "Отправить · ⌘↩") + "\n" + names.to)
             .disabled(!draft.canSend(all: false))
             Button("Отправить всем") { draft.send(all: true) }
                 .buttonStyle(.bordered)
-                .help(Person.formatList(draft.reply.to + draft.reply.cc))
+                .help(names.all)
                 .disabled(!draft.canSend(all: true))
         }
         .buttonBorderShape(.capsule)
@@ -107,7 +156,7 @@ struct ConversationComposer: View {
                     .background(Fill.accentSoft, in: Circle())
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ToolbarPressStyle())
             .labelHelp(String(localized: "Прикрепить файлы (или перетащите их сюда)"))
             .disabled(draft.loading)
             Button {
@@ -121,9 +170,11 @@ struct ConversationComposer: View {
                     .background(formatting ? Fill.accentSoft : Fill.subtle, in: Circle())
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ToolbarPressStyle())
             .labelHelp(formatting ? String(localized: "Скрыть панель форматирования") : String(localized: "Показать панель форматирования"))
             .accessibilityAddTraits(formatting ? .isSelected : [])
+            MailWritingMenu(writing: writing, editor: editor, item: letter, compact: true, check: checkMail)
+                .disabled(draft.loading)
             ConversationEditor(controller: editor, draft: draft, height: $height, focused: $focused, formatting: $formatting)
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
@@ -149,7 +200,7 @@ struct ConversationComposer: View {
         }
     }
 
-    private var recipients: some View {
+    private func recipients(names: String) -> some View {
         let people = draft.recipients
         let pending = !draft.recipientQuery.isEmpty
         return Button { showRecipients = true } label: {
@@ -176,6 +227,6 @@ struct ConversationComposer: View {
         }
         .buttonStyle(.plain)
         .labelHelp(String(localized: "Получатели ответа"))
-        .accessibilityValue(Text(verbatim: Person.formatList(people.to + people.cc)))
+        .accessibilityValue(Text(verbatim: names))
     }
 }

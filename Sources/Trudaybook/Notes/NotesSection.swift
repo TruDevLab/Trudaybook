@@ -12,6 +12,7 @@ final class NotesSectionModel: ObservableObject {
     @Published var expanded: Set<String> = []
     @Published var selectedKey: String?
     @Published var quickOpenRequest = 0
+    @Published var searchFocusRequest = 0
     @Published var search = ""
     @Published var tag: String?
     @Published private(set) var folders: [String] = []
@@ -130,6 +131,16 @@ final class NotesSectionModel: ObservableObject {
         if mode == .day { open(model.noteKey(.day, for: model.now), model: model) }
     }
 
+    func dailyDate(calendar: Calendar) -> Date? {
+        guard let key = selectedKey, NoteKeys.isDayKey(key) else { return nil }
+        return NoteKeys.parse(key, calendar: calendar)?.date
+    }
+
+    func moveDay(_ step: Int, model: AppModel) {
+        let day = step == 0 ? model.now : NoteKeys.shift(dailyDate(calendar: model.calendar) ?? model.now, by: step, .day, calendar: model.calendar)
+        open(model.noteKey(.day, for: day), model: model)
+    }
+
     /// Общие настройки доступны, даже когда раздел не на экране. Не оставляем
     /// выделение из старой папки и не создаём сегодняшнюю запись в фоне.
     func folderChanged(daily: Bool, model: AppModel) {
@@ -237,6 +248,11 @@ struct NotesSectionView: View {
             compactListOpen = false
             session.visualEditor.focus()
         }
+        .onChange(of: state.searchFocusRequest) { _, _ in
+            // В узком окне поле появится только после перехода к списку.
+            compactListOpen = true
+            DispatchQueue.main.async { searchFocused = true }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .noteEdited)) { notification in
             if let key = notification.userInfo?["key"] as? String { state.update(key, model: model) }
         }
@@ -315,7 +331,7 @@ struct NotesSectionView: View {
                         Label(model.notesFolder?.lastPathComponent ?? "", systemImage: "folder").lineLimit(1)
                     }.buttonStyle(.plain).help(model.notesFolder?.path ?? "")
                     Spacer(minLength: 0)
-                    BarIconButton(symbol: "plus", help: String(localized: "Новая заметка")) { state.newNote(model: model) }
+                    BarIconButton(symbol: "plus", help: String(localized: "Новая заметка") + " (⇧⌘J)") { state.newNote(model: model) }
                 }
                 if !state.folder.isEmpty {
                     Text(state.folder).font(.caption).foregroundStyle(Palette.secondaryText).lineLimit(1).truncationMode(.middle)
@@ -324,9 +340,11 @@ struct NotesSectionView: View {
                 HStack(spacing: Space.xs) {
                     Label(model.dailyNotesFolder?.lastPathComponent ?? "", systemImage: "folder").font(.callout).lineLimit(1).help(model.dailyNotesFolder?.path ?? "")
                     Spacer()
-                    BarIconButton(symbol: "chevron.left", help: String(localized: "Предыдущий день")) { moveDay(-1) }
-                    Button("Сегодня") { state.open(model.noteKey(.day, for: model.now), model: model) }.buttonStyle(.plain)
-                    BarIconButton(symbol: "chevron.right", help: String(localized: "Следующий день")) { moveDay(1) }
+                    BarIconButton(symbol: "chevron.left", help: String(localized: "Предыдущий день (⌘[)")) { state.moveDay(-1, model: model) }
+                    Button("Сегодня") { state.moveDay(0, model: model) }
+                        .buttonStyle(ToolbarPressStyle())
+                        .help("К сегодняшнему дню (⌘T)")
+                    BarIconButton(symbol: "chevron.right", help: String(localized: "Следующий день (⌘])")) { state.moveDay(1, model: model) }
                 }
             }
             HStack(spacing: Space.xs) {
@@ -410,18 +428,10 @@ struct NotesSectionView: View {
         }
     }
 
-    private func moveDay(_ step: Int) {
-        let day = NoteKeys.shift(dailyDate ?? model.now, by: step, .day, calendar: model.calendar)
-        state.open(model.noteKey(.day, for: day), model: model)
-    }
-
-    private var dailyDate: Date? {
-        guard let key = state.selectedKey, NoteKeys.isDayKey(key) else { return nil }
-        return NoteKeys.parse(key, calendar: model.calendar)?.date
-    }
+    private var dailyDate: Date? { state.dailyDate(calendar: model.calendar) }
 
     private var editorTitle: String {
-        if let dailyDate { return Format.dayTitle(dailyDate) }
+        if let date = dailyDate { return Format.dayTitle(date) }
         guard let key = state.selectedKey else { return "" }
         return model.noteURL(key)?.lastPathComponent ?? String(localized: "Новая заметка")
     }

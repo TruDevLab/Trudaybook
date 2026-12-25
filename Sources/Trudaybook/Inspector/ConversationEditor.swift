@@ -56,6 +56,7 @@ struct ConversationEditor: NSViewRepresentable {
 
 private final class ConversationTextView: PastingTextView {
     weak var displayed: NSAttributedString?
+    private var measurementPending = false
     var onFocus: ((Bool) -> Void)?
     var onHeight: ((CGFloat) -> Void)?
     var onSend: (() -> Void)?
@@ -89,25 +90,24 @@ private final class ConversationTextView: PastingTextView {
             if !event.isARepeat { onSend?() }
             return true
         }
-        switch event.charactersIgnoringModifiers?.lowercased() {
-        case "b": controller?.toggleBold()
-        case "i": controller?.toggleItalic()
-        case "u": controller?.toggleUnderline()
-        default: return super.performKeyEquivalent(with: event)
-        }
-        return true
+        return super.performKeyEquivalent(with: event)
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         let changed = frame.width != newSize.width
         super.setFrameSize(newSize)
-        if changed { measure() }
+        if changed, (textStorage?.length ?? 0) > 0 { measure() }
     }
 
     func measure() {
-        // После раскладки известна ширина с учётом соседних кнопок.
+        // AppKit может за один проход несколько раз уточнить ширину поля.
+        // Измеряем текст при окончательной ширине, в том числе после загрузки.
+        guard !measurementPending else { return }
+        measurementPending = true
         DispatchQueue.main.async { [weak self] in
-            guard let self, let layout = self.layoutManager, let container = self.textContainer else { return }
+            guard let self else { return }
+            self.measurementPending = false
+            guard let layout = self.layoutManager, let container = self.textContainer else { return }
             layout.ensureLayout(for: container)
             // Последняя пустая строка после Return не входит в usedRect.
             let used = max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY)

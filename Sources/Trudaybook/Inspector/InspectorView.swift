@@ -160,7 +160,7 @@ private struct ActionButtons: View {
             let title = titles[action] ?? action.title
             HoverIconButton(title: title, symbol: action.symbol,
                             help: { if case .disabled(let reason) = availability { return reason }
-                                    return "\(title) · ⌘\(String(action.key).uppercased())" }()) {
+                                    return "\(title) · \(action.shortcut)" }()) {
                 model.perform(action, on: item.id)
             }
             .disabled(!availability.isEnabled)
@@ -249,7 +249,7 @@ struct MailDetail: View {
                 ViewThatFits(in: .horizontal) {
                     primaryMailActions(includeReplyAll: true).fixedSize(horizontal: true, vertical: false)
                     primaryMailActions(includeReplyAll: false).fixedSize(horizontal: true, vertical: false)
-                    CollapsingFlow(expanded: true, spacing: Space.xs, lineSpacing: Space.xs) {
+                    WrappingFlow(spacing: Space.xs, lineSpacing: Space.xs) {
                         ActionButtons(item: item, titles: [.reschedule: String(localized: "Отложить"), .replyAll: String(localized: "Ответить всем")])
                         HoverIconButton(title: String(localized: "Встреча"), symbol: "calendar.badge.plus",
                                         help: String(localized: "Назначить встречу с участниками письма")) { model.startMeeting(with: item) }
@@ -366,7 +366,7 @@ struct PaperToggle: View {
                 HeaderIcon(symbol: current ? "doc.fill" : "doc")
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .labelHelp(current
             ? (dark ? String(localized: "Белый лист включён — показать в тёмной теме") : String(localized: "Белый лист включён — показать без него"))
             : String(localized: "Показать на белом листе (в цветах письма)"))
@@ -385,7 +385,7 @@ struct OpenInWindowButton: View {
         Button(action: action) {
             HeaderIcon(symbol: "macwindow.on.rectangle")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .labelHelp(String(localized: "Открыть письмо в отдельном окне · ⌥⌘O"))
     }
 }
@@ -458,7 +458,7 @@ private struct SelectionSummary: View {
 }
 
 /// От кого, кому, копия, время и ящик. Только имена; адрес — при
-/// наведении. Все получатели видны сразу при открытии письма.
+/// наведении. Длинный список открывается по счётчику получателей.
 struct LetterFields: View {
     let item: TimelineItem
     /// Ящик — когда их несколько; у письма из файла — имя файла.
@@ -843,7 +843,8 @@ struct MailBodyView: NSViewRepresentable {
 /// письма — свои «Открыть» и «Сохранить»: пункты WebKit без окна браузера
 /// и загрузок, которых у просмотра нет, ничего не делают. У выделенного
 /// текста — «Кратко пересказать»: ответ модели всплывает рядом.
-final class MailWebView: WKWebView, NSSearchFieldDelegate {
+final class MailWebView: SearchableWebView {
+    override var findPrompt: String { String(localized: "Найти в письме") }
     var forwardsScroll = false
     var onWidthChange: (() -> Void)?
     weak var images: MailBodyView.Coordinator?
@@ -867,86 +868,14 @@ final class MailWebView: WKWebView, NSSearchFieldDelegate {
         super.setFrameSize(newSize)
         // Уже стала панель — текст переносится и описание растёт.
         if changed { onWidthChange?() }
-        placeFindField()
-    }
-
-    // MARK: - Поиск по письму (⌘F, ⌘G)
-
-    /// Поле поиска поверх письма. `NSTextFinder` здесь не годится: открыто
-    /// `WKWebView` его клиентом не объявлен, и приведение роняло программу.
-    private var findField: NSSearchField?
-
-    override func performTextFinderAction(_ sender: Any?) {
-        guard let tag = (sender as? NSValidatedUserInterfaceItem)?.tag,
-              let action = NSTextFinder.Action(rawValue: tag) else { return }
-        switch action {
-        case .showFindInterface: showFindField()
-        case .nextMatch: findNext(backwards: false)
-        case .previousMatch: findNext(backwards: true)
-        case .hideFindInterface: hideFindField()
-        default: break
-        }
-    }
-
-    private func showFindField() {
-        let field = findField ?? {
-            let field = NSSearchField()
-            field.placeholderString = String(localized: "Найти в письме")
-            field.sendsSearchStringImmediately = false
-            field.target = self
-            field.action = #selector(findFromField)
-            field.delegate = self
-            addSubview(field)
-            findField = field
-            return field
-        }()
-        placeFindField()
-        window?.makeFirstResponder(field)
     }
 
     func resetForNewDocument() {
         stopLoading()
-        if findField != nil { hideFindField() }
+        resetFind()
         summaryPopover?.close()
         images?.menuImage = nil
         images?.menuSelection = ""
-    }
-
-    private func hideFindField() {
-        findField?.removeFromSuperview()
-        findField = nil
-        window?.makeFirstResponder(self)
-    }
-
-    @objc private func findFromField() { findNext(backwards: false) }
-
-    private func findNext(backwards: Bool) {
-        guard let text = findField?.stringValue, !text.isEmpty else {
-            showFindField()
-            return
-        }
-        let configuration = WKFindConfiguration()
-        configuration.backwards = backwards
-        configuration.wraps = true
-        find(text, configuration: configuration) { result in
-            if !result.matchFound { NSSound.beep() }
-        }
-    }
-
-    /// Esc в поле — закрыть поиск, ↩ — следующее совпадение.
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
-        hideFindField()
-        return true
-    }
-
-    /// В правом верхнем углу письма.
-    private func placeFindField() {
-        guard let findField else { return }
-        let width = min(260, bounds.width - 16)
-        let height = findField.intrinsicContentSize.height
-        findField.frame = NSRect(x: bounds.width - width - 8, y: isFlipped ? 8 : bounds.height - height - 8,
-                                 width: width, height: height)
     }
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
@@ -1219,7 +1148,7 @@ private struct EventDetail: View {
                     }
                 }
 
-                CollapsingFlow(expanded: true, spacing: Space.sm, lineSpacing: Space.sm) {
+                WrappingFlow(spacing: Space.sm, lineSpacing: Space.sm) {
                     ActionButtons(item: item, titles: [.archive: String(localized: "Разобрано"), .reply: String(localized: "Организатору"),
                                                        .replyAll: String(localized: "Всем участникам"),
                                                        .decline: info.canEdit ? String(localized: "Отменить") : String(localized: "Отклонить")],
@@ -1381,6 +1310,7 @@ struct ComposerView: View {
     var onSend: () -> Void
     var onCancel: () -> Void
     var recoveryReplyID: String? = nil
+    var reviewReplyID: String? = nil
     var canOpenInWindow = false
     var transferredDraft = false
     var initialSelection: NSRange? = nil
@@ -1408,18 +1338,9 @@ struct ComposerView: View {
     @ViewState private var includeQuote = true
     /// Подпись, которая сейчас стоит в тексте, — чтобы заменить её при смене ящика.
     @ViewState private var appliedSignature: String?
-    /// Шаблон ответа от Trunook: готовится, не вышел или ещё не просили.
-    @ViewState private var assist: ReplyAssist = .idle
-    /// Правка выделенного моделью: идёт, не вышла или нет.
-    @ViewState private var rewriting: ReplyAssist = .idle
+    @StateObject private var writing = MailWriting()
     /// Высота цитаты под ручкой — одна на все ответы.
     @AppStorage("composerQuoteHeight") private var quoteHeight = ComposerView.defaultQuoteHeight
-
-    enum ReplyAssist: Equatable {
-        case idle
-        case loading
-        case failed(code: String, message: String)
-    }
 
     var body: some View {
         composerLifecycle
@@ -1459,22 +1380,24 @@ struct ComposerView: View {
 
     private var composerLifecycle: some View {
         composerTrackingRecipients
-            .onChange(of: includeQuote) { keeper.changed() }
-            .onChange(of: draft?.attachments.count) { keeper.changed() }
+            .onChange(of: includeQuote) { draftChanged() }
+            .onChange(of: draft?.attachments.count) { draftChanged() }
             .onChange(of: draft) { _, new in if let new { base = new } }
             .onChange(of: isSending) { _, sending in if !sending, draft != nil { keeper.sendFailed() } }
-            .onDisappear { keeper.left() }
+            .onChange(of: item?.id) { _, _ in writing.cancel() }
+            .onChange(of: model.aiEnabled) { _, _ in writing.connect(editor, model: model) }
+            .onDisappear { writing.cancel(); editor.onRewrite = nil; keeper.left() }
     }
 
     private var composerTrackingRecipients: some View {
         composerFocus
-            .onChange(of: to) { keeper.changed() }
-            .onChange(of: cc) { keeper.changed() }
-            .onChange(of: bcc) { keeper.changed() }
-            .onChange(of: toText) { keeper.changed() }
-            .onChange(of: ccText) { keeper.changed() }
-            .onChange(of: bccText) { keeper.changed() }
-            .onChange(of: subject) { keeper.changed() }
+            .onChange(of: to) { draftChanged() }
+            .onChange(of: cc) { draftChanged() }
+            .onChange(of: bcc) { draftChanged() }
+            .onChange(of: toText) { draftChanged() }
+            .onChange(of: ccText) { draftChanged() }
+            .onChange(of: bccText) { draftChanged() }
+            .onChange(of: subject) { draftChanged() }
     }
 
     private var composerFocus: some View {
@@ -1508,12 +1431,12 @@ struct ComposerView: View {
             .onAppear {
                 load()
                 keeper.model = model
-                editor.onChange = { keeper.changed() }
-                editor.onPasteFiles = { urls in addAttachments(urls.compactMap(AttachmentFiles.load)) }
-                editor.onRewrite = model.aiEnabled ? { rewrite($0) } : nil
-                if model.options.template, model.options.snapshotPath != nil, let item, item.kind == .mail {
-                    requestTemplate(item)
+                editor.onChange = { [weak session = writing, weak autosave = keeper] in
+                    session?.invalidateReview()
+                    autosave?.changed()
                 }
+                editor.onPasteFiles = { urls in addAttachments(urls.compactMap(AttachmentFiles.load)) }
+                writing.connect(editor, model: model)
             }
             .disabled(transferring)
             .onReceive(NotificationCenter.default.publisher(for: .openDraftInWindow)) { _ in
@@ -1614,6 +1537,8 @@ struct ComposerView: View {
             formatBar
                 .padding(.horizontal, Space.xxl)
                 .padding(.top, Space.lg)
+            MailWritingStatus(writing: writing, editor: editor, check: checkMail, handle: fixIssue)
+                .padding(.horizontal, Space.xxl)
 
         }
     }
@@ -1753,6 +1678,7 @@ struct ComposerView: View {
 
     private func openInWindow() {
         guard !isSending, !transferring, let current = snapshot() else { return }
+        writing.cancel()
         transferring = true
         let serial = model.draftSerial
         let selection = editor.textView?.selectedRange()
@@ -1766,6 +1692,7 @@ struct ComposerView: View {
     private func sendConfirmed() {
         guard !isSending, let updated = snapshot() else { return }
         draft = updated
+        writing.cancel()
         keeper.sendStarted()
         onSend()
     }
@@ -1808,6 +1735,31 @@ struct ComposerView: View {
         .padding(.horizontal, Space.xxl)
     }
 
+    private func draftChanged() {
+        writing.invalidateReview()
+        keeper.changed()
+    }
+
+    private func checkMail() {
+        guard let draft, !isSending, !transferring else { return }
+        let people = to + cc + bcc + [toText, ccText, bccText].flatMap(Person.parseList)
+        let valid = !people.isEmpty && people.allSatisfy(ConversationRecipients.isValid)
+        let matchesLetter = draft.inReplyTo != nil && draft.inReplyTo == item?.mail?.messageID
+        let replyID = reviewReplyID ?? recoveryReplyID ?? (matchesLetter ? item?.id : nil)
+        writing.check(editor: editor, model: model, signature: appliedSignature, subject: subject,
+                      hasRecipients: valid, attachments: draft.attachments, item: item,
+                      replyID: replyID, quote: draft.quote)
+    }
+
+    private func fixIssue(_ issue: MailChecks.Issue) {
+        switch issue {
+        case .missingRecipients: recipientFocused = true
+        case .missingSubject: subjectFocused = true
+        case .missingAttachment: addAttachments(AttachmentFiles.choose())
+        default: editor.focus()
+        }
+    }
+
     /// Кнопки оформления, вложения и ссылка.
     private var formatBar: some View {
         RichFormatControls(editor: editor) {
@@ -1816,7 +1768,12 @@ struct ComposerView: View {
                 addAttachments(AttachmentFiles.choose())
                 editor.focus()
             }
-            if model.aiEnabled { rewriteMenu }
+            RichFormatButton(symbol: "checklist", help: String(localized: "Проверить письмо"),
+                             title: String(localized: "Проверить"), action: checkMail)
+                .disabled(isSending || transferring || writing.progress != nil)
+            MailWritingMenu(writing: writing, editor: editor, item: item, signature: appliedSignature,
+                            subject: item == nil ? $subject : nil, check: checkMail)
+                .disabled(isSending || transferring)
             PaperToggle(paper: composerPaper, showTitle: true)
         }
         .buttonStyle(.borderless)
@@ -1825,92 +1782,6 @@ struct ComposerView: View {
     /// У окна ответа своего выбора нет — только общий: лист у поля и у цитаты.
     private var composerPaper: Binding<Bool?> {
         Binding(get: { nil }, set: { _ in })
-    }
-
-    /// Всё ИИ окна письма — под ✨: шаблон ответа (у ответа на письмо) и
-    /// правка выделенного — исправить ошибки, улучшить написание, структуру,
-    /// тон. Ответ модели встаёт на место выделенного; ⌘Z возвращает как было.
-    @ViewBuilder
-    private var rewriteMenu: some View {
-        let canTemplate = item?.kind == .mail
-        Menu {
-            if let item, canTemplate {
-                Button { requestTemplate(item) } label: {
-                    Label("Подготовить шаблон ответа", systemImage: "text.bubble")
-                }
-                .disabled(assist == .loading)
-                Divider()
-            }
-            Section(editor.hasSelection ? String(localized: "Выделенный текст") : String(localized: "Выделите текст в письме")) {
-                ForEach(ModelPrompts.Rewrite.allCases, id: \.self) { action in
-                    Button { rewrite(action) } label: { Label(action.title, systemImage: action.symbol) }
-                        .disabled(!editor.hasSelection)
-                }
-            }
-        } label: {
-            Label("ИИ", systemImage: "sparkles")
-                .frame(minHeight: ControlMetrics.fieldHeight)
-        }
-        .menuStyle(.borderlessButton)
-        .frame(height: ControlMetrics.fieldHeight)
-        .fixedSize()
-        .disabled(rewriting == .loading || assist == .loading)
-        .labelHelp(canTemplate
-            ? String(localized: "ИИ: шаблон ответа на письмо, правка выделенного текста. Модель — только на этом Mac.")
-            : String(localized: "ИИ: исправить ошибки, улучшить написание или структуру выделенного текста. Модель — только на этом Mac."))
-        // Шаблон ответа: модель читает письмо и прошлую переписку и пишет
-        // черновик, где отвечено на каждый вопрос; решений не принимает.
-        switch assist {
-        case .loading:
-            ProgressView().controlSize(.small).padding(.leading, Space.xs)
-            Text("Модель читает переписку…").font(.caption).foregroundStyle(Palette.secondaryText)
-        case let .failed(code, message):
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warningText).padding(.leading, Space.xs)
-            Text(message).font(.caption).foregroundStyle(Palette.secondaryText).lineLimit(1)
-                .help(SummaryPlaque.advice(code) ?? message)
-        case .idle:
-            EmptyView()
-        }
-        switch rewriting {
-        case .loading:
-            ProgressView().controlSize(.small).padding(.leading, Space.xs)
-            Text("Модель правит текст…").font(.caption).foregroundStyle(Palette.secondaryText)
-        case let .failed(code, message):
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warningText).padding(.leading, Space.xs)
-            Text(message).font(.caption).foregroundStyle(Palette.secondaryText).lineLimit(1)
-                .help(SummaryPlaque.advice(code) ?? message)
-        case .idle:
-            EmptyView()
-        }
-    }
-
-    private func rewrite(_ action: ModelPrompts.Rewrite) {
-        guard rewriting != .loading, let (range, text) = editor.selection() else { return }
-        rewriting = .loading
-        Task {
-            switch await model.rewrite(text, action) {
-            case .success(let result):
-                rewriting = editor.replace(range, expected: text, with: result) ? .idle
-                    : .failed(code: "changed", message: String(localized: "Текст поменяли, пока модель работала, — выделите его и попробуйте снова."))
-            case .failure(let error):
-                rewriting = .failed(code: error.code, message: error.message)
-            }
-        }
-    }
-
-    /// «Подготовить шаблон ответа» (меню ✨): решения, сроки и суммы модель
-    /// оставляет пометками в скобках — их вписывает человек.
-    private func requestTemplate(_ item: TimelineItem) {
-        assist = .loading
-        Task {
-            switch await model.prepareReplyTemplate(for: item) {
-            case .success(let text):
-                editor.insertTemplate(text)
-                assist = .idle
-            case .failure(let error):
-                assist = .failed(code: error.code, message: error.message)
-            }
-        }
     }
 
     private func load() {
@@ -1949,6 +1820,11 @@ struct ComposerView: View {
             }
             focusInitialText()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { focusInitialText() }
+            if model.options.reviewSample != nil {
+                checkMail()
+            } else {
+                writing.probe(editor, item: item, signature: appliedSignature, subject: $subject, model: model)
+            }
         }
     }
 

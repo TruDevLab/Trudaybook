@@ -5,6 +5,86 @@ import Foundation
 /// Всё строится детерминированно от даты: один и тот же день выглядит
 /// одинаково при каждом запуске, а правки (архив, перенос) живут в памяти.
 public enum Demo {
+    /// В двух ответах меняется только последний фрагмент, чтобы проверить
+    /// пропущенный вопрос и напоминание о забытом файле независимо от модели.
+    public static func reviewDraft(for sample: String) -> String {
+        let answers = "Сумма сметы — 120 000 рублей. На встрече будут Анна и Игорь."
+        switch sample {
+        case "incomplete", "offline": return answers + " Файл во вложении."
+        case "ready": return answers + " Встретиться в 15:00 мне удобно."
+        case "compound": return "Проект ведёт Анна."
+        case "partial": return "Срок уточню утром."
+        case "status", "status-offline", "apply": return "спасибо мы исправим ошибку за спринт"
+        case "status-safe": return "Спасибо! Пока ориентируемся на конец спринта. Точного срока исправления ошибки ещё нет."
+        case "unrelated": return "В новой кофейне подают отличный морковный пирог с корицей."
+        case "long": return "На встрече будут Игорь и Анна."
+        case "new": return "Добрый день! Сумма сметы — [уточнить]. Файл во вложении."
+        case "clarity": return "Условия по ссылке ниже.\nВ случае возникновения вопросов напишите мне."
+        case "chat": return "Спасибо, посмотрю прототип сегодня."
+        default: return ""
+        }
+    }
+
+    /// Один и тот же длинный отчёт в цитате и в самом письме. Вопрос в конце
+    /// важен только во втором случае, хотя оба раза он за пределами 12 000 знаков.
+    private static let reviewLog = (1...140).map {
+        "Проверка №\($0). После обновления страницы все строки таблицы остались на месте, порядок записей сохранился."
+    }.joined(separator: "\n")
+
+    fileprivate static func reviewMessage(for sample: String) -> String {
+        switch sample {
+        case "status", "status-safe", "status-offline", "unrelated", "apply":
+            return """
+                После переноса встречи в календаре остаются две копии события. Ошибку удалось повторить.
+                Точные сроки исправления пока назвать не можем. Ориентир — конец спринта.
+
+                От: Отдел тестирования <qa@example.test>
+                Отправлено: 14 марта 2025 г. 10:30
+                Кому: Группа разработки <dev@example.test>
+                Тема: Проверка таблицы
+
+                \(reviewLog)
+
+                Когда пройдёт следующая проверка таблицы?
+                """
+        case "long": return reviewLog + "\n\nКто будет на встрече?"
+        case "chat": return "Я обновила прототип главной страницы. Макет готов к обсуждению."
+        case "compound": return "Кто ведёт проект и когда будет готов макет?"
+        case "partial": return "Когда будет готов макет?"
+        default:
+            return """
+                Добрый день!
+
+                Какова сумма сметы?
+                Кто будет на встрече?
+                Вам удобно встретиться в 15:00?
+                """
+        }
+    }
+
+    /// Цифры, ссылка и пометка должны пережить любую команду правки.
+    public static func writingSample(for action: ModelPrompts.Rewrite?) -> String {
+        if action == .compose { return "лена / в 14:30 не могу, встреча с клиентом / давай в 16:00?" }
+        if action == .friendly { return "Саша, убери второй баннер из макета. Нужна новая версия до 15:00." }
+        return "Коллеги добрый день! Хотел бы вам еще раз напомнить о том что нам нужно будет подготовить к встрече три вещи: смету, график работ и список рисков. Пришлите пожалуста материалы до 14:30 на review@example.test. Сумма пока [уточнить]. Ссылка на проект https://example.test/plan"
+    }
+
+    /// Меняем только число соседних строк. У первой темы всегда четыре
+    /// письма, в списке уже есть фрагменты, обращения к серверу исключены.
+    public static func sampleFolder(rows: Int, now: Date) -> [TimelineItem] {
+        let snippet = String(repeating: "Материалы для обсуждения на встрече. ", count: 10)
+        return (0..<(rows + 3)).map { i in
+            let topic = max(0, i - 3)
+            let id = "probe-\(i)@company.test"
+            let info = MailInfo(accountID: "demo", from: Demo.people[topic % Demo.people.count],
+                                to: [Demo.me], cc: Array(Demo.people.prefix(4)), messageID: id,
+                                inReplyTo: i < 3 ? "probe-3@company.test" : nil,
+                                snippet: snippet, isRead: true, hasAttachments: i.isMultiple(of: 3))
+            return TimelineItem(id: "mail:demo:probe-\(i)", title: "Обсуждение проекта \(topic)",
+                                time: now.addingTimeInterval(-Double(i) * 3600), detail: .mail(info))
+        }
+    }
+
     public static func captureSample(_ name: String) -> String {
         switch name {
         case "interval": return "Обсудить смету завтра с 14:30 до 15:15. Анна — anna@example.com"
@@ -116,6 +196,7 @@ public actor DemoMailProvider: MailProvider {
     private let clock: @Sendable () -> Date
     private let calendar: Calendar
     private let prototypeDay: Int?
+    private let reviewSample: String?
     // У тестовых писем номер не меняется. Перенос из чата сохраняет и
     // заголовок, чтобы, например, ответ из «Отправленных» нашёлся в «Проектах».
     private var moves: [String: (folder: String, item: TimelineItem?)] = [:]
@@ -127,12 +208,13 @@ public actor DemoMailProvider: MailProvider {
     private var draftCount = 0
 
     public init(clock: @escaping @Sendable () -> Date, calendar: Calendar = .current,
-                accountID: String = "demo", me: Person = Demo.me, variant: Int = 0) {
+                accountID: String = "demo", me: Person = Demo.me, variant: Int = 0, reviewSample: String? = nil) {
         self.clock = clock
         self.calendar = calendar
         self.accountID = accountID
         self.me = me
         self.variant = variant
+        self.reviewSample = reviewSample
         let now = clock()
         prototypeDay = variant == 0 && !calendar.isDateInWeekend(now) ? Demo.dayKey(now, calendar: calendar) : nil
         displayName = variant == 0 ? String(localized: "Тестовая почта") : (me.address ?? accountID)
@@ -183,6 +265,10 @@ public actor DemoMailProvider: MailProvider {
             return MailBody(html: draft.html, text: draft.text, attachments: draft.attachments)
         }
         if let message = sent[itemID] { return message.body }
+        if let reviewSample, itemID.hasPrefix("mail:\(accountID):"), !itemID.hasPrefix("mail:\(accountID):sent-"),
+           !itemID.hasSuffix("-invite"), !itemID.hasSuffix("-cancel") {
+            return MailBody(text: Demo.reviewMessage(for: reviewSample))
+        }
         if let text = exampleText(for: itemID) { return MailBody(text: text) }
         if itemID.hasSuffix("-invite") { return invitationBody() }
         if itemID.hasSuffix("-cancel") { return cancellationBody() }
@@ -223,7 +309,10 @@ public actor DemoMailProvider: MailProvider {
     }
 
     public func archive(_ itemID: String) {
-        moves[itemID] = ("Archive", moves[itemID]?.item)
+        // У исходящего нет копии на таймлайне, из которой можно восстановить заголовок.
+        let sentItem = itemID.hasPrefix("mail:\(accountID):sent-")
+            ? messages(inFolder: "Sent", limit: .max).first { $0.id == itemID } : nil
+        moves[itemID] = ("Archive", moves[itemID]?.item ?? sentItem)
     }
 
     public func moveMessage(_ item: TimelineItem, to folderID: String) async throws -> TimelineItem? {

@@ -7,7 +7,22 @@ import TrudaybookCore
 final class ConversationDraft: ObservableObject {
     private(set) var id: String
     private let original: OutgoingMail
-    @Published var recipients: ConversationRecipients { didSet { changed() } }
+    @Published var recipients: ConversationRecipients {
+        didSet {
+            cachedNames = nil
+            changed()
+        }
+    }
+    private var cachedNames: (to: String, all: String)?
+    var recipientNames: (to: String, all: String) {
+        if let cachedNames { return cachedNames }
+        let to = Person.formatList(recipients.to)
+        let all = recipients.cc.isEmpty ? to : Person.formatList(recipients.to + recipients.cc)
+        let names = (to: to, all: all)
+        cachedNames = names
+        return names
+    }
+
     @Published var recipientInput = ""
     @Published var addingCopy = false
     var reply: OutgoingMail { recipients.applying(to: original) }

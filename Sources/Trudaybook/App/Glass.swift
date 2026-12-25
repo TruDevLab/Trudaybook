@@ -40,11 +40,42 @@ enum GlassBar {
 }
 
 extension View {
+    /// Прозрачность меняется у материала, значки и надписи остаются чёткими.
+    @ViewBuilder
+    func controlGlass<S: InsettableShape>(in shape: S, tint: Color? = nil) -> some View {
+        if #available(macOS 26, *), !SystemLook.reduceTransparency {
+            glassEffect(.regular.tint(tint), in: shape)
+        } else {
+            background {
+                if let tint {
+                    shape.fill(tint)
+                } else {
+                    if SystemLook.reduceTransparency {
+                        shape.fill(Color(nsColor: .windowBackgroundColor))
+                    } else {
+                        shape.fill(.regularMaterial)
+                    }
+                    shape.strokeBorder(Fill.stroke)
+                }
+            }
+        }
+    }
+
+    /// Соседние капсулы используют один образец фона, зазоры между ними остаются.
+    @ViewBuilder
+    func controlGlassGroup() -> some View {
+        if #available(macOS 26, *) {
+            GlassEffectContainer(spacing: Space.xxs) { self }
+        } else {
+            self
+        }
+    }
+
     /// Надпись на стеклянной капсуле — как строка состояния почты в панели действий.
     @ViewBuilder
     func glassCapsule() -> some View {
-        let padded = padding(.horizontal, Space.xl).frame(height: GlassBar.height)
-        padded.background(Capsule().fill(Fill.faint))
+        padding(.horizontal, Space.xl).frame(height: GlassBar.height)
+            .controlGlass(in: Capsule())
     }
 
     /// Ряд связанных кнопок на одной стеклянной капсуле — как группа
@@ -52,8 +83,8 @@ extension View {
     @ViewBuilder
     func glassBar(height: CGFloat = GlassBar.height) -> some View {
         let inset = GlassBar.inset(for: height)
-        let padded = padding(.horizontal, inset).frame(height: height)
-        padded.background(Capsule().fill(Fill.faint))
+        padding(.horizontal, inset).frame(height: height)
+            .controlGlass(in: Capsule())
     }
 }
 

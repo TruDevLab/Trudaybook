@@ -4,22 +4,35 @@ import Foundation
 /// и меток, прошлая переписка для шаблона ответа, текст письма без вёрстки.
 ///
 /// Промты и разбор ответов — `ModelPrompts`, связь с Ollama — `Ollama`.
-/// Раньше всё это шло через Trunook файлами; теперь Trudaybook спрашивает
-/// модель сам, а правила промтов перенесены как были — их отлаживали на
-/// `qwen3:8b`.
 public enum MailModel {
+    /// Подпись отделяется от тела так же, как при вставке в редактор.
+    /// Если её изменили вручную, граница уже ненадёжна — нужно выделение.
+    public static func writingRange(in text: String, signature: String?) -> NSRange? {
+        var length = text.utf16.count
+        if let signature, !signature.isEmpty {
+            let suffix = "\n\n" + signature
+            guard text.utf16.suffix(suffix.utf16.count).elementsEqual(suffix.utf16) else { return nil }
+            length -= suffix.utf16.count
+        }
+        let body = (text as NSString).substring(to: length)
+        guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return NSRange(location: 0, length: length)
+    }
+
     /// Сколько текста письма отдавать модели. Больше — дольше и хуже:
     /// местная модель на длинном тексте теряет начало.
     public static let maxText = 12_000
-    /// Писем в одной просьбе о метках: ответ на 25 строк маленькая модель
-    /// держит, на сотню — сбивается со счёта.
-    public static let batchSize = 25
+    /// Шаблон должен уместиться в одном окне с историей переписки.
+    public static let maxReplyText = 5_000
+    /// Однозначные ключи проще сопоставить с метками. Между короткими
+    /// пачками модель успевает обслужить интерактивный запрос.
+    public static let batchSize = 8
     /// Сколько писем прошлой переписки отдавать модели и сколько знаков в них.
     public static let maxHistoryLetters = 4
-    public static let maxHistoryText = 6_000
+    public static let maxHistoryText = 3_600
     /// Пунктов «главного» в повестке — не больше: список на десять пунктов
     /// уже не главное.
-    public static let maxFocus = 7
+    public static let maxFocus = 5
 
     public struct Letter: Equatable, Sendable {
         public var key: String
@@ -69,6 +82,41 @@ public enum MailModel {
     }
 
     // MARK: - Текст письма
+
+    /// В длинном письме вопрос и срок часто стоят после отчёта. Берём начало
+    /// и конец, а в середине сохраняем строки с просьбами в исходном порядке.
+    /// На месте пропусков нужна явная граница, иначе склеятся разные факты.
+    public static func excerpt(_ text: String, limit: Int) -> String {
+        guard limit > 0 else { return "" }
+        guard let cut = text.index(text.startIndex, offsetBy: limit, limitedBy: text.endIndex), cut < text.endIndex
+        else { return text }
+        let gap = "\n[…]\n"
+        guard limit >= 32 else { return String(text.prefix(limit)) }
+        let head = text.prefix(limit / 2)
+        let tail = text.suffix(limit / 4)
+        var result = ""
+        var room = limit - head.count - tail.count - gap.count
+        let middle = text[head.endIndex..<tail.startIndex]
+        for line in middle.split(whereSeparator: \.isNewline) {
+            guard room > gap.count + 24 else { break }
+            guard let match = signal.firstMatch(in: String(line), range: NSRange(location: 0, length: line.utf16.count)),
+                  let range = Range(match.range, in: line) else { continue }
+            let size = min(room - gap.count, 400)
+            let start = line.count <= size ? line.startIndex : line[..<range.lowerBound].suffix(size / 2).startIndex
+            let piece = line[start...].prefix(size)
+            result += gap + piece
+            room -= gap.count + piece.count
+        }
+        if result.isEmpty {
+            return String(text.prefix(limit - tail.count - gap.count)) + gap + tail
+        }
+        return String(head) + result + gap + tail
+    }
+
+    private static let signal = try! NSRegularExpression(pattern: #"""
+        [?？] | \b(?:срок|до|прошу|пожалуйста|пришли(?:те)?|подтверди(?:те)?|согласуйте|ответьте|
+                      please|deadline|due|by|confirm)\b | 截止 | 请 | \b\d{1,2}:\d{2}\b
+        """#, options: [.allowCommentsAndWhitespace, .caseInsensitive])
 
     /// Текст письма для модели: из простого текста, а нет его — из HTML.
     ///

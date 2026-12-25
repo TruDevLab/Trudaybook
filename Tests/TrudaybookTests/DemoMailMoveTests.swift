@@ -52,6 +52,23 @@ struct DemoMailMoveTests {
         #expect(restored.filter { $0.id == original.id } == [original])
     }
 
+    @Test("Архив выбранного исходящего ответа не затрагивает входящие письма")
+    func archiveSentReply() async throws {
+        let demo = provider()
+        let inbox = try await demo.messages(inFolder: "INBOX", limit: 300)
+        let sent = try await demo.messages(inFolder: "Sent", limit: 300)
+        let threads = ThreadGrouping.folderThreads(matches: inbox, context: [], sent: sent, time: \.time)
+        let reply = "mail:demo:sent-20260923-4"
+        let chain = try #require(threads.first { $0.items.contains { $0.id == reply } })
+        #expect(chain.items.map(\.id) == ["mail:demo:20260923-8", reply, "mail:demo:20260923-4"])
+        try await demo.archive(reply)
+        let after = try await demo.messages(inFolder: "Sent", limit: 300)
+        #expect(!after.contains { $0.id == reply })
+        #expect(try await demo.messages(inFolder: "INBOX", limit: 300) == inbox)
+        let archive = try await demo.messages(inFolder: "Archive", limit: 300)
+        #expect(archive.filter { $0.id == reply }.count == 1)
+    }
+
     @Test("Нельзя перемещать в неизвестную папку или в черновики")
     func invalidFolder() async throws {
         let demo = provider()

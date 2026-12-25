@@ -1,5 +1,18 @@
 import SwiftUI
 
+/// Меняется только рисунок кнопки. Соседи и область нажатия остаются на месте.
+struct ToolbarPressStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? Motion.pressedScale : 1)
+            .opacity(configuration.isPressed && SystemLook.reduceMotion ? Alpha.edge : 1)
+            .animation(configuration.isPressed ? Motion.press : Motion.release, value: configuration.isPressed)
+            .opacity(isEnabled ? 1 : Alpha.disabled)
+    }
+}
+
 /// Кнопка-значок, которая под курсором раздвигается и показывает подпись.
 /// Одна на всё окно: панель действий и ряды кнопок в правой панели.
 enum HoverMotion {
@@ -62,9 +75,8 @@ struct HoverIconButton: View {
                 .background(Capsule().fill(hovered && isEnabled ? Fill.hover : Fill.subtle))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .keyboardFocusRing()
-        .opacity(isEnabled ? 1 : Alpha.disabled)
         .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
         .help(help ?? title)
         .accessibilityLabel(Text(title))

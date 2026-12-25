@@ -245,7 +245,7 @@ private struct CaptureFields: View {
         if needsChoice {
             if suggestion.needsDateChoice {
                 InlineNotice(String(localized: "Уточните дату или выберите свой срок."))
-                CollapsingFlow(expanded: true, spacing: Space.sm, lineSpacing: Space.sm) {
+                WrappingFlow(spacing: Space.sm, lineSpacing: Space.sm) {
                     ForEach(Array(suggestion.dates.prefix(8)), id: \.self) { date in
                         Button(dateTitle(date)) {
                             draft.select(date, calendar: model.calendar)
@@ -452,7 +452,7 @@ private struct CaptureFields: View {
     }
 
     private var people: some View {
-        CollapsingFlow(expanded: true, spacing: Space.sm, lineSpacing: Space.sm) {
+        WrappingFlow(spacing: Space.sm, lineSpacing: Space.sm) {
             ForEach(suggestion.addresses.prefix(30), id: \.self) { address in
                 let selected = draft.people.contains { $0.address == address }
                 Button {

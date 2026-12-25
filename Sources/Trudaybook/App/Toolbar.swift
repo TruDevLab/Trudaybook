@@ -115,7 +115,7 @@ struct ToolbarExtraButton: View {
                     .modifier(GlassButtonSurface(hovered: isHovered))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ToolbarPressStyle())
             .keyboardFocusRing()
             .onHover { inside in withAnimation(HoverMotion.animation) { isHovered = inside } }
             .opacity(problem == nil ? 1 : 0.45)
@@ -198,14 +198,16 @@ struct ToolbarExtraButton: View {
     }
 }
 
-/// Общая кнопка создания во всех разделах. Наведение раскрывает действия в шапке.
+/// Общая кнопка создания во всех разделах. Действия раскрываются под шапкой.
 struct CreateButton: View {
     @EnvironmentObject private var model: AppModel
-    private static let actionSize: CGFloat = ControlMetrics.groupItem
+    private static let actionSize = SectionCapsule.button
     private static let actionOrder: [Kind] = [.note, .phone, .reminder, .event, .mail]
-    private var expanded: Bool { model.createActionsExpanded }
+    // Наведение не должно обновлять все списки, подписанные на AppModel.
+    @ViewState private var expanded = false
     @ViewState private var hoveredKind: Kind?
-    @ViewState private var closeTask: Task<Void, Never>?
+    @ViewState private var hoverTask: Task<Void, Error>?
+    @ViewState private var pulse = 0
     @FocusState private var keyboardFocused: Bool
     @ObservedObject private var keyboardInteraction = KeyboardInteraction.shared
     @Environment(\.controlActiveState) private var controlActiveState
@@ -249,7 +251,8 @@ struct CreateButton: View {
 
     var body: some View {
         HStack(spacing: Space.xs) {
-            PlusButton(help: String(localized: "Создать — наведите для выбора") + " (⌃⌘N)", draggable: true) {
+            PlusButton(help: String(localized: "Создать — наведите для выбора") + " (⌃⌘N)", draggable: true, pulse: pulse) {
+                pulse += 1
                 perform(defaultKind)
             }
             .onHover(perform: hover)
@@ -259,6 +262,7 @@ struct CreateButton: View {
                 }
             } label: {
                 Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+                    .frame(width: Space.xxl)
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden)
             .labelHelp(String(localized: "Показать варианты создания"))
@@ -266,28 +270,16 @@ struct CreateButton: View {
         }
         .fixedSize()
         .overlay(alignment: .topTrailing) {
-            if expanded {
-            HStack(spacing: Space.xxs) {
-                ForEach(Self.actionOrder, id: \.self) { kind in action(kind) }
-            }
-            .glassBar(height: SectionCapsule.button)
-            .fixedSize()
-            .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
-            .overlay(alignment: .bottom) {
-                if let kind = keyboardKind ?? hoveredKind {
-                    Text(kind.title).font(.caption).fixedSize()
-                        .padding(.horizontal, Space.lg).padding(.vertical, Space.xs)
-                        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: Radius.sm))
-                        .offset(x: CGFloat((Self.actionOrder.firstIndex(of: kind) ?? 2) - 2) * (Self.actionSize + Space.xxs), y: Space.section)
-                        .allowsHitTesting(false)
+            ZStack(alignment: .topTrailing) {
+                if expanded {
+                    // Свой контейнер масштабирует стекло вместе со значками.
+                    choices.controlGlassGroup()
+                        .transition(Motion.menuTransition(anchor: Self.menuAnchor))
                 }
             }
-            .onHover(perform: hover)
             .offset(y: SectionCapsule.button + Space.sm)
-            .transition(.opacity)
-            }
+            .animation(expanded ? Motion.menuOpen : Motion.quick, value: expanded)
         }
-        .animation(Motion.quick, value: expanded)
         .focusable()
         .focused($keyboardFocused)
         .focusEffectDisabled()
@@ -304,10 +296,11 @@ struct CreateButton: View {
         .onKeyPress(.downArrow) { openKeyboardChoices(); return .handled }
         .onKeyPress(.leftArrow) { moveKeyboardChoice(-1); return .handled }
         .onKeyPress(.rightArrow) { moveKeyboardChoice(1); return .handled }
-        .onKeyPress(.escape) { keyboardKind = nil; model.createActionsExpanded = false; return .handled }
+        .onKeyPress(.escape) { dismiss(); return .handled }
         .onChange(of: keyboardFocused) { _, focused in
             model.createKeyboardFocused = focused && (keyboardInteraction.showsFocus || expanded)
-            if !focused { keyboardKind = nil }
+            // После ⌃⌘N курсор может быть далеко от кнопки, тогда выхода мыши не будет.
+            if !focused && keyboardKind != nil { dismiss() }
         }
         .onChange(of: keyboardInteraction.showsFocus) { _, visible in
             if keyboardFocused { model.createKeyboardFocused = visible }
@@ -323,7 +316,7 @@ struct CreateButton: View {
         .onAppear {
             if model.options.demo, let preview = model.options.hoverAction, preview.hasPrefix("create") {
                 DispatchQueue.main.async {
-                    model.createActionsExpanded = true
+                    reveal()
                     if preview.hasPrefix("create-") { hoveredKind = Kind(rawValue: String(preview.dropFirst(7))) }
                 }
             }
@@ -333,9 +326,47 @@ struct CreateButton: View {
                 Button { perform(kind) } label: { Label(kind.title, systemImage: kind.symbol) }
             }
         }
-        .accessibilityAction(named: Text("Показать варианты создания")) { model.createActionsExpanded.toggle() }
+        .accessibilityAction(named: Text("Показать варианты создания")) {
+            if expanded { dismiss() } else { reveal() }
+        }
         .zIndex(10)
-        .onDisappear { closeTask?.cancel(); model.createKeyboardFocused = false; model.createActionsExpanded = false }
+        .onDisappear { dismiss(); model.createKeyboardFocused = false }
+    }
+
+    /// Верхняя кромка под центром плюса. Справа от него остаётся стрелка меню.
+    private static var menuAnchor: UnitPoint {
+        let width = CGFloat(actionOrder.count) * (actionSize + Space.xxs) - Space.xxs + SectionCapsule.inset * 2
+        let inset = SectionCapsule.button / 2 + Space.xs + Space.xxl
+        return UnitPoint(x: 1 - inset / width, y: 0)
+    }
+
+    private var choices: some View {
+        HStack(spacing: Space.xxs) {
+            ForEach(Self.actionOrder, id: \.self) { kind in action(kind) }
+        }
+        .padding(SectionCapsule.inset)
+        .fixedSize()
+        .controlGlass(in: Capsule())
+        .contentShape(Rectangle())
+        .onHover(perform: hover)
+        .overlay(alignment: .top) {
+            if let kind = keyboardKind ?? hoveredKind {
+                Text(kind.title).font(.caption).fixedSize()
+                    .padding(.horizontal, Space.lg).padding(.vertical, Space.xs)
+                    .controlGlass(in: Capsule())
+                    .frame(maxWidth: .infinity, alignment: labelAlignment(kind))
+                    .offset(y: SectionCapsule.height + Space.xs)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func labelAlignment(_ kind: Kind) -> Alignment {
+        switch kind {
+        case .note, .phone: .leading
+        case .reminder: .center
+        case .event, .mail: .trailing
+        }
     }
 
     @ViewBuilder private func action(_ kind: Kind) -> some View {
@@ -362,41 +393,57 @@ struct CreateButton: View {
                 .help(kind.title)
         } else {
             Button { perform(kind) } label: { icon }
-                .buttonStyle(.plain)
+                .buttonStyle(ToolbarPressStyle())
                 .labelHelp(kind.title)
         }
     }
 
     private func hover(_ inside: Bool) {
-        closeTask?.cancel()
+        hoverTask?.cancel()
         if inside {
-            withAnimation(Motion.move) { model.createActionsExpanded = true }
-        } else {
-            closeTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(350))
-                guard !Task.isCancelled, keyboardKind == nil else { return }
-                withAnimation(Motion.move) { model.createActionsExpanded = false }
+            guard !expanded else { return }
+            hoverTask = Task { @MainActor in
+                try await Task.sleep(for: Motion.createDwell)
+                pulse += 1
+                try await Task.sleep(for: .seconds(Motion.pressDuration))
+                reveal()
+            }
+        } else if expanded && keyboardKind == nil {
+            // Оставляем время пересечь зазор между плюсом и панелью.
+            hoverTask = Task { @MainActor in
+                try await Task.sleep(for: .milliseconds(350))
+                dismiss()
             }
         }
     }
 
+    private func reveal() {
+        hoverTask?.cancel()
+        expanded = true
+    }
+
+    private func dismiss() {
+        hoverTask?.cancel()
+        keyboardKind = nil
+        hoveredKind = nil
+        expanded = false
+    }
+
     private func openKeyboardChoices() {
-        closeTask?.cancel()
-        model.createActionsExpanded = true
+        reveal()
         keyboardKind = defaultKind
     }
 
     private func moveKeyboardChoice(_ step: Int) {
-        if !expanded { openKeyboardChoices() }
+        if keyboardKind == nil { openKeyboardChoices() }
         guard let current = keyboardKind, let index = Self.actionOrder.firstIndex(of: current) else { return }
         keyboardKind = Self.actionOrder[min(max(index + step, 0), Self.actionOrder.count - 1)]
     }
 
     private func perform(_ kind: Kind) {
-        keyboardKind = nil
+        dismiss()
         keyboardFocused = false
         model.createKeyboardFocused = false
-        model.createActionsExpanded = false
         model.create(kind)
     }
 }

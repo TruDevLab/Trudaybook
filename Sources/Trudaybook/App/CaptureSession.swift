@@ -117,7 +117,8 @@ final class CaptureSession: ObservableObject {
         original = (kind, draft.title, kind == .note ? draft.noteText : draft.mail.text)
         let messages = ModelPrompts.capture(text, kind: kind, language: AppLanguage.code)
         work = Task { [weak self] in
-            let result = await ai.chat(messages, purpose: "создание из выделения", temperature: 0.1)
+            let result = await ai.chat(messages, purpose: "создание из выделения", temperature: LocalAI.preciseTemperature,
+                                       format: CaptureWriting.format(kind))
             guard !Task.isCancelled, let self else { return }
             self.writing = false
             switch result {

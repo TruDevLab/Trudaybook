@@ -5,13 +5,12 @@ import SwiftUI
 /// подложка становится стеклянной линзой и едет за курсором, выбор — там,
 /// где отпустили. Кнопки внутри — с `.sliderItem(id)`; свою подложку
 /// выбранного они не рисуют.
-///
-/// Линза — стекло поверх стеклянной капсулы, но только пока тянут: так
-/// делает и система; в покое — обычная заливка (стекло на стекло не кладём).
+/// В стеклянной капсуле линзе достаточно цветной заливки.
 struct GlassSlider<ID: Hashable, Content: View>: View {
     let axis: Axis
     let selection: ID?
     let showsRestingLens: Bool
+    let onGlass: Bool
     let select: (ID) -> Void
     let content: Content
     @ViewState private var frames: [AnyHashable: CGRect] = [:]
@@ -22,10 +21,12 @@ struct GlassSlider<ID: Hashable, Content: View>: View {
     @ViewState private var tracking: Bool?
     @ViewState private var space = UUID()
 
-    init(axis: Axis, selection: ID?, showsRestingLens: Bool = true, select: @escaping (ID) -> Void, @ViewBuilder content: () -> Content) {
+    init(axis: Axis, selection: ID?, showsRestingLens: Bool = true, onGlass: Bool = false,
+         select: @escaping (ID) -> Void, @ViewBuilder content: () -> Content) {
         self.axis = axis
         self.selection = selection
         self.showsRestingLens = showsRestingLens
+        self.onGlass = onGlass
         self.select = select
         self.content = content()
     }
@@ -80,7 +81,7 @@ struct GlassSlider<ID: Hashable, Content: View>: View {
 
     @ViewBuilder private var lens: some View {
         if let rect = target {
-            SliderLens(dragging: drag != nil)
+            SliderLens(dragging: drag != nil, onGlass: onGlass)
                 .frame(width: rect.width, height: rect.height)
                 .offset(x: rect.minX, y: rect.minY)
                 .animation(Motion.slide, value: selection)
@@ -92,9 +93,10 @@ struct GlassSlider<ID: Hashable, Content: View>: View {
 
 private struct SliderLens: View {
     let dragging: Bool
+    let onGlass: Bool
 
     var body: some View {
-        if dragging, #available(macOS 26, *), !SystemLook.reduceTransparency {
+        if dragging, !onGlass, #available(macOS 26, *), !SystemLook.reduceTransparency {
             Capsule()
                 .fill(Color.clear)
                 .glassEffect(.regular.tint(Color.accentColor.opacity(Alpha.tint)).interactive(), in: Capsule())
@@ -102,7 +104,7 @@ private struct SliderLens: View {
                 .transition(.opacity)
         } else {
             Capsule()
-                .fill(Fill.hover)
+                .fill(dragging ? Fill.accentSoft : Fill.hover)
                 .transition(.opacity)
         }
     }
@@ -189,11 +191,10 @@ struct CapsulePicker<ID: Hashable, Content: View>: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(title))
-        .opacity(isEnabled ? 1 : Alpha.disabled)
     }
 
     private var segments: some View {
-        GlassSlider(axis: axis, selection: selection, select: choose) {
+        GlassSlider(axis: axis, selection: selection, onGlass: glass && axis == .horizontal, select: choose) {
             if axis == .vertical {
                 VStack(spacing: Space.xxs) { buttons }
             } else {
@@ -217,7 +218,7 @@ struct CapsulePicker<ID: Hashable, Content: View>: View {
                            alignment: axis == .vertical ? .leading : .center)
                     .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ToolbarPressStyle())
             .keyboardFocusRing()
             .sliderItem(value)
             .accessibilityAddTraits(selection == value ? .isSelected : [])

@@ -18,11 +18,13 @@ struct MailSectionView: View {
     @AppStorage("mailFolderWidth") private var preferredFolderWidth: Double = 0
     @AppStorage("mailListWidth") private var preferredListWidth: Double = 0
     @ViewState private var compactFolders = false
+    @ViewState private var resizingListWidth: CGFloat?
 
     static let foldersWidth: CGFloat = 240
 
     var body: some View {
         SectionPage(.mail) {
+            MailQuickActions()
             if !model.isShowingDrafts {
                 ViewThatFits(in: .horizontal) {
                     viewPicker.labelStyle(.titleAndIcon)
@@ -66,8 +68,11 @@ struct MailSectionView: View {
                     // AppKit измеряет высоту всех строк при изменении ширины таблицы.
                     // При автоподборе ширины обновляем её небольшими шагами;
                     // правая область чтения занимает текущий остаток без задержки.
-                    let list = preferredListWidth > 0 && preferredListWidth <= listLimit
+                    let fitted = preferredListWidth > 0 && preferredListWidth <= listLimit
                         ? idealList : max(260, (idealList / 16).rounded(.down) * 16)
+                    // При перетягивании края окна бережём ширину текста.
+                    // Уменьшаем список лишь когда письму перестаёт хватать места.
+                    let list = min(resizingListWidth ?? fitted, listLimit)
                     HStack(spacing: 0) {
                         if rail {
                             BarIconButton(symbol: "sidebar.left", help: String(localized: "Показать папки")) {
@@ -92,13 +97,18 @@ struct MailSectionView: View {
                                      dimension: .width, reset: 0, name: String(localized: "Ширина списка писем"))
                         letter.frame(maxWidth: .infinity).tourSpot(.inspector)
                     }
+                    .onReceive(NotificationCenter.default.publisher(for: NSWindow.willStartLiveResizeNotification)) { event in
+                        if event.object is MainWindow, preferredListWidth == 0 { resizingListWidth = fitted }
+                    }
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndLiveResizeNotification)) { event in
+                if event.object is MainWindow, resizingListWidth != nil { resizingListWidth = nil }
             }
         }
         .sheet(item: $model.chatArchiveRequest, onDismiss: { model.chatArchivePreview = nil }) { request in
             ChatArchiveSheet(request: request).environmentObject(model)
         }
-        .task(id: model.sentRequest) { await model.loadConversationSent() }
         .task(id: model.chatHistoryRequest) { await model.loadChatHistory() }
     }
 
@@ -136,6 +146,52 @@ struct MailSectionView: View {
         BarIconButton(symbol: "sidebar.left", help: String(localized: "Показать папки")) {
             withAnimation(Motion.move) { foldersHidden = false }
         }
+    }
+}
+
+/// Действия над выделением списка. Внутри чата у отдельной реплики
+/// остаётся собственное меню, у архива по темам — просмотр цепочки.
+private struct MailQuickActions: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let selection = model.quickActionLetters
+        let folders = model.moveDestinations(for: selection)
+        let archive = String(localized: "Архив")
+        let move = String(localized: "Переместить")
+        let delete = String(localized: "Удалить")
+        HStack(spacing: Space.xxs) {
+            BarIconButton(symbol: "archivebox", help: model.showsMailConversations && !model.chatsByPerson
+                          ? String(localized: "Цепочку в архив…") : archive) {
+                if selection.count > 1 { model.archiveSelection() }
+                else if let letter = selection.first { model.performListAction(.archive, on: letter.id) }
+            }
+            .disabled(!selection.contains { model.listAvailability(of: .archive, for: $0).isEnabled })
+            Menu {
+                ForEach(folders) { folder in
+                    Button { model.moveSelectedLetters(selection, to: folder) } label: {
+                        Label(folder.path, systemImage: MailFolderTree.symbol(folder.role))
+                    }
+                }
+            } label: {
+                Image(systemName: "folder").font(.body.weight(.medium))
+                    .frame(width: GlassBar.itemHeight, height: GlassBar.itemHeight)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .labelHelp(move)
+            .disabled(folders.isEmpty)
+            BarIconButton(symbol: "trash", help: delete) {
+                model.trash(selection.map(\.id))
+            }
+            .disabled(selection.isEmpty || selection.contains {
+                model.chatFolder(for: $0)?.role == .trash || model.chatMoves.destination($0.id) != nil
+            })
+        }
+        .glassBar()
+        .fixedSize()
     }
 }
 
@@ -217,9 +273,9 @@ struct MailFolderTree: View {
         }
     }
 
-    private func rows(_ nodes: [Node], depth: Int = 0) -> [Row] {
+    private func rows(_ nodes: [Node], collapsed: Set<String>, depth: Int = 0) -> [Row] {
         nodes.flatMap { node in
-            [Row(node: node, depth: depth)] + (collapsed.contains(node.id) ? [] : rows(node.children, depth: depth + 1))
+            [Row(node: node, depth: depth)] + (collapsed.contains(node.id) ? [] : rows(node.children, collapsed: collapsed, depth: depth + 1))
         }
     }
 
@@ -234,7 +290,8 @@ struct MailFolderTree: View {
             .padding(.horizontal, Space.xl)
             .padding(.top, Space.sm)
             ScrollView {
-                VStack(alignment: .leading, spacing: Space.xxs) {
+                let collapsed = self.collapsed
+                LazyVStack(alignment: .leading, spacing: Space.xxs) {
                     ForEach(groups) { group in
                         if let name = group.name {
                             Text(verbatim: name)
@@ -246,7 +303,7 @@ struct MailFolderTree: View {
                                 .padding(.top, Space.lg)
                                 .padding(.bottom, Space.xxs)
                         }
-                        ForEach(rows(Self.tree(group.folders, prefix: group.id))) { row in
+                        ForEach(rows(Self.tree(group.folders, prefix: group.id), collapsed: collapsed)) { row in
                             let node = row.node
                             FolderRow(title: node.name, symbol: Self.symbol(node.folder?.role ?? .other), depth: row.depth,
                                       count: node.folder?.id == model.inboxFolderID ? model.inboxUnread.count : nil,

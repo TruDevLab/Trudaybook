@@ -4,6 +4,61 @@ import TrudaybookCore
 /// Одинаковая последовательность размеров для измерений до и после правок.
 @MainActor
 enum ResizeProbe {
+    /// Время команды и первого прохода отрисовки. Паузы между командами
+    /// оставляют время анимации завершиться и в замеры не входят.
+    static func interactions(_ window: NSWindow, model: AppModel) async {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        try? await Task.sleep(for: .seconds(1))
+        guard let thread = model.listThreads.first(where: { $0.count > 1 }),
+              model.groupThreads, !model.showsMailConversations, !model.options.openThreads else {
+            DebugLog.write("проба диалогов: нужна папка с группировкой писем")
+            return
+        }
+        let clock = ContinuousClock()
+        func measure(_ windows: [NSWindow], action: () -> Void) async -> Double {
+            let start = clock.now
+            action()
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            for target in windows {
+                target.contentView?.layoutSubtreeIfNeeded()
+                target.displayIfNeeded()
+            }
+            let elapsed = start.duration(to: clock.now).components
+            return Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
+        }
+        func log(_ name: String, _ times: [Double]) {
+            let sorted = times.sorted()
+            DebugLog.write("проба \(name): \(sorted.count), медиана \(Int(sorted[sorted.count / 2])) мс, p95 \(Int(sorted[Int(Double(sorted.count - 1) * 0.95)])) мс, максимум \(Int(sorted.last ?? 0)) мс")
+        }
+        var opening: [Double] = [], closing: [Double] = []
+        for _ in 0..<32 {
+            let open = model.isThreadOpen(thread.key)
+            let ms = await measure([window]) { model.toggleThread(thread.key) }
+            if open { closing.append(ms) } else { opening.append(ms) }
+            try? await Task.sleep(for: .milliseconds(450))
+        }
+        DebugLog.write("проба списка: строк \(model.listThreads.count), в диалоге \(thread.count)")
+        log("раскрытия", opening)
+        log("сворачивания", closing)
+        LetterWindow.show(thread.head, model: model)
+        try? await Task.sleep(for: .seconds(1))
+        guard let letter = LetterWindow.current else { return }
+        var switches: [Double] = []
+        for i in 0..<32 {
+            let next = i.isMultiple(of: 2) ? window : letter
+            let previous = i.isMultiple(of: 2) ? letter : window
+            let switching = previous.isKeyWindow
+            let ms = await measure([window, letter]) { next.makeKeyAndOrderFront(nil) }
+            if switching && next.isKeyWindow { switches.append(ms) }
+            try? await Task.sleep(for: .milliseconds(180))
+        }
+        if !switches.isEmpty { log("окон", switches) }
+        else { DebugLog.write("проба окон: система не передала фокус демоверсии") }
+    }
+
     static func run(_ window: NSWindow) async {
         try? await Task.sleep(for: .seconds(1))
         let original = window.frame

@@ -285,15 +285,10 @@ final class NoteTextView: NSTextView {
     }
 
     override func insertNewline(_ sender: Any?) {
-        let source = string as NSString
-        let selection = selectedRange()
-        let range = source.paragraphRange(for: selection)
-        let line = source.substring(with: range).trimmingCharacters(in: .newlines)
-        let markers = ["- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "+ "]
-        if let marker = markers.first(where: { line.hasPrefix($0) }) {
-            if line == marker { insertText("", replacementRange: NSRange(location: range.location, length: marker.count)) }
-            else { insertText("\n" + (marker.hasPrefix("- [") ? "- [ ] " : marker), replacementRange: selection) }
-        } else { super.insertNewline(sender) }
+        guard selectedRanges.count == 1, !hasMarkedText(),
+              let edit = MarkdownList.newline(in: string as NSString, selection: selectedRange())
+        else { super.insertNewline(sender); return }
+        insertText(edit.replacement, replacementRange: edit.range)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -337,8 +332,8 @@ struct MarkdownNoteControls: View {
 
     var body: some View {
         HStack(spacing: Space.xs) {
-            BarIconButton(symbol: "bold", help: String(localized: "Жирный")) { wrap("**") }
-            BarIconButton(symbol: "italic", help: String(localized: "Курсив")) { wrap("*") }
+            BarIconButton(symbol: "bold", help: String(localized: "Жирный (⌘B)")) { wrap("**") }
+            BarIconButton(symbol: "italic", help: String(localized: "Курсив (⌘I)")) { wrap("*") }
             BarIconButton(symbol: "strikethrough", help: String(localized: "Зачёркнутый")) { wrap("~~") }
             Menu {
                 Button("Заголовок 1") { prefix("# ") }
@@ -347,9 +342,9 @@ struct MarkdownNoteControls: View {
                 if let visual { Button("Обычный текст") { visual.command("heading", "p") } }
             } label: { Image(systemName: "textformat.size") }.menuStyle(.borderlessButton).fixedSize()
                 .labelHelp(String(localized: "Заголовок"))
-            BarIconButton(symbol: "list.bullet", help: String(localized: "Маркированный список")) { prefix("- ") }
-            BarIconButton(symbol: "list.number", help: String(localized: "Нумерованный список")) { prefix("1. ") }
-            BarIconButton(symbol: "checklist", help: String(localized: "Список дел")) { prefix("- [ ] ") }
+            BarIconButton(symbol: "list.bullet", help: String(localized: "Маркированный список") + " (⇧⌘8)") { prefix("- ") }
+            BarIconButton(symbol: "list.number", help: String(localized: "Нумерованный список") + " (⇧⌘7)") { prefix("1. ") }
+            BarIconButton(symbol: "checklist", help: String(localized: "Список дел") + " (⇧⌘9)") { prefix("- [ ] ") }
             Menu {
                 Button("Цитата") { prefix("> ") }
                 Button("Код") { wrap("`") }
@@ -416,11 +411,53 @@ struct MarkdownNoteControls: View {
     }
 
     private func wrap(_ marker: String) {
+        NoteFormatting(editor: editor, visual: visual).wrap(marker)
+    }
+
+    private func prefix(_ marker: String) {
+        NoteFormatting(editor: editor, visual: visual).prefix(marker)
+    }
+}
+
+/// Панель и клавиатура должны вставлять одну и ту же разметку.
+/// В одном окне могут одновременно быть заметка, ответ и чат, поэтому
+/// сочетания обрабатывает только редактор с курсором.
+@MainActor
+struct NoteFormatting {
+    let editor: RichTextController?
+    let visual: VisualNoteController?
+
+    static let lists: [(combo: KeyCombo, title: String, marker: String)] = [
+        (KeyCombo("7", [.command, .shift]), String(localized: "Нумерованный список"), "1. "),
+        (KeyCombo("8", [.command, .shift]), String(localized: "Маркированный список"), "- "),
+        (KeyCombo("9", [.command, .shift]), String(localized: "Список дел"), "- [ ] "),
+    ]
+
+    static func handle(_ event: NSEvent) -> Bool {
+        let flags = KeyCombo.Modifiers(event.modifierFlags)
+        guard flags == .command || flags == [.command, .shift], let window = event.window,
+              window.isKeyWindow, window.attachedSheet == nil, let key = event.commandKey else { return false }
+        let format: Self
+        if let source = window.firstResponder as? NoteTextView, source.isEditable, !source.hasMarkedText(),
+           let editor = source.delegate as? RichTextController {
+            format = Self(editor: editor, visual: nil)
+        } else if let visual = VisualNoteWebView.focused(in: window)?.editor {
+            format = Self(editor: nil, visual: visual)
+        } else { return false }
+        if flags == .command, key == "b" || key == "i" {
+            if !event.isARepeat { format.wrap(key == "b" ? "**" : "*") }
+        } else if let list = lists.first(where: { $0.combo == KeyCombo(key, flags) }) {
+            if !event.isARepeat { format.prefix(list.marker) }
+        } else { return false }
+        return true
+    }
+
+    func wrap(_ marker: String) {
         if let visual {
             let command = ["**": "bold", "*": "italic", "~~": "strikeThrough", "`": "code"][marker] ?? "bold"
             visual.command(command, String(localized: "Текст")); return
         }
-        guard let view = editor.textView else { return }
+        guard let editor, let view = editor.textView else { return }
         let range = view.selectedRange()
         let selected = (view.string as NSString).substring(with: range)
         if editor.replace(range, expected: selected, with: marker + selected + marker) {
@@ -429,7 +466,7 @@ struct MarkdownNoteControls: View {
         }
     }
 
-    private func prefix(_ marker: String) {
+    func prefix(_ marker: String) {
         if let visual {
             switch marker {
             case "- ": visual.command("insertUnorderedList")
@@ -439,7 +476,7 @@ struct MarkdownNoteControls: View {
             default: visual.command("heading", "h\(marker.filter { $0 == "#" }.count)")
             }; return
         }
-        guard let view = editor.textView else { return }
+        guard let editor, let view = editor.textView else { return }
         let source = view.string as NSString
         let range = source.paragraphRange(for: view.selectedRange())
         let selected = source.substring(with: range)
@@ -447,6 +484,11 @@ struct MarkdownNoteControls: View {
         let changed = lines.enumerated().map { index, line in
             index == lines.count - 1 && line.isEmpty && lines.count > 1 ? line : (marker == "1. " ? "\(index + 1). " : marker) + line
         }.joined(separator: "\n")
-        if editor.replace(range, expected: selected, with: changed) { editor.focus() }
+        if editor.replace(range, expected: selected, with: changed) {
+            // Следующий ввод продолжает пункт, не заменяя выделенную строку.
+            let length = (changed as NSString).length
+            view.setSelectedRange(NSRange(location: range.location + length - (changed.hasSuffix("\n") ? 1 : 0), length: 0))
+            editor.focus()
+        }
     }
 }

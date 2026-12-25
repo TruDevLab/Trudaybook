@@ -37,6 +37,7 @@ final class VisualNoteController: NSObject, WKScriptMessageHandler, WKNavigation
     func load(_ text: String, key: String, store: MarkdownNoteStore?, editable: Bool, select: String? = nil, atEnd: Bool = false) {
         token = UUID().uuidString
         pendingInsert = nil
+        if documentKey != key { view?.resetFind() }
         cachedText = text; documentKey = key; self.store = store
         buildDocument()
         self.editable = editable
@@ -163,7 +164,8 @@ final class VisualNoteController: NSObject, WKScriptMessageHandler, WKNavigation
     """
 }
 
-final class VisualNoteWebView: WKWebView {
+final class VisualNoteWebView: SearchableWebView {
+    override var findPrompt: String { String(localized: "Найти в заметке") }
     weak var editor: VisualNoteController?
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
@@ -190,6 +192,8 @@ final class VisualNoteWebView: WKWebView {
     }
 
     static func focused(in window: NSWindow?) -> VisualNoteWebView? {
+        // Поле поиска — дочерний вид WebKit, но у него свои ⌘Z и ввод.
+        guard !(window?.firstResponder is NSText) else { return nil }
         var responder = window?.firstResponder as? NSView
         while let current = responder {
             if let web = current as? VisualNoteWebView { return web }

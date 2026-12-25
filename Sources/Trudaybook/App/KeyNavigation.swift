@@ -2,6 +2,10 @@ import AppKit
 import WebKit
 import TrudaybookCore
 
+extension NSEvent {
+    var commandKey: String? { KeyCombo.commandKey(code: keyCode, characters: charactersIgnoringModifiers) }
+}
+
 /// Стрелки вверх-вниз без модификаторов — к соседнему письму или событию
 /// (с ⇧ — растянуть выделение);
 /// цифры 0–3 — приоритет выбранного;
@@ -22,6 +26,15 @@ enum KeyNavigation {
     static let returnKey: UInt16 = 36
     static let enter: UInt16 = 76
 
+    /// Общая проверка для пунктов меню и обычных клавиш списка.
+    static func selectionVisible(in window: NSWindow, model: AppModel) -> Bool {
+        guard model.section == .home || model.section == .mail || model.section == .calendar,
+              !model.createKeyboardFocused, !model.chatInputFocused, window.attachedSheet == nil else { return false }
+        guard model.dayCalendarOpen || model.assistantOpen || model.phoneOpen else { return true }
+        let width = window.contentView?.bounds.width ?? window.frame.width
+        return width >= (model.section == .mail ? 1308 : 1108)
+    }
+
     /// `true` — клавиша обработана и дальше не идёт.
     static func handle(_ event: NSEvent, window: NSWindow?, model: AppModel) -> Bool {
         let arrow = event.keyCode == up || event.keyCode == down
@@ -38,14 +51,14 @@ enum KeyNavigation {
         // списка не должны менять скрытое письмо или помечать другое прочитанным.
         if event.type == .keyDown, let window, event.window === window, window.attachedSheet == nil,
            model.dayCalendarOpen || model.assistantOpen || model.phoneOpen {
-            if escape, modifiers.isEmpty, !model.createKeyboardFocused, !model.chatInputFocused {
+            if escape, modifiers.isEmpty, !model.createKeyboardFocused, !model.chatInputFocused,
+               !(window.firstResponder is NSText) {
                 if model.dayCalendarOpen { model.dayCalendarOpen = false }
                 else if model.assistantOpen { model.assistantOpen = false }
                 else { model.phoneOpen = false }
                 return true
             }
-            let width = window.contentView?.bounds.width ?? window.frame.width
-            if width < (model.section == .mail ? 1308 : 1108) { return false }
+            if !selectionVisible(in: window, model: model) { return false }
         }
         guard event.type == .keyDown, arrow || priority != nil || erase || escape || open,
               let window, event.window === window, window.attachedSheet == nil,
@@ -77,14 +90,14 @@ enum KeyNavigation {
                 return false
             }
         } else if open {
-            guard let item = model.selectedItem, item.kind == .mail else { return false }
+            guard let item = model.selectedLetter else { return false }
             LetterWindow.show(item, model: model)
         } else if erase {
             let targets = model.trashTargets
             guard !targets.isEmpty else { return false }
-            model.trash(targets)
+            if !event.isARepeat { model.trash(targets) }
         } else if let priority {
-            guard let id = model.selectedID else { return false }
+            guard model.multiSelection.isEmpty, let id = model.selectedID else { return false }
             model.setPriority(priority, for: id)
         } else if extend {
             model.extendSelection(by: event.keyCode == down ? 1 : -1)

@@ -77,11 +77,11 @@ final class QuickPanel: NSPanel {
         guard isKeyWindow, (firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if flags == .command {
-            if let key = event.charactersIgnoringModifiers, let digit = Int(key), (1...4).contains(digit) {
+            if let key = event.commandKey, let digit = Int(key), (1...4).contains(digit) {
                 if !event.isARepeat { search.create(QuickSearch.kinds[digit - 1]) }
                 return true
             }
-            if event.charactersIgnoringModifiers == "o" || event.charactersIgnoringModifiers == "w" {
+            if event.commandKey == "o" || event.commandKey == "w" {
                 if !event.isARepeat { dismiss() }
                 return true
             }

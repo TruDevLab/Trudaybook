@@ -80,6 +80,8 @@ public enum TodayQueue {
             return abs(item.time.timeIntervalSince(invitation.recurrenceID ?? invitation.start)) < 60
         }
         let incoming = mail.filter { item in
+            guard invitations[item.id] != nil || states[item.id]?.snoozedUntil != nil ||
+                    pinnedMail.contains(item.id) || markedMail.contains(item.id) else { return false }
             guard let info = item.mail, !info.movedAway, item.time <= now,
                   info.from.normalizedAddress.map({ !ownAddresses.contains($0) }) ?? true,
                   StatusRules.status(of: item, local: states[item.id], now: now) == .open else { return false }

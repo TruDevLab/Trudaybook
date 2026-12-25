@@ -19,6 +19,7 @@
 "%@ — все свободны" = "%@ — everyone is free";
 "%@ — двойной щелчок откроет день целиком" = "%@ — double-click to open the whole day";
 "%@ — занятость известна не у всех" = "%@ — availability unknown for some";
+"%@ — перетащите сюда элемент или нажмите %@" = "%@ — drag an item here or press %@";
 "%@ — перетащите сюда элемент или нажмите ⌘%@" = "%@ — drag an item here or press ⌘%@";
 "%@, %@ пишет:" = "On %@, %@ wrote:";
 "%@, весь день" = "%@, all day";
@@ -81,6 +82,8 @@
 "macOS спросит разрешение при включении" = "macOS will ask for permission when turned on";
 "menu.undo" = "Undo";
 "pbx.company.ru или 10.0.0.5:5060" = "pbx.company.com or 10.0.0.5:5060";
+"«%@»" = "“%@”";
+"«%@»  %@" = "“%@”  %@";
 "«%@» · сейчас %@" = "“%@” · now %@";
 "«%@» не изменить отсюда: встречу меняет организатор или это календарь только для чтения. Ответить можно справа." = "“%@” can't be changed from here: the organizer changes this meeting, or the calendar is read-only. You can reply on the right.";
 "«%@» через %lld мин" = "“%@” in %lld min";
@@ -136,6 +139,7 @@
 "Ближайшие 3 часа" = "Next 3 hours";
 "Ближайшие встречи, напоминания и погода." = "Upcoming meetings, reminders and weather.";
 "Блок кода" = "Code block";
+"Больше всего встреч — %@" = "Most meetings on %@";
 "Больше форматирования" = "More formatting";
 "Бумага" = "Paper";
 "Было: %@. Станет: %@. Участники (%lld) получат обновлённое приглашение." = "Was: %@. Will be: %@. Attendees (%lld) will get an updated invitation.";
@@ -164,6 +168,7 @@
 "В избранное" = "Add to favorites";
 "В избранное — кнопкой внизу" = "Add to favorites — a button at the bottom";
 "В избранном уже четыре папки — уберите одну" = "Four folders are already in favorites — remove one";
+"В исходном письме нет текста для сравнения." = "The original email has no text to compare.";
 "В календаре появится событие «Нет на месте» со статусом «нет на месте»: в планировщике коллеги увидят, что вас нет. Целые дни — событием на весь день. Убрать его можно, как любую встречу." = "An “Out of office” event with the “away” status will appear in your calendar: colleagues will see in the scheduler that you're away. Whole days become an all-day event. You can remove it like any meeting.";
 "В календаре этой встречи уже нет" = "This meeting is no longer in your calendar";
 "В календаре: %@, %@ %@" = "In calendar: %@, %@ %@";
@@ -172,15 +177,22 @@
 "В корзину  ⌫" = "Move to Trash  ⌫";
 "В настройках подключите почту и календари. В разделе «Захват текста» можно изменить сочетание клавиш и проверить его на примере. Повторить обучение можно в «Настройки → Основные» или в меню «Справка»." = "Connect your email and calendars in Settings. Under Text Capture you can change the shortcut and try it on an example. Reopen this tutorial in Settings → General or from the Help menu.";
 "В окне" = "In window";
+"В ответе «%@»" = "Your reply “%@”";
+"В ответе модели есть числа или ссылки, которых нет в переписке. Черновик не изменён." = "The model added numbers or links that are missing from the conversation. The draft is unchanged.";
 "В отдельном окне" = "In a separate window";
 "В панели справа" = "In the right panel";
 "В папку…" = "To folder…";
+"В письме «%@»" = "Original email “%@”";
 "В письме или заметке выделите фразу и нажмите сочетание на кнопке «Пример». Здесь фраза уже выделена. Нажмите ⌘4, чтобы увидеть полный текст заметки перед сохранением." = "Select text in an email or note and press the shortcut on the Example button. Here the text is already selected. Press ⌘4 to review the full note before saving.";
 "В письме нет текста для пересказа." = "The email has no text to summarize.";
 "В письме нет текста, на который можно ответить." = "The email has no text to reply to.";
+"В письме пока нет текста." = "The message body is empty.";
 "В письме приглашение на встречу — ответить можно в главном окне." = "This message contains a meeting invitation — respond to it in the main window.";
 "В письме приглашение на встречу. Ответить на него можно из письма в ящике." = "This message contains a meeting invitation. You can respond to it from the message in your mailbox.";
+"В письме срок предварительный. Вы готовы его подтвердить?" = "The sender gave a tentative deadline. Are you ready to confirm it?";
+"В письме упомянута ссылка. Проверьте, что вы её вставили." = "You mentioned a link. Check that you’ve included it.";
 "В понедельник" = "On Monday";
+"В последних письмах не нашлось явных просьб об ответе." = "I found no explicit requests for a reply in recent mail.";
 "В приглашении нет адреса организатора — ответить некому" = "The invitation has no organizer address — there's no one to reply to";
 "В примере ничего не сохраняется. В поиске ⌘4 сразу создаёт заметку, а ⌘1…⌘3 открывают форму для проверки." = "This example saves nothing. In search, ⌘4 creates a note immediately. ⌘1–⌘3 open a form for review.";
 "В работе" = "In progress";
@@ -190,6 +202,7 @@
 "В ссылке была скрытая копия — её в окне письма нет, добавьте адреса сами." = "The link had a Bcc — the message window has no Bcc field, add those addresses yourself.";
 "В тексте на сервере  ⏎" = "Search bodies on server  ⏎";
 "В тексте писем найдено: %lld" = "Found in email text: %lld";
+"В тексте письма не нашлось явных поручений." = "I found no explicit tasks in this message.";
 "В тестовом режиме сочетание работает только внутри Trudaybook." = "In demo mode the shortcut works only within Trudaybook.";
 "В файле нет встречи, которую можно открыть." = "The file has no event that can be opened.";
 "В файле нет письма, которое можно открыть." = "The file doesn't contain a message that can be opened.";
@@ -232,7 +245,10 @@
 "Включён" = "On";
 "Вложение" = "Attachment";
 "Вложения" = "Attachments";
+"Вложенность списка или переход между ячейками" = "Indent a list or move between cells";
 "Вместе больше 20 МБ — почтовый сервер может не принять" = "Over 20 MB in total — the mail server may reject it";
+"Вместо «%@» можно написать «%@»." = "Try replacing “%@” with “%@”.";
+"Вместо «%@» напишите, куда ведёт ссылка." = "Replace “%@” with a description of the link destination.";
 "Вне окна" = "Outside the window";
 "Вне организации" = "Outside the organization";
 "Внешние участники ждут" = "External guests wait";
@@ -241,6 +257,7 @@
 "Во весь экран" = "Enter Full Screen";
 "Войдите в Телемост заново." = "Please sign in to Telemost again.";
 "Войти в Яндекс" = "Sign in to Yandex";
+"Вопросы искали во всём письме. Для оценки темы использованы выдержки." = "Checked the full message for questions. Used excerpts to assess the topic.";
 "Восстановить" = "Recover";
 "Восстановить раскладку" = "Restore layout";
 "Восстановить черновики" = "Recover drafts";
@@ -308,6 +325,8 @@
 "Встречи впереди" = "Upcoming meetings";
 "Встречи и напоминания" = "Meetings and reminders";
 "Встречи с разделом «Протокол», напоминания и важные письма — без главного на день" = "Meetings with a Minutes section, reminders and important emails — without the key items for the day";
+"Встречи — %lld" = "Meetings — %lld";
+"Встречи — %lld, напоминания — %lld" = "Meetings — %lld, reminders — %lld";
 "Встречу назначил другой человек — изменить её может только организатор" = "Someone else scheduled this meeting — only the organizer can change it";
 "Встречу назначил другой человек — перенести её может только организатор" = "Someone else scheduled this meeting — only the organizer can move it";
 "Встречу назначил другой человек — перенести её может только организатор." = "Someone else scheduled this meeting — only the organizer can move it.";
@@ -336,6 +355,7 @@
 "Вы отклонили встречу" = "You declined the meeting";
 "Вы приняли встречу" = "You accepted the meeting";
 "Вы только в копии" = "You are only in Cc";
+"Вы упомянули вложение, но файла нет." = "You mentioned an attachment, but no file is attached.";
 "Выберите букву или цифру с двумя модификаторами либо ⌥Пробел." = "Use a letter or number with two modifier keys, or press ⌥Space.";
 "Выберите город." = "Choose a city.";
 "Выберите доступный ящик отправителя." = "Choose an available sending account.";
@@ -370,9 +390,12 @@
 "Выделено слишком много — модель правит до %lld знаков за раз." = "Too much is selected — the model edits up to %lld characters at a time.";
 "Выделите обычный текст и повторите команду." = "Select plain text and try again.";
 "Выделите пример и нажмите %@. В панели нажмите ⌘4 для заметки или Esc, чтобы закрыть без сохранения." = "Select the example and press %@. In the panel, press ⌘4 for a note or Esc to close without saving.";
+"Выделите простой текст без встроенных ссылок, изображений и таблиц." = "Select plain text without embedded links, images or tables.";
 "Выделите текст в письме" = "Select text in the message";
 "Выделите текст и выберите «Службы → Создать в Trudaybook…» в меню приложения. Для этого не нужен универсальный доступ." = "Select text and choose Services → Create in Trudaybook… from the app menu. No Accessibility permission is needed.";
+"Выделите текст письма, который нужно изменить." = "Select the part of the email you want to edit.";
 "Выделите текст, который пересказать." = "Select the text to summarize.";
+"Выделить" = "Select";
 "Выделить всё" = "Select All";
 "Выделить несколько" = "Select several";
 "Выделить пример" = "Select Example";
@@ -413,6 +436,7 @@
 "Готово" = "Done";
 "Готово! Обновила прототип. Покажу команде на встрече в 11:00." = "Done! I updated the prototype. I’ll show the team at 11:00.";
 "Градиент" = "Gradient";
+"Граница подписи неясна. Сверьте ответы вручную." = "Couldn’t tell where the signature starts. Check your answers manually.";
 "Графит" = "Graphite";
 "Гроза" = "Thunderstorm";
 "Группировать диалоги в обычном списке писем" = "Group conversations in the standard mail list";
@@ -428,6 +452,7 @@
 "Двойной" = "Double";
 "Двумя пальцами по трекпаду по строке письма. Короткий свайп показывает кнопку, длинный — сразу выполняет. Повторный свайп приоритета снимает его." = "Two fingers on the trackpad across an email row. A short swipe reveals the button, a long one acts right away. Swiping priority again removes it.";
 "Девять утра сегодня уже прошло — предлагаю завтра. Проверьте карточку и нажмите «Создать»." = "9 AM has already passed today, so I suggest tomorrow. Check the card and click “Create”.";
+"Действие или сочетание клавиш" = "Action or keyboard shortcut";
 "Действия" = "Actions";
 "Действия с журналом" = "Call history actions";
 "Действует общая настройка. Для этой встречи её можно изменить после сохранения." = "The global setting applies. You can change it for this meeting after saving.";
@@ -476,6 +501,7 @@
 "Добавлять подпись и в ответы" = "Add the signature to replies too";
 "Добавочный" = "Extension";
 "Добавьте конфигурацию в клиент с поддержкой MCP по stdio. Используйте доверенный клиент и проверьте, где он обрабатывает тексты писем." = "Add this configuration to a client that supports MCP over stdio. Use a trusted client and check where it processes email content.";
+"Добавьте тему, чтобы письмо было легче найти." = "Add a subject to make this email easier to find.";
 "Добро пожаловать в Trudaybook" = "Welcome to Trudaybook";
 "Дождитесь окончания записи." = "Wait for saving to finish.";
 "Дождитесь окончания отправки письма" = "Wait until the message has been sent";
@@ -503,6 +529,7 @@
 "Если macOS не показала запрос, откройте системные настройки и проверьте список программ у Trudaybook." = "If no prompt appears, open System Settings and check the apps listed under Trudaybook.";
 "Если вы собирали Trudaybook сами, обновляйтесь так же: git pull и make install." = "If you built Trudaybook yourself, update the same way: git pull and make install.";
 "Если выйти сейчас, часть писем может остаться в прежних папках." = "If you quit now, some messages may stay in their original folders.";
+"Если срок пока примерный" = "If the timing is still tentative";
 "Есть вложения" = "Has attachments";
 "Есть доступ к «%@»" = "Access to “%@” granted";
 "Есть мой ответ" = "I have replied";
@@ -518,6 +545,7 @@
 "Ждёт действия" = "Needs action";
 "Жирный" = "Bold";
 "Жирный (⌘B)" = "Bold (⌘B)";
+"Жирный, курсив" = "Bold, italic";
 "Жирный, курсив, подчёркнутый" = "Bold, italic, underline";
 "Журнал" = "Call log";
 "Журнал SIP" = "SIP history";
@@ -529,6 +557,7 @@
 "За 30 дней" = "Last 30 days";
 "За 7 дней" = "Last 7 days";
 "За день" = "Last day";
+"За сегодня пока нет данных для итогов." = "There’s nothing to summarize for today yet.";
 "За этот месяц нет заметок дней." = "There are no daily notes for this month.";
 "За эту неделю нет заметок дней." = "There are no daily notes for this week.";
 "Заблокировать календарь" = "Block Calendar";
@@ -565,6 +594,7 @@
 "Закрыть телефон (⌥⌘P)" = "Close phone (⌥⌘P)";
 "Закрыть чат (⌥⌘A)" = "Close chat (⌥⌘A)";
 "Закрыть чат с ассистентом (⌥⌘A)" = "Close assistant chat (⌥⌘A)";
+"Замените пометку «%@»." = "Fill in the placeholder “%@”.";
 "Заменить" = "Replace";
 "Заменить текущее выделение?" = "Replace the current selection?";
 "Заметка" = "Note";
@@ -583,6 +613,7 @@
 "Заметка хранится только на этом Mac — вернуть её будет нельзя." = "The note is stored only on this Mac — it can't be restored.";
 "Заметки" = "Notes";
 "Заметок пока нет" = "No notes yet";
+"Замечаний нет" = "No issues found";
 "Занято" = "Busy";
 "Заняты хоть кто-то из участников" = "At least one attendee is busy";
 "Запросить доступ к «%@»…" = "Request Access to “%@”…";
@@ -614,7 +645,10 @@
 "ИИ" = "AI";
 "ИИ в Trudaybook" = "AI in Trudaybook";
 "ИИ выключен в Настройках → ИИ." = "AI is turned off in Settings → AI.";
+"ИИ выключен. Сверьте ответы вручную." = "AI is off. Check your answers manually.";
 "ИИ модель Ollama ассистент разметка" = "AI model Ollama assistant labels";
+"ИИ на этом Mac. Изменить выделение или весь текст письма без подписи." = "Use AI on this Mac to edit the selection or the whole message without its signature.";
+"ИИ недоступен. Сверьте ответы вручную." = "AI is unavailable. Check your answers manually.";
 "ИИ: исправить ошибки, улучшить написание или структуру выделенного текста. Модель — только на этом Mac." = "AI: fix mistakes, improve the writing or structure of the selected text. The model runs only on this Mac.";
 "ИИ: шаблон ответа на письмо, правка выделенного текста. Модель — только на этом Mac." = "AI: a reply template, editing the selected text. The model runs on this Mac only.";
 "Идеи к квартальному плану" = "Ideas for the quarterly plan";
@@ -648,6 +682,7 @@
 "Использовать открытый объект" = "Use the open item";
 "Исправить ошибки" = "Fix Mistakes";
 "Источник" = "Source";
+"Исходное письмо не открылось. Сверьте ответ вручную." = "Couldn’t open the original email. Check your reply manually.";
 "Исходный текст" = "Original text";
 "Исходящий" = "Outgoing";
 "Итоги · %@" = "Summary · %@";
@@ -808,6 +843,8 @@
 "Модель вернула пустой шаблон." = "The model returned an empty template.";
 "Модель готовит повестку…" = "The model is preparing the agenda…";
 "Модель для чата — только на этом Mac" = "Model for the chat — only on this Mac";
+"Модель изменила число, ссылку или пометку. Исходный текст сохранён." = "The model changed a number, link, or placeholder. The original text was kept.";
+"Модель не ответила. Сверьте ответы вручную." = "The model didn’t respond. Check your answers manually.";
 "Модель не ответила: %@" = "The model didn't respond: %@";
 "Модель не скачалась: %@" = "The model didn't download: %@";
 "Модель подведёт итоги месяца по заметкам дней" = "The model will summarize the month from the daily notes";
@@ -877,11 +914,14 @@
 "Назначить встречу с участниками письма — откроется в главном окне" = "Schedule a meeting with the message's participants — opens in the main window";
 "Назначить встречу…" = "Schedule Meeting…";
 "Назначь встречу " = "Schedule a meeting ";
+"Назовите задачу, чтобы было понятно, о чём речь." = "Name the task so the reader knows which one you mean.";
 "Найдено: %lld" = "Found: %lld";
 "Найди письма про " = "Find emails about ";
 "Найти" = "Find";
+"Найти в заметке" = "Find in note";
 "Найти в письме" = "Find in message";
 "Найти в почте" = "Find in mail";
+"Найти в списке…" = "Find in list…";
 "Найти город" = "Find a city";
 "Найти далее" = "Find Next";
 "Найти или создать" = "Find or Create";
@@ -890,7 +930,9 @@
 "Найти связанные" = "Find related";
 "Найти…" = "Find…";
 "Напечатать письмо…" = "Print Message…";
+"Написать" = "Write";
 "Написать организатору" = "Email the Organizer";
+"Написать по тезисам" = "Write from notes";
 "Написать участникам" = "Email Attendees";
 "Напиши письмо " = "Write an email ";
 "Напоминание" = "Reminder";
@@ -908,6 +950,7 @@
 "Напоминания" = "Reminders";
 "Напоминания на таймлайне" = "Reminders on the timeline";
 "Напоминания хранятся в «Напоминаниях» macOS" = "Reminders are stored in macOS Reminders";
+"Напоминания — %lld" = "Reminders — %lld";
 "Напомни " = "Remind me ";
 "Напомни в 9:00 позвонить Дмитрию Орлову" = "Remind me at 9:00 to call Dmitry Orlov";
 "Настроить" = "Configure";
@@ -965,16 +1008,20 @@
 "Не удалось обновить" = "Couldn't refresh";
 "Не удалось открыть «Системные настройки». Откройте их вручную через меню Apple." = "Couldn’t open System Settings. Open it from the Apple menu.";
 "Не удалось открыть вход в Яндекс." = "Could not open Yandex sign-in.";
+"Не удалось оценить смысл письма. Доступны только местные подсказки." = "Couldn’t assess the meaning of the email. Only basic checks are shown.";
 "Не удалось переместить письмо: %@" = "Could not move the message: %@";
 "Не удалось перенести: %@" = "Couldn't move: %@";
+"Не удалось подобрать тему. Введите её вручную." = "Couldn’t suggest a subject. Enter one manually.";
 "Не удалось подтвердить безопасность ответа Яндекса." = "Could not verify the security of the response from Yandex.";
 "Не удалось получить выделение. Скопируйте текст и вставьте его сюда с помощью ⌘V." = "Couldn’t get the selection. Copy the text and paste it here with ⌘V.";
 "Не удалось получить подходящий текст. Поля оставлены без изменений." = "No suitable suggestion. Your fields are unchanged.";
+"Не удалось понять, как ответ связан с письмом. Проверьте, ясно ли, о чём речь." = "The connection to the original email is unclear. Check that the reader can tell what you mean.";
 "Не удалось прочесть «%@»" = "Could not read “%@”";
 "Не удалось прочитать шаблон. Выберите файл Markdown в кодировке UTF-8." = "Couldn’t read this template. Choose a UTF-8 Markdown file.";
 "Не удалось связаться с GitHub" = "Couldn't reach GitHub";
 "Не удалось связаться с Яндексом. Проверьте подключение." = "Could not reach Yandex. Check your connection.";
 "Не удалось сделать на весь день: %@" = "Couldn’t make it all-day: %@";
+"Не удалось сопоставить ответ модели с исходным текстом." = "Couldn’t match the model’s response to the source text.";
 "Не удалось сохранить вход в Телемост." = "Could not save your Telemost sign-in.";
 "Не удалось сохранить картинку" = "Couldn't save the picture";
 "Не удалось удалить локальную копию черновика" = "Couldn't remove the local draft copy";
@@ -1065,6 +1112,7 @@
 "Нужен пароль приложения: myaccount.google.com → Безопасность (при включённой двухэтапной проверке)." = "You need an app password: myaccount.google.com → Security (with 2-Step Verification on).";
 "Нужна Ollama — установите её в Настройках → ИИ." = "Ollama is needed — install it in Settings → AI.";
 "Нужно %@ памяти" = "Needs %@ of memory";
+"Нужно ваше решение. Наберите его в двух словах и выберите «Написать по тезисам»." = "Your decision is needed. Write a few words, then choose “Write from notes”.";
 "Нужно, когда говорите без наушников: иначе собеседник слышит себя из ваших динамиков." = "Needed when you talk without headphones; otherwise the other person hears themselves through your speakers.";
 "Нумерованный список" = "Numbered list";
 "О встречах календарей macOS Trunook напоминает сам — отсюда добавятся письма от участников." = "Trunook reminds you of macOS calendar meetings itself — this adds emails from attendees.";
@@ -1123,10 +1171,14 @@
 "Ответ и заметка" = "Reply and note";
 "Ответ коллегам" = "Reply to colleagues";
 "Ответ на «%@»" = "Reply to “%@”";
+"Ответ найден" = "Answer found";
 "Ответ не отправился: %@" = "The reply wasn't sent: %@";
 "Ответ не отправлен: %@" = "The reply wasn't sent: %@";
+"Ответ неполный" = "Partly answered";
 "Ответ отправлен, но в календарь встреча не добавилась: %@" = "The reply was sent, but the meeting wasn't added to the calendar: %@";
 "Ответ отправлен: %@" = "Reply sent: %@";
+"Ответ по теме" = "Reply is on topic";
+"Ответ по теме. Прямых вопросов и просьб не нашлось." = "The reply is on topic. No direct questions or requests found.";
 "Ответ уйдёт организатору %@ — это не отправитель письма" = "The reply will go to the organizer %@ — not the sender of the email";
 "Ответ уйдёт организатору письмом из вашего ящика." = "The response is sent to the organizer by email from your mailbox.";
 "Ответить" = "Reply";
@@ -1135,6 +1187,7 @@
 "Ответить на письмо" = "Reply to email";
 "Ответить на это сообщение" = "Reply to this message";
 "Ответить — черновик откроется в главном окне" = "Reply — the draft opens in the main window";
+"Ответы найдены · %lld из %lld" = "Answered · %lld of %lld";
 "Ответы собираются под самым свежим письмом переписки; стрелка слева раскрывает весь диалог." = "Replies are grouped under the newest email of the thread; the arrow on the left expands the whole conversation.";
 "Ответьте, перешлите или отложите письмо прямо из области чтения. Двойной щелчок открывает письмо в отдельном окне. Архив — ⌘E, отмена — ⌘Z." = "Reply, forward or snooze directly from the reading pane. Double-click to open a message in its own window. Archive with ⌘E; undo with ⌘Z.";
 "Отвечает" = "Answering";
@@ -1169,6 +1222,7 @@
 "Открытая встреча «%@»" = "Open meeting “%@”";
 "Открыто в окне встречи" = "Opened in the meeting window";
 "Открыто в отдельном окне — отправите сами" = "Opened in a separate window — you send it yourself";
+"Открыто в редакторе напоминания" = "Opened in the reminder editor";
 "Открытое письмо «%@»" = "Open email “%@”";
 "Открыть" = "Open";
 "Открыть Trudaybook" = "Open Trudaybook";
@@ -1272,6 +1326,7 @@
 "Пасмурно" = "Overcast";
 "Первая строка станет названием…" = "The first line becomes the title…";
 "Первый цвет" = "First color";
+"Перед отправкой" = "Before sending";
 "Перезапустить" = "Restart";
 "Перезапустить и обновить" = "Restart and Update";
 "Перезвонить" = "Call back";
@@ -1279,6 +1334,7 @@
 "Перейти от результатов к созданию и обратно" = "Switch between results and creation actions";
 "Переключайтесь между годом, месяцем, неделей и днём. Откройте встречу, чтобы увидеть участников, ответить на приглашение или подключиться к созвону. Свою встречу можно перенести перетаскиванием." = "Switch between year, month, week and day. Open a meeting to see attendees, respond to an invitation or join a call. Drag your own meeting to reschedule it.";
 "Переменная облачность" = "Partly cloudy";
+"Переместить" = "Move";
 "Переместить в «Кому»" = "Move to the To field";
 "Переместить в копию" = "Move to Cc";
 "Переместить вверх" = "Move up";
@@ -1308,6 +1364,7 @@
 "Переписка" = "Conversation";
 "Переподключить" = "Reconnect";
 "Пересекается: " = "Overlaps: ";
+"Пересечение в расписании — %@, «%@» и «%@»" = "Schedule conflict on %@ between “%@” and “%@”";
 "Перескажи приложенное письмо: суть, что от меня хотят и к какому сроку." = "Summarize the attached email: the gist, what they want from me and by when.";
 "Пересказ модели — сверяйтесь с письмом." = "Written by a model — check against the email.";
 "Пересказ модели — сверяйтесь с текстом." = "Model summary — check it against the text.";
@@ -1341,6 +1398,7 @@
 "Письма в корзину: %lld" = "Move messages to Trash: %lld";
 "Письма всех ящиков — на одном таймлайне. Ответ уходит с того ящика, куда пришло письмо." = "Emails from all mailboxes are on one timeline. A reply goes from the mailbox the email came to.";
 "Письма выбранной папки за период." = "Emails in the selected folder and period.";
+"Письма и ответы" = "Mail and replies";
 "Письма от участников" = "Emails from attendees";
 "Письма с одного адреса и ваши ответы собраны в один чат независимо от темы. У каждого ящика свои чаты." = "Emails from the same address and your replies appear together across subjects. Each mailbox has its own chats.";
 "Письма с отметкой о прочтении." = "Emails marked as read.";
@@ -1358,6 +1416,7 @@
 "Письмо для ответа не найдено — возможно, его уже убрали" = "The email to reply to wasn't found — it may have been removed already";
 "Письмо ещё загружается" = "The message is still loading";
 "Письмо и встреча" = "Email and meeting";
+"Письмо изменилось" = "The email has changed";
 "Письмо или встреча — справа" = "Email or meeting — on the right";
 "Письмо можно будет продолжить из папки «Черновики»." = "You can continue the message from the Drafts folder.";
 "Письмо не загрузилось — проверьте подключение к почте." = "The message didn't load — check your mail connection.";
@@ -1367,6 +1426,7 @@
 "Письмо не удалось переложить в архив: %@" = "Couldn't move the email to the archive: %@";
 "Письмо не удалось удалить: %@" = "Couldn't delete the message: %@";
 "Письмо недоступно" = "Email unavailable";
+"Письмо недоступно." = "This email is unavailable.";
 "Письмо от %@" = "Email from %@";
 "Письмо отклонить нельзя — его можно убрать в архив" = "An email can't be declined — you can archive it";
 "Письмо перемещено" = "Message moved";
@@ -1425,6 +1485,7 @@
 "Под вопросом" = "Tentative";
 "Под вопросом — вы ещё не подтвердили" = "Tentative — you haven't confirmed yet";
 "Подавлять эхо" = "Echo cancellation";
+"Подбираю тему…" = "Suggesting a subject…";
 "Подведи итоги сегодняшнего дня по встречам и письмам и подготовь запись в заметку дня." = "Sum up today's meetings and emails and prepare an entry for the daily note.";
 "Подготовить отчёт" = "Prepare report";
 "Подготовить шаблон ответа" = "Prepare reply template";
@@ -1475,6 +1536,7 @@
 "Поиск по фильтру" = "Search in filter";
 "Поиск: %@" = "Search: %@";
 "Пока вы работали — %lld %@" = "While you were working — %lld %@";
+"Пока готовился шаблон, письмо изменилось. Черновик сохранён без вставки шаблона." = "The email changed while the reply template was being prepared. Your draft was left unchanged.";
 "Пока ящик не подключён, на таймлайне тестовые письма." = "Until a mailbox is connected, the timeline shows test emails.";
 "Показаны только найденные письма. Проверить всю цепочку не удалось." = "Only the messages found are shown. Some parts of the thread may be missing.";
 "Показать без белого листа" = "Show without the white sheet";
@@ -1492,6 +1554,7 @@
 "Показать звонок в окне Trudaybook" = "Show the call in the Trudaybook window";
 "Показать на белом листе (в цветах письма)" = "Show on a white sheet (in the email’s colors)";
 "Показать номера недель" = "Show week numbers";
+"Показать ответ" = "Show answer";
 "Показать панель форматирования" = "Show formatting toolbar";
 "Показать папки" = "Show folders";
 "Показать письмо в главном окне" = "Show the message in the main window";
@@ -1519,12 +1582,15 @@
 "Получилось!" = "Done!";
 "Пометить непрочитанным" = "Mark as unread";
 "Пометить прочитанным" = "Mark as read";
+"Пометить прочитанным или непрочитанным" = "Mark as read or unread";
 "Помечать элементы как прочтенные при просмотре в области чтения" = "Mark items as read when viewed in the reading pane";
 "Помечены прочитанными" = "Marked as read";
 "Понятно" = "OK";
 "Попробовать снова" = "Try Again";
 "Попробуйте найти дело по одной фразе, ответить в чате и превратить выделенный текст в заметку. В обучении используются тестовые данные. Любой шаг можно пропустить." = "Try finding a task with a phrase, replying in a chat and turning selected text into a note. This tutorial uses sample data. You can skip any step.";
 "Попробуйте поиск, чаты и захват текста на тестовых данных." = "Try search, chats and text capture with sample data.";
+"Попробуйте разделить длинное предложение на два." = "Try splitting this long sentence in two.";
+"Попробуйте убрать этот оборот и сразу перейти к делу." = "Try dropping this phrase and getting straight to the point.";
 "Порядок" = "Order";
 "Порядок писем" = "Email order";
 "После правок в окне письма черновик может сохраниться в ящике." = "After edits in the compose window, the draft may be saved to your mailbox.";
@@ -1535,6 +1601,7 @@
 "Потяните встречу по таймлайну — подсказка покажет новое время; если есть участники, приложение сначала спросит. Письмо, брошенное на время, отложится до него." = "Drag a meeting along the timeline — a hint shows the new time; if there are attendees, the app asks first. An email dropped on a time is snoozed until then.";
 "Потяните свою встречу по таймлайну — подсказка покажет новое время; если есть участники, приложение сначала спросит. Чужую встречу переносит организатор. Письмо, брошенное ниже красной линии, отложится до этого времени." = "Drag your meeting along the timeline — a hint shows the new time; if there are attendees, the app asks first. Someone else's meeting can only be moved by its organizer. An email dropped below the red line is snoozed until that time.";
 "Потяните, чтобы изменить: %@; двойной щелчок — как было" = "Drag to change: %@; double-click to reset";
+"Похоже, ответ о другом. Проверьте, на то ли письмо отвечаете." = "This reply seems to be about something else. Check that you’re replying to the right email.";
 "Почта" = "Mail";
 "Почта · %@" = "Mail · %@";
 "Почта · %lld из %lld" = "Mail · %lld of %lld";
@@ -1560,6 +1627,7 @@
 "Предложить" = "Propose";
 "Предложить новое время" = "Propose New Time";
 "Предложить организатору новое время встречи" = "Propose a new meeting time to the organizer";
+"Предложить тему" = "Suggest a subject";
 "Предпросмотр" = "Preview";
 "Предпросмотр недоступен" = "Preview unavailable";
 "Предпросмотр рядом" = "Side-by-side preview";
@@ -1570,6 +1638,7 @@
 "Предыдущий день" = "Previous day";
 "Предыдущий день (⌘[)" = "Previous day (⌘[)";
 "Предыдущий месяц" = "Previous Month";
+"Предыдущий период" = "Previous period";
 "При включении доступ имеют локальные процессы вашей учётной записи macOS. Включайте только для доверенных клиентов." = "When enabled, local processes under your macOS account can access this service. Enable only for trusted clients.";
 "При выборе письма" = "When selecting a message";
 "При открытии редактора Exchange может запросить занятость участников." = "Opening the editor may check attendees’ availability in Exchange.";
@@ -1607,6 +1676,8 @@
 "Проверить ещё раз" = "Check again";
 "Проверить и сохранить" = "Verify and save";
 "Проверить обновления…" = "Check for Updates…";
+"Проверить письмо" = "Check email";
+"Проверить письмо или изменить текст с помощью ИИ на этом Mac." = "Check the email or edit the text with AI on this Mac.";
 "Проверить поля" = "Review details";
 "Проверить почту" = "Check email";
 "Проверить почту сейчас" = "Check mail now";
@@ -1617,11 +1688,13 @@
 "Проверьте карточку предложенного напоминания. Действие выполняется после вашего подтверждения." = "Review the suggested reminder card. The action runs after you confirm it.";
 "Проверьте модель в Настройках → ИИ или выберите другую." = "Check the model in Settings → AI or choose another one.";
 "Проверьте получателей" = "Check recipients";
+"Проверьте эти письма. Возможно, от вас ждут ответа." = "These messages may need a reply from you.";
 "Проверяем дела…" = "Checking actions…";
 "Проверяем…" = "Checking…";
 "Проверять обновления" = "Check for updates";
 "Проверяю Ollama…" = "Checking Ollama…";
 "Проверяю вход…" = "Checking sign-in…";
+"Проверяю письмо…" = "Checking email…";
 "Проверяю подпись…" = "Checking the signature…";
 "Прогноз получен в %@" = "Forecast received at %@";
 "Прогноз — от Trunook" = "Forecast from Trunook";
@@ -1629,6 +1702,7 @@
 "Программа не передала выделение. Нажмите Esc, наведите указатель на выделенный текст и повторите %@. Можно также выбрать «Службы → Создать в Trudaybook…» в меню программы или вставить текст сюда с помощью ⌘V." = "The app didn’t provide the selection. Press Esc, move the pointer over the selected text and press %@ again. You can also choose Services → Create in Trudaybook… from the app menu or paste text here with ⌘V.";
 "Продолжить" = "Continue";
 "Продолжить правку" = "Keep editing";
+"Продолжить список или выйти из пустого пункта" = "Continue a list or end it on an empty item";
 "Продолжить черновик" = "Continue Draft";
 "Проекты" = "Projects";
 "Произвольные" = "Freeform";
@@ -1653,6 +1727,7 @@
 "Прочитанность писем" = "Message read status";
 "Прочитанные" = "Read";
 "Прошло" = "Passed";
+"Прямых вопросов и просьб не нашлось." = "No direct questions or requests found.";
 "Пт" = "Fr";
 "Пятна света плывут" = "Light spots drift";
 "Работа с письмом" = "Working with email";
@@ -1661,6 +1736,7 @@
 "Рабочий день" = "Working day";
 "Рабочий номер" = "Work number";
 "Раз в сутки спрашивает GitHub и скачивает новую версию фоном. Ставится только по вашей кнопке." = "Asks GitHub once a day and downloads a new version in the background. It's installed only when you click the button.";
+"Разбейте длинный абзац. Начните каждую мысль с новой строки." = "Break up this long paragraph. Start each idea on a new line.";
 "Развернуть" = "Expand";
 "Разговор окончен" = "Call ended";
 "Разделитель" = "Divider";
@@ -1698,6 +1774,7 @@
 "Розовый" = "Pink";
 "С" = "From";
 "С вложениями" = "With attachments";
+"С заглавными буквами и знаками препинания" = "With capitalization and punctuation";
 "С какого ящика отправить" = "Which mailbox to send from";
 "С темой и отправителем главного письма" = "With the subject and sender of the top email";
 "Сама открывается только ссылка Zoom, Teams, Google Meet, Телемоста, Webex или Whereby у неотменённой и неотклонённой встречи." = "Only Zoom, Teams, Google Meet, Telemost, Webex or Whereby links open by themselves, for meetings that aren't cancelled or declined.";
@@ -1718,6 +1795,7 @@
 "Свернуть текст" = "Collapse text";
 "Сверху" = "Top";
 "Сверху — письма по времени прихода, снизу — встречи и напоминания. Красная линия — сейчас. Двойной щелчок по встрече открывает её редактор, по письму — отдельное окно." = "Emails on top by arrival time, meetings and reminders below. The red line is now. Double-click a meeting to edit it, an email to open it in its own window.";
+"Сверьте" = "Check manually";
 "Свободная" = "Free";
 "Сводка для плитки «Почта» и шкалы дня" = "Summary for the Mail tile and the day timeline";
 "Сводка дня" = "Day overview";
@@ -1762,6 +1840,7 @@
 "Сервер ответил ошибкой: %@" = "The server returned an error: %@";
 "Сервер повторил страницу поиска" = "The server repeated a search page";
 "Сервер подтвердил перенос %lld из %lld писем в архив. %@" = "The server confirmed that %lld of %lld messages were moved to the archive. %@";
+"Сервер подтвердил перенос %lld из %lld писем. %@" = "The server confirmed that %lld of %lld messages were moved. %@";
 "Сервер просит сначала войти в почту через браузер и подтвердить вход — затем повторите" = "The server asks you to sign in to your mail in a browser and confirm first — then try again";
 "Сервер — тот же, что в адресе веб-почты (Outlook Web). Логин можно не заполнять: подойдёт адрес. Если сервер его не примет — «ДОМЕН\\имя», как при входе в рабочий компьютер." = "The server is the same as in your webmail address (Outlook Web). You can leave the login empty: the address works. If the server doesn't accept it — “DOMAIN\\name”, as when signing in to your work computer.";
 "Серверы вручную" = "Servers manually";
@@ -1778,6 +1857,7 @@
 "Системный" = "System";
 "Сияние" = "Aurora";
 "Сияние, как в Trunook" = "Aurora, as in Trunook";
+"Сказать проще" = "Use simpler wording";
 "Скачайте одну из моделей выше." = "Download one of the models above.";
 "Скачанное приложение не подписано" = "The downloaded app isn't signed";
 "Скачанное приложение повреждено" = "The downloaded app is damaged";
@@ -1821,6 +1901,7 @@
 "Следующий день" = "Next day";
 "Следующий день (⌘])" = "Next day (⌘])";
 "Следующий месяц" = "Next Month";
+"Следующий период" = "Next period";
 "Следующий шаг" = "Next step";
 "Слишком много запросов к Телемосту. Попробуйте позже." = "Too many Telemost requests. Please try again later.";
 "Слишком много проверок, попробуйте позже" = "Too many checks, try again later";
@@ -1829,6 +1910,7 @@
 "Сначала выберите письмо" = "Select a message first";
 "Сначала выберите письмо или встречу" = "Select a message or meeting first";
 "Сначала выберите письмо или событие" = "Select a message or event first";
+"Сначала напишите текст письма." = "Write the message first.";
 "Сначала подключите почтовый ящик." = "Connect a mail account first.";
 "Сначала подключите почту — автоответ настраивается у ящика." = "Connect mail first — the auto-reply is set per mailbox.";
 "Снег" = "Snow";
@@ -1846,6 +1928,7 @@
 "События на весь день" = "All-day events";
 "Совпадение" = "Match";
 "Совпадений нет" = "No matches";
+"Совпадения в загруженной почте, сначала свежие письма." = "Matches in downloaded mail, newest first.";
 "Согласование встречи" = "Meeting coordination";
 "Согласовать сроки" = "Agree on deadlines";
 "Содержание и звук" = "Content and sound";
@@ -1918,6 +2001,8 @@
 "Справляется со всем: пересказ, метки, повестка, чат." = "Handles everything: summaries, labels, agenda, chat.";
 "Спросите ассистента…" = "Ask the assistant…";
 "Ср" = "We";
+"Сравнить" = "Compare";
+"Среди загруженных писем совпадений нет." = "No matches in downloaded mail.";
 "Средний" = "Medium";
 "Средний приоритет" = "Medium priority";
 "Средняя" = "Medium";
@@ -1958,9 +2043,11 @@
 "Текст заметки" = "Note text";
 "Текст заметки в Markdown…" = "Note text in Markdown…";
 "Текст заметки…" = "Note text…";
+"Текст и оформление проверены без ИИ." = "Text and formatting checked without AI.";
 "Текст из других программ" = "Text from Other Apps";
 "Текст изменился. Запросите новый вариант." = "The text has changed. Request a new suggestion.";
 "Текст письма" = "Message body";
+"Текст письма без подписи" = "Email body without the signature";
 "Текст поменяли, пока модель работала, — выделите его и попробуйте снова." = "The text changed while the model was working — select it and try again.";
 "Телемост" = "Telemost";
 "Телемост вернул неожиданный ответ." = "Telemost returned an unexpected response.";
@@ -2037,6 +2124,7 @@
 "Удалить фильтр" = "Delete filter";
 "Удалить…" = "Delete…";
 "Уже прошло" = "Already past";
+"Укажите адрес получателя и проверьте копии." = "Enter a recipient’s address and check the Cc and Bcc fields.";
 "Укажите корректный адрес ссылки" = "Enter a valid link address";
 "Укажите корректный адрес электронной почты" = "Enter a valid email address";
 "Укажите название встречи." = "Enter a meeting title.";
@@ -2054,7 +2142,9 @@
 "Устанавливаем…" = "Installing…";
 "Установить Ollama" = "Install Ollama";
 "Установка не удалась" = "Installation failed";
+"Уточните дату или время, если они уже известны." = "Give a date or time if you know it.";
 "Уточните дату или выберите свой срок." = "Check the date or pick your own.";
+"Уточните, что именно нужно сделать получателю." = "Say what you need the recipient to do.";
 "Уточнить дату" = "Confirm date";
 "Участники" = "Attendees";
 "Участники получат обновлённое приглашение." = "Attendees will get an updated invitation.";
@@ -2099,6 +2189,7 @@
 "Цитата" = "Quote";
 "Цитировать исходное письмо" = "Quote the original email";
 "Частичные данные" = "Partial data";
+"Часть письма набрана мелким шрифтом. Увеличьте его для удобства чтения." = "Some text is small. Increase the font size to make it easier to read.";
 "Часы идут сверху вниз: слева — письма по времени прихода, посередине — встречи и напоминания, справа — погода по часам. Красная линия — сейчас (в обучении всегда утро). Листать дни — «‹ Сегодня ›» над таймлайном, рядом — «День | Неделя». Двойной щелчок по своей встрече открывает её редактор, по письму — отдельное окно." = "Hours run top to bottom: emails on the left by arrival time, meetings and reminders in the middle, hourly weather on the right. The red line is now (always morning in the tour). Page through days with “‹ Today ›” above the timeline, next to “Day | Week”. Double-click your meeting to open its editor, or an email to open it in a separate window.";
 "Чат с ИИ-ассистентом" = "AI assistant chat";
 "Чат с ассистентом" = "Assistant chat";
@@ -2114,6 +2205,7 @@
 "Черновик не открылся: %@" = "The draft did not open: %@";
 "Черновик не сохранён: %@" = "The draft was not saved: %@";
 "Черновик ответа · %@" = "Reply draft · %@";
+"Черновик слишком длинный для модели. Сверьте ответы вручную." = "This draft is too long for the model. Check your answers manually.";
 "Черновики" = "Drafts";
 "Черновики требуют внимания" = "Drafts need attention";
 "Чт" = "Th";
@@ -2149,6 +2241,7 @@
 "Элемент не найден в календаре — возможно, его уже удалили" = "The item wasn't found in the calendar — it may have been deleted already";
 "Эта встреча" = "This Meeting";
 "Это и все следующие" = "This and all following";
+"Это может прозвучать как упрёк. Опишите, что произошло и что нужно исправить." = "This may sound like blame. Describe what happened and what needs fixing.";
 "Это напоминание нельзя сделать на весь день" = "This reminder can’t be made all-day";
 "Это не документ, а файл, который запускает программу или команды. Открывайте, только если ждали его от этого отправителя." = "This isn't a document but a file that runs an app or commands. Open it only if you expected it from this sender.";
 "Это не картинка, которую умеет macOS" = "This isn't an image macOS can read";

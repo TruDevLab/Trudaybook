@@ -127,7 +127,7 @@ private struct CircleCallButton: View {
                 .background(Circle().fill(tint))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .help(label)
         .accessibilityLabel(Text(label))
     }

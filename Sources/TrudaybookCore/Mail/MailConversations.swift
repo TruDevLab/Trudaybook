@@ -8,6 +8,7 @@ public struct MailConversations: Sendable {
     /// хотя в списке исходной папки для него больше нет строки.
     public private(set) var detached: MailThread?
     private var targets: [String: TimelineItem] = [:]
+    private var threadByLetter: [String: Int] = [:]
 
     public init(matches: [TimelineItem], context: [TimelineItem], byPriority: Bool,
                 groupByPerson: Bool = false, ownAddresses: Set<String> = [], retaining id: String? = nil) {
@@ -29,9 +30,18 @@ public struct MailConversations: Sendable {
         }
         // Приоритет уже учтён в порядке совпадений, который сохраняет группировка.
         if !byPriority { threads.sort { $0.head.time > $1.head.time } }
+        for (index, thread) in threads.enumerated() {
+            for item in thread.items { threadByLetter[item.id] = index }
+        }
     }
 
     public func target(of thread: MailThread) -> TimelineItem? { targets[thread.key] }
+
+    /// Цепочка без совпадений доступна для чтения, но у неё нет строки списка.
+    public func thread(containing id: String) -> MailThread? {
+        if let index = threadByLetter[id] { return threads[index] }
+        return detached?.items.contains(where: { $0.id == id }) == true ? detached : nil
+    }
 
     static func unique(_ items: [TimelineItem]) -> [TimelineItem] {
         var seen = Set<String>()

@@ -56,6 +56,20 @@ struct ThreadGroupingTests {
         ThreadGrouping.group(items, time: \.time)
     }
 
+    @Test("При увеличении папки в пробе меняется только число соседних строк")
+    func sampleFolderKeepsSameConversation() throws {
+        let now = Date(timeIntervalSince1970: 1_790_158_500)
+        let reference = Demo.sampleFolder(rows: 1, now: now)
+        for size in [30, 300, 2365] {
+            let items = Demo.sampleFolder(rows: size, now: now)
+            let threads = ThreadGrouping.folderThreads(matches: items, context: [], sent: [], time: \.time)
+            #expect(threads.count == size)
+            let first = try #require(threads.first)
+            #expect(first.items == reference)
+            #expect(threads.dropFirst().allSatisfy { $0.count == 1 })
+        }
+    }
+
     @Test func referencesLinkRepliesToTheOriginal() {
         let first = letter("1", "Договор", messageID: "a@x", at: 100)
         let reply = letter("2", "Re: Договор", messageID: "b@x", references: ["a@x"], at: 200)
@@ -95,9 +109,34 @@ struct ThreadGroupingTests {
         #expect(group([newest, reply, first])[0].key == before)
     }
 
+    @Test func sentRepliesExtendOnlyMatchingFolderRows() throws {
+        let hit = letter("1", "Договор", messageID: "start@x", at: 100)
+        let answer = letter("2", "Новая версия", from: me, to: [anna], messageID: "sent@x", inReplyTo: "start@x", at: 200)
+        let copy = letter("3", "Копия", messageID: "<SENT@X>", at: 201)
+        let later = letter("4", "Итоги", inReplyTo: "sent@x", at: 300)
+        let other = letter("5", "Re: Договор", from: me, to: [ivan], at: 400)
+        let threads = ThreadGrouping.folderThreads(matches: [hit], context: [hit, later],
+                                                   sent: [answer, copy, other], time: \.time)
+        #expect(threads.count == 1)
+        #expect(threads.first?.items.map(\.id) == ["1", "4", "2"])
+    }
+
+    @Test func sentRepliesRespectMailboxAndKeepExpansion() {
+        let first = letter("1", "Договор", messageID: "b@x", at: 100)
+        let next = letter("2", "Re: Договор", inReplyTo: "b@x", at: 150)
+        let mine = letter("3", "Re: Договор", from: me, to: [anna], messageID: "a@x", at: 200)
+        let other = letter("4", "Re: Договор", inReplyTo: "b@x", account: "b", at: 250)
+        let rows = ThreadGrouping.folderThreads(matches: [next, first], context: [], sent: [mine, other], time: \.time)
+        let before = ThreadGrouping.folderThreads(matches: [next, first], context: [], sent: [], time: \.time)
+        #expect(rows.first?.items.map(\.id) == ["2", "3", "1"])
+        #expect(rows.first?.key == before.first?.key)
+    }
+
     @Test func subjectPrefixesAreStripped() {
         #expect(ThreadGrouping.baseSubject("RE: Fwd: Ответ: Отчёт ") == "отчет")
         #expect(ThreadGrouping.baseSubject("Re[2]: Отчёт") == "отчет")
+        #expect(ThreadGrouping.baseSubject("FW[3]: Fwd[4]: Письмо") == "письмо")
+        #expect(ThreadGrouping.baseSubject("Re[без номера]: Письмо") == "re[без номера]: письмо")
     }
 }
 
@@ -117,6 +156,9 @@ struct ConversationTests {
         let thread = try #require(index.threads.first)
         #expect(thread.items.map(\.id) == ["3", "1"])
         #expect(index.target(of: thread)?.id == "1")
+        #expect(index.thread(containing: answer.id) == thread)
+        #expect(index.thread(containing: copy.id) == nil)
+        #expect(index.thread(containing: another.id) == nil)
     }
 
     @Test func latestActivityAndPriority() {
@@ -125,6 +167,8 @@ struct ConversationTests {
         let response = letter("3", "Re: Отчёт", inReplyTo: "a@x", account: "b", at: 300)
         let recent = MailConversations(matches: [urgent, other], context: [response], byPriority: false)
         #expect(recent.threads.compactMap { recent.target(of: $0)?.id } == ["2", "1"])
+        #expect(recent.thread(containing: response.id) == recent.threads.first)
+        #expect(recent.thread(containing: urgent.id) == recent.threads.last)
         let priority = MailConversations(matches: [urgent, other], context: [response], byPriority: true)
         #expect(priority.threads.compactMap { priority.target(of: $0)?.id } == ["1", "2"])
     }

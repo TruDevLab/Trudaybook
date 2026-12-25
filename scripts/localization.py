@@ -139,8 +139,8 @@ EXCLUDE = {
     ('ReplyHistory.swift', '"^(от|from)\\\\s*:.{0,200}$"'),
 }
 # Примеры, промты и грамматика разбора содержат данные на разных языках.
-SKIP_FILES = {"DemoData.swift", "ModelPrompts.swift", "Assistant.swift", "AssistantSession.swift", "ChatCommand.swift",
-              "CaptureParser.swift"}
+SKIP_FILES = {"DemoData.swift", "ModelPrompts.swift", "Assistant.swift", "AssistantSession.swift", "AssistantContext.swift", "ChatCommand.swift",
+              "CaptureParser.swift", "MailReview.swift", "MailChecks.swift", "MailAdvice.swift", "DraftReview.swift"}
 total = 0
 for path in sorted(glob.glob(os.path.join(src_dir, "**/*.swift"), recursive=True)):
     name = os.path.basename(path)

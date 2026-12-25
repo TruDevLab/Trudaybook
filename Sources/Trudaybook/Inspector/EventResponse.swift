@@ -21,7 +21,7 @@ struct EventResponseBlock: View {
             TextField("Комментарий организатору — необязательно", text: $comment, axis: .vertical)
                 .lineLimit(1...4)
                 .textFieldStyle(GlassTextFieldStyle(multiline: true))
-            CollapsingFlow(expanded: true, spacing: Space.sm, lineSpacing: Space.sm) {
+            WrappingFlow(spacing: Space.sm, lineSpacing: Space.sm) {
                 ForEach(InvitationResponse.allCases) { response in
                     let chosen = Self.attendeeResponse(response) == current
                     let button = Button {

@@ -31,6 +31,7 @@ enum ComposeWindow {
         window.titleVisibility = .hidden
         window.titlebarSeparatorStyle = .none
         window.minSize = NSSize(width: 520, height: 480)
+        hosting.sizingOptions = []
         window.contentView = hosting
         window.isReleasedWhenClosed = false
         if fromCapture { window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary] }

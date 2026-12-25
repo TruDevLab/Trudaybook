@@ -15,6 +15,7 @@ public struct ConversationMoves: Sendable {
     public func item(_ id: String) -> TimelineItem? { letters[id] }
     public func identity(_ id: String) -> String { identities[id] ?? id }
     public func destination(_ id: String) -> MailFolder? { pending[id] ?? unconfirmedIDs[id] }
+    public var pendingIDs: Dictionary<String, MailFolder>.Keys { pending.keys }
     public func isPending(_ id: String) -> Bool { pending[id] != nil }
     public func needsSync(_ id: String) -> Bool { unconfirmedIDs[id] != nil }
 

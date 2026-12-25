@@ -163,7 +163,7 @@ struct AssistantChatView: View {
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(ToolbarPressStyle())
             // ⌘K, а не ⌘T: ⌘T — «Сегодня», и при открытом чате он молча
             // начинал новый разговор вместо перехода к сегодняшнему дню.
             .keyboardShortcut("k", modifiers: .command)
@@ -173,7 +173,7 @@ struct AssistantChatView: View {
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(ToolbarPressStyle())
             .labelHelp(String(localized: "Закрыть чат (⌥⌘A)"))
         }
         .padding(.horizontal, Space.lg)
@@ -242,18 +242,18 @@ struct AssistantChatView: View {
         let selected = session.selectedContext
         switch tile.run {
         case .ask(let prompt):
-            session.send(prompt, title: tile.title)
+            session.send(prompt, tile: tile)
         case .letter(let prompt):
             if let item = selected, item.kind == .mail {
                 session.attachLetter(item)
-                session.send(prompt, title: tile.title)
+                session.send(prompt, tile: tile)
             } else {
                 choose(.mail, for: tile)
             }
         case .event(let prompt):
             if let item = selected, item.kind == .event {
                 session.attachEvent(item)
-                session.send(prompt, title: tile.title)
+                session.send(prompt, tile: tile)
                 return
             }
             let dialogID = session.currentID
@@ -261,7 +261,7 @@ struct AssistantChatView: View {
                 if let next = await nextMeeting() {
                     guard session.currentID == dialogID else { return }
                     session.attachEvent(next)
-                    session.send(prompt, title: tile.title)
+                    session.send(prompt, tile: tile)
                 } else {
                     guard session.currentID == dialogID else { return }
                     choose(.cal, for: tile)
@@ -278,7 +278,8 @@ struct AssistantChatView: View {
         let now = model.now
         let items = await model.calendarItems(from: now.addingTimeInterval(-3600), to: now.addingTimeInterval(7 * 86_400))
         return items
-            .filter { $0.kind == .event && !$0.isAllDay && $0.event?.isCancelled != true && ($0.end ?? $0.time) > now }
+            .filter { $0.id != session.excludedID && $0.kind == .event && !$0.isAllDay
+                && $0.event?.isCancelled != true && $0.event?.myResponse != .declined && ($0.end ?? $0.time) > now }
             .min { $0.time < $1.time }
     }
 
@@ -551,7 +552,7 @@ struct AssistantChatView: View {
             switch tile.run {
             case .letter(let prompt), .event(let prompt):
                 question = ""
-                session.send(prompt, title: tile.title)
+                session.send(prompt, tile: tile)
             case .ask, .template:
                 break
             }
@@ -727,6 +728,27 @@ private struct ChatBubble: View {
                 if let failure = entry.failure {
                     InlineNotice(failure).font(.chat(size, -1))
                 }
+                ForEach(entry.sources) { item in
+                    Button { session.openSource(item) } label: {
+                        HStack(spacing: Space.sm) {
+                            Image(systemName: item.symbol).foregroundStyle(Palette.secondaryText)
+                            VStack(alignment: .leading, spacing: Space.xxs) {
+                                Text(item.title).font(.chat(size, -1, weight: .medium)).lineLimit(2)
+                                Text(AssistantSession.sourceDetail(item))
+                                    .font(.chat(size, -2)).foregroundStyle(Palette.secondaryText).lineLimit(2)
+                                if entry.showSnippets, let snippet = item.mail?.snippet, !snippet.isEmpty {
+                                    Text(snippet).font(.chat(size, -2)).lineLimit(3)
+                                }
+                            }
+                            Spacer(minLength: Space.xs)
+                            Image(systemName: "chevron.right").foregroundStyle(Palette.secondaryText)
+                        }
+                        .padding(Space.md)
+                        .background(Fill.subtle, in: RoundedRectangle(cornerRadius: Radius.md))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ToolbarPressStyle())
+                }
                 ForEach(entry.actions) { card in
                     if card.state != .dismissed {
                         ActionCardView(card: card, session: session)
@@ -755,7 +777,7 @@ private struct ActionCardView: View {
         VStack(alignment: .leading, spacing: Space.sm) {
             Label(title, systemImage: symbol).font(.chat(size, -1, weight: .semibold))
             ForEach(details, id: \.self) { line in
-                Text(line).font(.chat(size, -2)).foregroundStyle(Palette.secondaryText).lineLimit(4)
+                Text(line).font(.chat(size, -2)).foregroundStyle(Palette.secondaryText).textSelection(.enabled)
             }
             switch card.state {
             case .pending:
@@ -763,9 +785,15 @@ private struct ActionCardView: View {
                     Button(button) { session.perform(card) }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
+                    if case .reminder = card.action {
+                        Button("Изменить…") { session.perform(card, editReminder: true) }
+                            .controlSize(.small)
+                    }
                     Button("Не нужно") { session.dismiss(card) }
                         .controlSize(.small)
                 }
+            case .saving:
+                ProgressView().controlSize(.small)
             case .done(let note):
                 Label(note, systemImage: "checkmark.circle.fill").font(.chat(size, -2)).foregroundStyle(Palette.successText)
             case .dismissed:
@@ -811,7 +839,7 @@ private struct ActionCardView: View {
     private var details: [String] {
         switch card.action {
         case let .reminder(_, due):
-            return [due.map(when) ?? String(localized: "Без срока")]
+            return [due.map { card.hasTime ? when($0) : relativeDay($0) } ?? String(localized: "Без срока")]
         case let .event(_, start, end, attendees, location):
             var lines = [relativeDay(start) + ", " + Format.range(start, end)]
             if !attendees.isEmpty { lines.append(String(localized: "Участники: \(names(attendees))")) }
@@ -820,11 +848,11 @@ private struct ActionCardView: View {
         case let .mail(to, _, body):
             var lines: [String] = []
             if !to.isEmpty { lines.append(String(localized: "Кому: \(names(to))")) }
-            if !body.isEmpty { lines.append(String(body.prefix(240))) }
+            if !body.isEmpty { lines.append(body) }
             lines.append(String(localized: "Откроется в отдельном окне — отправите сами"))
             return lines
         case let .note(text, _):
-            return [String(text.prefix(400))]
+            return [text]
         }
     }
 

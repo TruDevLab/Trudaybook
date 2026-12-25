@@ -58,6 +58,7 @@ enum NoteWindow {
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .none
         window.minSize = NSSize(width: 620, height: 460)
+        hosting.sizingOptions = []
         window.contentView = hosting
         window.isReleasedWhenClosed = false
         window.center()

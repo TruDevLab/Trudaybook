@@ -55,7 +55,7 @@ enum VisualNoteScript {
         data.blocks.forEach((block, index) => {
             const wrapper = document.createElement('div'); wrapper.dataset.block = String(index);
             wrapper.innerHTML = block.html;
-            wrapper.querySelectorAll('.check').forEach(prepareCheck);
+            prepareLists(wrapper);
             editor.append(wrapper);
             originals.set(String(index), { html: wrapper.innerHTML, source: block.source });
         });
@@ -107,7 +107,11 @@ enum VisualNoteScript {
     }
     function list(node, indent = '') {
         let number = Number(node.getAttribute('start') || '1');
-        return Array.from(node.children).filter(item => item.tagName === 'LI').map(item => {
+        return Array.from(node.children).map(item => {
+            // После Tab WebKit помещает дочерний список рядом с LI, а
+            // при открытии Markdown он находится внутри LI. Сохраняем оба.
+            if (['OL','UL'].includes(item.tagName)) return list(item, indent+'    ');
+            if (item.tagName !== 'LI') return '';
             const marker = node.tagName === 'OL' ? (number++)+'. ' : '- ';
             const check = item.querySelector(':scope > .check, :scope > p > .check');
             let head = '', nested = [];
@@ -116,7 +120,7 @@ enum VisualNoteScript {
                 else head += inline(child);
             }
             return indent + marker + (check ? (check.textContent === '☑' ? '[x] ' : '[ ] ') : '') + clean(head) + (nested.length ? '\n'+nested.join('\n') : '');
-        }).join('\n');
+        }).filter(Boolean).join('\n');
     }
     function block(node) {
         if (node.nodeType === 3) return escapeText(node.data);
@@ -178,6 +182,21 @@ enum VisualNoteScript {
     function prepareCheck(check) {
         check.contentEditable='false'; check.setAttribute('role','checkbox'); check.setAttribute('aria-checked',String(check.textContent==='☑')); check.tabIndex=0;
     }
+    function prepareLists(root) {
+        // Foundation оборачивает текст пункта в P. Внутри P WebKit по
+        // Return создаёт ещё один абзац того же пункта вместо следующего LI.
+        for (const p of root.querySelectorAll('li > p')) {
+            if (p.nextElementSibling?.tagName === 'P') p.append(document.createElement('br'));
+            p.replaceWith(...p.childNodes);
+        }
+        // Явные номера у всех LI мешают перенумерации после вставки.
+        for (const ol of root.querySelectorAll('ol')) {
+            const first = ol.firstElementChild;
+            if (first?.hasAttribute('value')) ol.start = first.value;
+        }
+        root.querySelectorAll('li[value]').forEach(li => li.removeAttribute('value'));
+        root.querySelectorAll('.check').forEach(prepareCheck);
+    }
     function setCheck(check, value) { check.textContent=value; check.setAttribute('aria-checked',String(value==='☑')); }
     function toggleCheck(check) {
         const before=check.textContent, after=before==='☑'?'☐':'☑';
@@ -186,6 +205,75 @@ enum VisualNoteScript {
     function exec(name, value = null) { document.execCommand(name,false,value); }
     function insertHTML(value) { exec('insertHTML',value); }
     function escapeHTML(value) { const node = document.createElement('span'); node.textContent = value; return node.innerHTML; }
+    function itemAtCaret() { return element(getSelection().anchorNode)?.closest('li'); }
+    function addCheck(li, done = false) {
+        if (!li || li.querySelector(':scope > .check')) return;
+        const check = document.createElement('span');
+        check.className='check'; check.textContent=done?'☑':'☐'; prepareCheck(check);
+        li.prepend(check,document.createTextNode('\u00a0'));
+        if (getSelection().anchorNode === li) getSelection().collapse(li, 2);
+    }
+    function listCommand(name) {
+        // В новой заметке первая строка — заголовок. Вложенный в него
+        // список иначе записался бы как один заголовок без маркеров.
+        if (element(getSelection().anchorNode)?.closest('h1,h2,h3,h4,h5,h6')) exec('formatBlock','div');
+        exec(name);
+    }
+    function typedList(event) {
+        const selection = getSelection(), text = selection.anchorNode;
+        if (text?.nodeType !== Node.TEXT_NODE || selection.anchorOffset !== text.length) return;
+        const space = event.key === ' ';
+        if (space && text.length > 10) return;
+        // Начертание может перейти с предыдущей строки на сам маркер.
+        let parent = text.parentElement;
+        if (parent.closest('pre,code,table,a')) return;
+        while (space && parent.matches('b,i,strong,em,s,del,strike,span') && parent.childNodes.length === 1) {
+            parent = parent.parentElement;
+        }
+        if (parent.childNodes.length !== 1) return;
+        const value = text.data.replaceAll('\u00a0',' ');
+        if (parent.tagName === 'LI' && space && /^\[[ xX]\]$/.test(value)) {
+            event.preventDefault();
+            selection.setBaseAndExtent(text, 0, text, text.length);
+            exec('delete'); addCheck(itemAtCaret(), value[1] !== ' '); changed();
+            return;
+        }
+        if (parent.closest('li') || !/^(P|DIV|MAIN|H[1-6])$/.test(parent.tagName)) return;
+        // Пробел после маркера сразу начинает список. Return распознаёт
+        // и целую строку из буфера, где пробел отдельной клавишей не вводили.
+        const match = space ? /^([-+*]|[0-9]{1,9}[.)])$/.exec(value)
+                            : /^([-+*]|[0-9]{1,9}[.)])[ \t]+(?:\[([ xX])\][ \t]+)?(.+)$/.exec(value);
+        if (!match) return;
+        if (/^H/.test(parent.tagName)) {
+            if (!space && parent.parentElement !== editor) return;
+            exec('formatBlock','div');
+        }
+        const node = selection.anchorNode;
+        if (node?.nodeType !== Node.TEXT_NODE) return;
+        selection.setBaseAndExtent(node, 0, node, node.length);
+        const first = parseInt(match[1], 10);
+        const body = space ? '<br>' : escapeHTML(match[3]);
+        insertHTML(Number.isNaN(first) ? '<ul><li>'+body+'</li></ul>' : '<ol start="'+first+'"><li>'+body+'</li></ol>');
+        if (space) event.preventDefault();
+        if (match[2]) {
+            const li = itemAtCaret(); addCheck(li, match[2] !== ' ');
+            if (li) select(li, true);
+            changed();
+        }
+    }
+    function continueTask(event) {
+        const li = itemAtCaret(), check = li?.querySelector(':scope > .check');
+        if (!check) return;
+        if (li.textContent.trim() === check.textContent && !li.querySelector('ul,ol,[data-image]')) {
+            // Без галочки WebKit сам выйдет из списка либо на уровень выше.
+            getSelection().selectAllChildren(li); exec('delete');
+            return;
+        }
+        event.preventDefault();
+        exec('insertParagraph');
+        const next = itemAtCaret();
+        if (next && next !== li) { addCheck(next); changed(); }
+    }
     function cellAtCaret() { return element(getSelection().anchorNode)?.closest('td,th'); }
     function selectCell(cell) { if (cell) { select(cell); cell.scrollIntoView({block:'nearest'}); } }
     function replaceNode(node, replacement) {
@@ -230,16 +318,12 @@ enum VisualNoteScript {
                 else exec(name);
                 break;
             }
-            case 'bold': case 'italic': case 'strikeThrough': case 'insertUnorderedList': case 'insertOrderedList': exec(name); break;
+            case 'bold': case 'italic': case 'strikeThrough': exec(name); break;
+            case 'insertUnorderedList': case 'insertOrderedList': listCommand(name); break;
             case 'heading': exec('formatBlock',value); break;
             case 'check': {
-                exec('insertUnorderedList');
-                const li = element(getSelection().anchorNode)?.closest('li');
-                if (li && !li.querySelector('.check')) {
-                    const check = document.createElement('span'); check.className='check'; check.textContent='☐'; prepareCheck(check);
-                    const container = li.firstElementChild?.tagName === 'P' ? li.firstElementChild : li;
-                    container.prepend(check,document.createTextNode(' '));
-                }
+                if (!itemAtCaret()) listCommand('insertUnorderedList');
+                addCheck(itemAtCaret());
                 break;
             }
             case 'code': insertHTML('<code>'+escapeHTML(getSelection().toString() || value)+'</code>'); break;
@@ -260,13 +344,14 @@ enum VisualNoteScript {
                 const inCell=!!cellAtCaret(); insertHTML(value);
                 exec(inCell?'insertLineBreak':'insertParagraph'); break;
             }
-            case 'prepend': select(editor); insertHTML(value+'<p><br></p>'); break;
+            case 'prepend': select(editor); insertHTML(value+'<p><br></p>'); prepareLists(editor); break;
             case 'pasteText': if (value) exec('insertText',value); break;
             case 'tableRow': case 'tableColumn': case 'deleteTableRow': case 'deleteTableColumn': editTable(name); break;
         }
         changed();
     }
     editor.addEventListener('keydown', event => {
+        if (editor.contentEditable !== 'true' || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
         if ((event.key===' ' || event.key==='Enter') && event.target.classList.contains('check')) { event.preventDefault(); toggleCheck(event.target); return; }
         if (event.key === 'Tab') {
             const cell = cellAtCaret();
@@ -275,9 +360,16 @@ enum VisualNoteScript {
                 const next = cells[cells.indexOf(cell)+(event.shiftKey?-1:1)];
                 if (next) { event.preventDefault(); selectCell(next); }
                 else if (!event.shiftKey) { event.preventDefault(); command('tableRow',''); }
-            } else if (element(getSelection().anchorNode)?.closest('li')) { event.preventDefault(); exec(event.shiftKey?'outdent':'indent'); changed(); }
+            } else if (itemAtCaret()) {
+                event.preventDefault();
+                if (event.shiftKey || itemAtCaret().previousElementSibling) { exec(event.shiftKey?'outdent':'indent'); changed(); }
+            }
         }
-        if (event.key === 'Enter' && cellAtCaret()) { event.preventDefault(); exec('insertLineBreak'); changed(); }
+        if (event.key === 'Enter' && cellAtCaret()) { event.preventDefault(); exec('insertLineBreak'); changed(); return; }
+        if (!event.shiftKey && getSelection().isCollapsed && (event.key === ' ' || event.key === 'Enter')) {
+            typedList(event);
+            if (event.key === 'Enter') continueTask(event);
+        }
     });
     editor.addEventListener('click', event => {
         const check = event.target.closest('.check');

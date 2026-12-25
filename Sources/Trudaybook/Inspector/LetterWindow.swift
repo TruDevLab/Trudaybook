@@ -16,11 +16,15 @@ final class LetterDocument: ObservableObject {
     @Published private(set) var isSending = false
     @Published var problem: String?
     private var replyTo: String?
+    // У письма из файла может не быть Message-ID и записи в ящике.
+    // Его ответы всё равно можно сверить по сохранённой цитате.
+    private(set) var reviewingReply = false
     var canCompose: Bool { draft == nil && !isSending && (body != nil || failed) }
 
     func beginReply(model: AppModel, all: Bool) {
         guard canCompose else { return }
         replyTo = fileURL == nil ? item.id : nil
+        reviewingReply = true
         draft = model.windowReply(to: item, body: body, all: all)
         problem = nil
     }
@@ -28,6 +32,7 @@ final class LetterDocument: ObservableObject {
     func beginForward(model: AppModel) {
         guard canCompose else { return }
         replyTo = nil
+        reviewingReply = false
         draft = model.windowForward(item, body: body)
         problem = nil
     }
@@ -144,6 +149,7 @@ enum LetterWindow {
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .none
         window.minSize = NSSize(width: 560, height: 420)
+        hosting.sizingOptions = []
         window.contentView = hosting
         window.isReleasedWhenClosed = false
         if let url = document.fileURL { window.representedURL = url }
@@ -199,7 +205,8 @@ struct LetterWindowView: View {
                 Color.clear.frame(height: 8)
                 if let problem = document.problem { InlineNotice(problem).padding(.horizontal, Space.xxl) }
                 ComposerView(item: item, draft: $document.draft, isSending: document.isSending,
-                             onSend: { document.send(model: model) }, onCancel: { document.draft = nil })
+                             onSend: { document.send(model: model) }, onCancel: { document.draft = nil },
+                             reviewReplyID: document.reviewingReply ? item.id : nil)
                     .background(Panel())
             } else {
             header

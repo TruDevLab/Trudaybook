@@ -380,7 +380,7 @@ struct SavedFiltersView: View {
                 ScrollView {
                     LazyVStack(spacing: Space.xxs) {
                         ForEach(model.rows(of: model.dashboardThreads)) { entry in
-                            ItemRow(item: entry.item, thread: entry.isMember ? nil : entry.thread, isMember: entry.isMember)
+                            ItemRow(item: entry.item, thread: entry.thread, isMember: entry.isMember, expanded: entry.expanded)
                                 .id(entry.item.id)
                         }
                     }

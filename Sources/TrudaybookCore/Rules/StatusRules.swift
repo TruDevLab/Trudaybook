@@ -92,8 +92,7 @@ public enum ItemAction: String, CaseIterable, Sendable, Identifiable {
         }
     }
 
-    /// Клавиша без модификаторов, когда фокус на таймлайне; в меню — с ⌘.
-    /// Заглавная — значит, с Shift: «Ответить всем» — ⇧R.
+    /// Клавиша меню с ⌘. Заглавная добавляет ⇧ у «Ответить всем».
     public var key: Character {
         switch self {
         case .archive: return "e"
@@ -103,6 +102,8 @@ public enum ItemAction: String, CaseIterable, Sendable, Identifiable {
         case .decline: return "d"
         }
     }
+
+    public var shortcut: String { KeyCombo(String(key)).display }
 
     /// Есть ли смысл в действии для такого элемента — в карточке лишние
     /// кнопки не показываются, а в верхней панели они просто неактивны.

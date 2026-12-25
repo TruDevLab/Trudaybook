@@ -71,12 +71,25 @@ struct OllamaClient: Sendable {
     /// Ответ модели потоком. `onText` получает весь текст на этот миг —
     /// чату, чтобы показывать ответ по мере написания.
     func chat(model: String, messages: [Ollama.Message], temperature: Double? = nil,
+              format: [String: Any]? = nil,
               onText: (@MainActor @Sendable (String) -> Void)? = nil) async throws -> String {
+        try Task.checkCancellation()
         var request = URLRequest(url: url("api/chat"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: Ollama.chatBody(model: model, messages: messages, temperature: temperature))
+        request.httpBody = try JSONSerialization.data(withJSONObject: Ollama.chatBody(
+            model: model, messages: messages, temperature: temperature, format: format))
         let (bytes, response) = try await stream(request)
+        // Старые серверы принимают только строку в format. Правила разбора
+        // ответа на стороне приложения остаются теми же и без схемы.
+        if format != nil, (response as? HTTPURLResponse)?.statusCode == 400 {
+            var notice = Data()
+            for try await byte in bytes.prefix(2048) { notice.append(byte) }
+            let message = String(decoding: notice, as: UTF8.self).lowercased()
+            if message.contains("format") || message.contains("schema") {
+                return try await chat(model: model, messages: messages, temperature: temperature, onText: onText)
+            }
+        }
         try check(response, nil)
         var text = ""
         for try await line in bytes.lines {
@@ -90,9 +103,10 @@ struct OllamaClient: Sendable {
                     await onText(snapshot)
                 }
             }
-            if chunk.done { break }
+            if chunk.done { return text }
         }
-        return text
+        // Оборванный поток нельзя принять за готовый черновик или повестку.
+        throw URLError(.networkConnectionLost)
     }
 
     /// Скачать модель. Доля — по всем слоям (`Ollama.PullProgress`).

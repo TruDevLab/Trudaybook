@@ -45,6 +45,8 @@ final class EventEditorState: ObservableObject {
         original = request.draft
         kind = request.kind
         listID = request.reminderListID
+        hasDue = request.reminderHasDue
+        dueHasTime = request.reminderHasTime
         captureConsent = request.capture
     }
 }
@@ -195,8 +197,10 @@ struct EventEditorSheet: View {
                             withAnimation(Motion.quick) { state.showLinkPicker.toggle() }
                         } label: {
                             Image(systemName: "link.badge.plus")
+                                .frame(width: ControlMetrics.fieldHeight, height: ControlMetrics.fieldHeight)
+                                .contentShape(Circle())
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(ToolbarPressStyle())
                         .labelHelp(String(localized: "Ссылка на созвон: свои, из прошлых встреч или новая"))
                         .disabled(state.creatingTelemost)
                     }
@@ -205,7 +209,7 @@ struct EventEditorSheet: View {
                                           telemost: model.telemost) {
                             withAnimation(Motion.quick) { state.showLinkPicker = false }
                         }
-                        .transition(.opacity)
+                        .transition(Motion.disclosure(anchor: .topTrailing))
                     }
                 }
                 // Встали в пустое «Место» (или без ссылки) — сразу предложить
@@ -709,7 +713,7 @@ struct PersonChips: View {
     @Binding var people: [Person]
 
     var body: some View {
-        CollapsingFlow(expanded: true) {
+        WrappingFlow() {
             ForEach(Array(people.enumerated()), id: \.offset) { index, person in
                 HStack(spacing: Space.xs) {
                     Text(person.name ?? person.address ?? "")
@@ -726,7 +730,6 @@ struct PersonChips: View {
                 .padding(.vertical, Space.xxs)
                 .background(Capsule().fill(Fill.accentSoft))
                 .help(person.address ?? "")
-                .layoutValue(key: FlowRole.self, value: .item)
             }
         }
     }
@@ -747,7 +750,11 @@ struct PeopleField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.sm) {
             if !people.isEmpty {
-                PersonChips(people: $people)
+                ViewThatFits(in: .vertical) {
+                    PersonChips(people: $people).fixedSize(horizontal: false, vertical: true)
+                    ScrollView { PersonChips(people: $people).frame(maxWidth: .infinity, alignment: .leading) }
+                }
+                .frame(maxHeight: ControlMetrics.fieldHeight * 3, alignment: .leading)
             }
             AttendeeSearch(placeholder: placeholder, text: $text, exclude: people, preferredSuggestions: preferredSuggestions,
                            inputFocus: inputFocus, fieldLabel: fieldLabel, calendarID: calendarID) { person in

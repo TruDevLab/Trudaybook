@@ -122,6 +122,7 @@ struct SectionSidebar: View {
             AssistantCircle()
             SettingsCircle()
         }
+        .controlGlassGroup()
         // Сверху — кнопки окна: панель начинается под ними.
         .padding(.top, MainView.barHeight + MainView.gap * 2)
         .padding(.bottom, MainView.gap)
@@ -161,7 +162,7 @@ private struct SectionButton: View {
                 }
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .keyboardFocusRing()
         .sliderItem(section)
         // Счётчик — внутри кнопки: на краю капсулы он обрезался бы её стеклом.
@@ -261,11 +262,11 @@ struct ProfileButton: View {
     var body: some View {
         Button(action: showMenu) {
             avatar.frame(width: Self.size, height: Self.size)
-                .modifier(GlassCircle())
+                .controlGlass(in: Circle())
                 .overlay(Circle().strokeBorder(hovered ? Color.accentColor : .clear, lineWidth: 2))
                 .contentShape(Circle())
         }
-            .buttonStyle(.plain)
+            .buttonStyle(ToolbarPressStyle())
             .keyboardFocusRing()
             .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
             .accessibilityLabel(Text("Профиль"))
@@ -334,13 +335,6 @@ struct ProfileButton: View {
             location = NSPoint(x: window.frame.minX + SectionSidebar.column, y: window.frame.maxY - MainView.barHeight - SectionSidebar.button)
         } else { location = NSEvent.mouseLocation }
         menu.popUp(positioning: nil, at: location, in: nil)
-    }
-}
-
-/// Стеклянный круг — под ним фон окна, не панель.
-private struct GlassCircle: ViewModifier {
-    func body(content: Content) -> some View {
-        content.background(Circle().fill(Fill.faint))
     }
 }
 
@@ -674,7 +668,7 @@ private struct NowTile<Label: View>: View {
                 .background(Circle().fill(tint.map { $0.opacity(Alpha.tint) } ?? (hovered ? Fill.hover : .clear)))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .keyboardFocusRing()
         .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
         .labelHelp(help)
@@ -693,14 +687,14 @@ private struct DayCalendarCircle: View {
                 .font(.title3)
                 .foregroundStyle(model.dayCalendarOpen || hovered ? Color.accentColor : .primary)
                 .frame(width: SectionSidebar.button, height: SectionSidebar.button)
-                .modifier(GlassCircle())
+                .controlGlass(in: Circle())
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .keyboardFocusRing()
         .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
-        .labelHelp(model.dayCalendarOpen ? String(localized: "Закрыть календарь дня")
-                                         : String(localized: "Календарь дня"))
+        .labelHelp((model.dayCalendarOpen ? String(localized: "Закрыть календарь дня")
+                                          : String(localized: "Календарь дня")) + " (⌥⌘L)")
     }
 }
 
@@ -716,10 +710,10 @@ private struct AssistantCircle: View {
                 .font(.title3)
                 .foregroundStyle(model.assistantOpen || hovered ? Color.accentColor : .primary)
                 .frame(width: SectionSidebar.button, height: SectionSidebar.button)
-                .modifier(GlassCircle())
+                .controlGlass(in: Circle())
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .keyboardFocusRing()
         .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
         .labelHelp(model.assistantOpen ? String(localized: "Закрыть чат с ассистентом (⌥⌘A)")
@@ -739,10 +733,10 @@ private struct SettingsCircle: View {
                 .font(.title3)
                 .foregroundStyle(hovered ? Color.accentColor : .primary)
                 .frame(width: SectionSidebar.button, height: SectionSidebar.button)
-                .modifier(GlassCircle())
+                .controlGlass(in: Circle())
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .keyboardFocusRing()
         .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
         .labelHelp(String(localized: "Настройки (⌘,)"))
@@ -797,6 +791,7 @@ struct SectionPage<Content: View, Trailing: View>: View {
                 trailing
                 CreateButton().tourSpot(.create)
             }
+            .controlGlassGroup()
             .padding(.horizontal, Space.sm)
             .padding(.leading, MainView.barLeading)
             .frame(height: MainView.barHeight)
@@ -898,6 +893,7 @@ struct SectionCapsule: View {
     private func bar(compact: Bool) -> some View {
         GlassSlider(axis: .horizontal,
                     selection: items.first { $0.segment && $0.selected }?.id,
+                    onGlass: true,
                     select: { id in items.first { $0.id == id }?.action() }) {
             HStack(spacing: Space.xxs) {
                 ForEach(items) { CapsuleButton(item: $0, compact: compact) }
@@ -931,7 +927,7 @@ private struct CapsuleButton: View {
             .background(Capsule().fill(own ? Fill.accentSoft : hovered && !item.selected ? Fill.hover : .clear))
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .sliderItem(item.segment ? AnyHashable(item.id) : nil)
         .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
         .labelHelp(item.help ?? item.title)
@@ -946,18 +942,31 @@ private struct CapsuleButton: View {
 struct PlusButton: View {
     let help: String
     var draggable = false
+    var pulse = 0
     /// Несут обратно — красный крестик: «отпустите, и ничего не будет».
     var returning = false
     let action: () -> Void
     @ViewState private var hovered = false
+    @Environment(\.controlActiveState) private var active
 
     private var circle: some View {
-        Image(systemName: returning ? "xmark" : "plus")
+        let tint = returning ? Palette.danger : Color.accentColor
+        return Image(systemName: returning ? "xmark" : "plus")
             .font(.title3.weight(.semibold))
             .foregroundStyle(.white)
             .frame(width: SectionCapsule.button, height: SectionCapsule.button)
-            .background(Circle().fill(returning ? Palette.danger : Color.accentColor))
+            // В фоновом окне macOS обесцвечивает стекло. Белый плюс терялся на сером.
+            .background(Circle().fill(active == .key ? Color.clear : tint.opacity(Alpha.edge)))
+            .controlGlass(in: Circle(), tint: tint)
+            .controlGlassGroup()
             .brightness(hovered ? 0.08 : 0)
+            // Жест нажатия конкурировал бы с перетаскиванием на календарь.
+            .keyframeAnimator(initialValue: CGFloat(1), trigger: pulse) { content, scale in
+                content.scaleEffect(scale)
+            } keyframes: { _ in
+                CubicKeyframe(Motion.pressedScale, duration: Motion.pressDuration)
+                SpringKeyframe(1, spring: Motion.buttonSpring)
+            }
             .contentShape(Circle())
             .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
     }
@@ -972,8 +981,8 @@ struct PlusButton: View {
                                 : String(localized: "\(help). Или перетащите на день или час — встреча начнётся там, где отпустите"))
         } else {
             Button(action: action) { circle }
-                .buttonStyle(.plain)
-                        .labelHelp(help)
+                .buttonStyle(ToolbarPressStyle())
+                .labelHelp(help)
         }
     }
 }

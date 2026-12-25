@@ -70,18 +70,27 @@ final class KeyboardInteraction: ObservableObject {
 struct KeyboardFocusRing: ViewModifier {
     @FocusState private var focused: Bool
     @ObservedObject private var interaction = KeyboardInteraction.shared
-    @Environment(\.controlActiveState) private var active
     func body(content: Content) -> some View {
         content
             .focused($focused)
             .focusEffectDisabled()
             .overlay {
-                if focused && active == .key && interaction.showsFocus {
-                    RoundedRectangle(cornerRadius: Radius.sm)
-                        .strokeBorder(Palette.controlBorder, style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
-                        .allowsHitTesting(false)
+                // Смены активного окна касаются лишь текущей рамки.
+                if focused && interaction.showsFocus {
+                    ActiveRing()
                 }
             }
+    }
+
+    private struct ActiveRing: View {
+        @Environment(\.controlActiveState) private var active
+        var body: some View {
+            if active == .key {
+                RoundedRectangle(cornerRadius: Radius.sm)
+                    .strokeBorder(Palette.controlBorder, style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 

@@ -218,6 +218,34 @@ extension Palette {
 /// Движение. Наведение — `HoverMotion.animation` (пружина без отскока).
 /// С «Уменьшить движение» — короткое растворение вместо выезда.
 enum Motion {
+    /// При наведении сначала даём пройти мимо кнопки. Меню открывается,
+    /// когда кнопка начинает возвращаться к исходному размеру.
+    static let createDwell: Duration = .milliseconds(320)
+    static let pressDuration = 0.13
+    static var pressedScale: CGFloat { SystemLook.reduceMotion ? 1 : 0.9 }
+    static var press: Animation { .easeOut(duration: pressDuration) }
+    static let buttonSpring = Spring(duration: 0.30, bounce: 0.22)
+    static var release: Animation { SystemLook.reduceMotion ? quick : .spring(buttonSpring) }
+    static var menuOpen: Animation {
+        SystemLook.reduceMotion ? quick : .spring(response: 0.26, dampingFraction: 0.57)
+    }
+
+    static func menuTransition(anchor: UnitPoint) -> AnyTransition {
+        guard !SystemLook.reduceMotion else { return .opacity }
+        return .asymmetric(
+            insertion: .scale(scale: 0.22, anchor: anchor).combined(with: .opacity),
+            removal: .scale(scale: 0.8, anchor: anchor).combined(with: .opacity))
+    }
+
+    /// Широкая строка внутри редактора раскрывается с меньшей амплитудой,
+    /// чтобы буквы не пролетали через всё окно.
+    static func disclosure(anchor: UnitPoint) -> AnyTransition {
+        guard !SystemLook.reduceMotion else { return .opacity }
+        return .asymmetric(
+            insertion: .scale(scale: 0.9, anchor: anchor).combined(with: .opacity).animation(menuOpen),
+            removal: .opacity.animation(quick))
+    }
+
     static var panelTransition: AnyTransition {
         SystemLook.reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity)
     }

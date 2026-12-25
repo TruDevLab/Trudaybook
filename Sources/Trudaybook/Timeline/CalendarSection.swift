@@ -80,10 +80,10 @@ struct CalendarSectionView: View {
             }
         }
         return SectionCapsule(
-            leading: [item(.year, String(localized: "Год"), "square.grid.3x3", String(localized: "Весь год")),
-                      item(.month, String(localized: "Месяц"), "calendar", String(localized: "Месяц со встречами"))],
-            trailing: [item(.week, String(localized: "Неделя"), "rectangle.split.3x1", String(localized: "Неделя по часам")),
-                       item(.day, String(localized: "День"), "calendar.day.timeline.leading", String(localized: "День по часам"))]
+            leading: [item(.year, String(localized: "Год"), "square.grid.3x3", String(localized: "Весь год") + " (⌥⌘4)"),
+                      item(.month, String(localized: "Месяц"), "calendar", String(localized: "Месяц со встречами") + " (⌥⌘3)")],
+            trailing: [item(.week, String(localized: "Неделя"), "rectangle.split.3x1", String(localized: "Неделя по часам") + " (⌥⌘2)"),
+                       item(.day, String(localized: "День"), "calendar.day.timeline.leading", String(localized: "День по часам") + " (⌥⌘1)")]
         )
     }
 
@@ -107,8 +107,8 @@ private struct CalendarNavigator: View {
 
     private var step: (back: String, forward: String) {
         switch model.calendarSpan {
-        case .year: (String(localized: "Предыдущий год"), String(localized: "Следующий год"))
-        case .month: (String(localized: "Предыдущий месяц"), String(localized: "Следующий месяц"))
+        case .year: (String(localized: "Предыдущий год") + " (⌘[)", String(localized: "Следующий год") + " (⌘])")
+        case .month: (String(localized: "Предыдущий месяц") + " (⌘[)", String(localized: "Следующий месяц") + " (⌘])")
         case .week: (String(localized: "Предыдущая неделя (⌘[)"), String(localized: "Следующая неделя (⌘])"))
         case .day: (String(localized: "Предыдущий день (⌘[)"), String(localized: "Следующий день (⌘])"))
         }

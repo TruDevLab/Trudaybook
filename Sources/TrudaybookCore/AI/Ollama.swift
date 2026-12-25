@@ -17,8 +17,7 @@ public enum Ollama {
 
     /// Облачная модель под местным адресом: `gpt-oss:120b-cloud`, `…:cloud`.
     public static func isCloudModel(_ name: String) -> Bool {
-        let lower = name.lowercased()
-        return lower.hasSuffix("-cloud") || lower.hasSuffix(":cloud") || lower.contains(":cloud-")
+        name.lowercased().split(whereSeparator: { ":/-_.".contains($0) }).contains("cloud")
     }
 
     /// Сколько контекста просить под промт такой длины.
@@ -58,7 +57,7 @@ public enum Ollama {
     /// `temperature` — для пересказа и меток почти ноль: с обычной (0,8)
     /// маленькая модель досочиняла задачи и сроки, которых в письме нет.
     public static func chatBody(model: String, messages: [Message], keepAlive: String = "30m",
-                                temperature: Double? = nil) -> [String: Any] {
+                                temperature: Double? = nil, format: [String: Any]? = nil) -> [String: Any] {
         let characters = messages.map(\.content.count).reduce(0, +)
         var body: [String: Any] = [
             "model": model,
@@ -71,6 +70,7 @@ public enum Ollama {
             "keep_alive": keepAlive,
             "options": ["num_predict": answerTokens, "num_ctx": contextWindow(forCharacters: characters)],
         ]
+        if let format { body["format"] = format }
         if skipsThinking(model) { body["think"] = false }
         if let temperature, var options = body["options"] as? [String: Any] {
             options["temperature"] = temperature
@@ -100,14 +100,26 @@ public enum Ollama {
     public struct InstalledModel: Equatable, Sendable, Identifiable {
         public var name: String
         public var bytes: Int64
+        public var capabilities: Set<String>
+        public var remote: Bool
         public var id: String { name }
 
-        public init(name: String, bytes: Int64) {
+        public init(name: String, bytes: Int64, capabilities: Set<String> = [], remote: Bool = false) {
             self.name = name
             self.bytes = bytes
+            self.capabilities = capabilities
+            self.remote = remote
         }
 
-        public var isCloud: Bool { Ollama.isCloudModel(name) }
+        public var isCloud: Bool { remote || Ollama.isCloudModel(name) }
+
+        /// В /api/tags попадают и модели для векторного поиска. У старых
+        /// версий Ollama нет capabilities, тогда оставляем выбор по имени.
+        public var canChatLocally: Bool {
+            guard !isCloud else { return false }
+            if !capabilities.isEmpty { return capabilities.contains("completion") }
+            return !name.lowercased().contains("embed")
+        }
     }
 
     /// Что умеет модель — из ответа `/api/show`: `vision` — видит картинки,
@@ -125,7 +137,10 @@ public enum Ollama {
               let models = object["models"] as? [[String: Any]] else { return [] }
         return models.compactMap { entry in
             guard let name = (entry["name"] as? String) ?? (entry["model"] as? String), !name.isEmpty else { return nil }
-            return InstalledModel(name: name, bytes: (entry["size"] as? NSNumber)?.int64Value ?? 0)
+            let capabilities = Set((entry["capabilities"] as? [String] ?? []).map { $0.lowercased() })
+            let remote = ["remote_host", "remote_model"].contains { !(entry[$0] as? String ?? "").isEmpty }
+            return InstalledModel(name: name, bytes: (entry["size"] as? NSNumber)?.int64Value ?? 0,
+                                  capabilities: capabilities, remote: remote)
         }
     }
 
@@ -239,7 +254,7 @@ public enum Ollama {
     /// минутами); иначе любой скачанной местной.
     /// `nil` — отвечать нечем: модели нет или есть только облачные.
     public static func choose(selected: String?, installed: [InstalledModel], recommended: Offer? = nil) -> String? {
-        let local = installed.filter { !$0.isCloud }
+        let local = installed.filter(\.canChatLocally)
         for name in [selected, recommended?.tag].compactMap({ $0 }) where !isCloudModel(name) {
             if let match = local.first(where: { same($0.name, name) }) { return match.name }
         }

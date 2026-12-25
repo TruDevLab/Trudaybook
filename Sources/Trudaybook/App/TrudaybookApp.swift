@@ -81,7 +81,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.minSize = NSSize(width: 720, height: 640)
         // Нажатие в неактивном окне — сразу и нажатие: письмо или встречу из
         // фонового окна иначе удавалось выбрать или утащить только со второго раза.
-        window.contentView = NSHostingView(rootView: MainView().environmentObject(model).allowsWindowActivationEvents(true).glassControls())
+        let hosting = NSHostingView(rootView: MainView().environmentObject(model).allowsWindowActivationEvents(true).glassControls())
+        // Размером управляет окно. Иначе при каждой смене содержимого AppKit
+        // дополнительно запрашивает у всего дерева минимальный и идеальный размеры.
+        hosting.sizingOptions = []
+        window.contentView = hosting
         window.center()
         window.setFrameAutosaveName("TrudaybookMain")
         if let size = model.options.windowSize { window.setContentSize(size) }
@@ -118,13 +122,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UndoMenuTarget.shared.history = { [weak self, weak model] window in
             window === self?.window ? model?.undo : nil
         }
-        // ⌘F в главном окне вне текста — в поиск по почте.
+        // ⌘F вне документа — в поиск по видимому списку.
         FindMenuTarget.shared.focusSearch = { [weak self, weak model] window in
+            if window === ShortcutsWindow.current {
+                NotificationCenter.default.post(name: ShortcutsWindow.focusSearch, object: window)
+                return true
+            }
             if window === SettingsWindow.current {
                 NotificationCenter.default.post(name: SettingsWindow.focusSearch, object: window)
                 return true
             }
             guard window === self?.window, let model else { return false }
+            if model.section == .notes {
+                model.assistantOpen = false
+                model.dayCalendarOpen = false
+                model.notesSectionState.searchFocusRequest += 1
+                return true
+            }
             model.focusSearch()
             return true
         }
@@ -148,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let palette = QuickPanel.current, incoming.window === palette {
                     return palette.handle(incoming)
                 }
+                if NoteFormatting.handle(incoming) { return true }
                 // В окне обучения — его тестовые данные.
                 if let tour = TourWindow.active, incoming.window === tour.window {
                     return KeyNavigation.handle(incoming, window: tour.window, model: tour.model)
@@ -182,7 +197,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             DebugLog.write("данные: на дне \(model.dayItems.count), не разобрано \(model.unresolved.count)")
             if model.options.labelMail { model.labelUnresolved(manual: true) }
-            if model.options.dragProbe != nil || model.options.clickProbe != nil || model.options.keyProbe != nil, model.options.snapshotPath == nil { model.applyDebugSelection() }
+            if model.options.dragProbe != nil || model.options.clickProbe != nil || model.options.keyProbe != nil,
+               model.options.snapshotPath == nil, !model.options.resizeProbe, !model.options.interactionProbe {
+                model.applyDebugSelection()
+            }
             if model.options.assistant { model.assistantOpen = true }
             if model.options.phone { model.phoneOpen = true }
             if model.options.dayCalendar { model.dayCalendarOpen = true }
@@ -190,6 +208,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if model.options.incomingCall { model.phone.simulateIncoming() }
             if model.options.missed > 0 { model.phone.simulateMissed(model.options.missed) }
             if let question = model.options.ask { model.assistant.send(question) }
+            if model.options.demo, model.options.interactionProbe {
+                model.applyDebugSelection()
+                await ResizeProbe.interactions(window, model: model)
+                NSApp.terminate(nil)
+                return
+            }
             if model.options.demo, model.options.resizeProbe {
                 model.applyDebugSelection()
                 await ResizeProbe.run(window)
@@ -226,15 +250,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let keySteps = model.options.keyProbe?.split(separator: ",").count ?? 0
                 let snapshotDelay = keySteps > 0 ? max(2.5, 2.6 + Double(keySteps - 1) * 0.6) : 2.5
                 try? await Task.sleep(for: .seconds(snapshotDelay))
-                // Пересказ и разметка — ждём ответа Trunook, а не снимаем «читает…».
-                if model.options.summary || model.options.labelMail || model.options.ask != nil || model.options.tile != nil || capture.isWriting {
+                // Снимку нужен уже вставленный текст, даже у медленной модели.
+                if model.options.summary || model.options.labelMail || model.options.ask != nil || model.options.tile != nil || capture.isWriting || model.demoWritingBusy {
                     let deadline = Date().addingTimeInterval(300)
                     while Date() < deadline {
                         let summaryBusy = model.options.summary
                             && model.selectedID.map { model.summaries[$0] == .loading } == true
                         var labelBusy = false
                         if case .running = model.labeling { labelBusy = true }
-                        if !summaryBusy && !labelBusy && !model.assistant.busy && !capture.isWriting { break }
+                        if !summaryBusy && !labelBusy && !model.assistant.busy && !capture.isWriting && !model.demoWritingBusy { break }
                         try? await Task.sleep(for: .seconds(1))
                     }
                     try? await Task.sleep(for: .seconds(0.5))
@@ -277,6 +301,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if model.options.demo, let sheet = window.attachedSheet {
                     window.endSheet(sheet)
                 }
+                // Вызов terminate из задачи снимка блокирует очередь, на которой
+                // завершается отложенный перенос. Дожидаемся его до выхода.
+                if model.options.demo, model.hasPendingServer { await model.flushServer() }
                 NSApp.terminate(nil)
             }
         }
@@ -394,6 +421,20 @@ enum MainMenu {
     static func build(model primary: AppModel, captureItem: NSMenuItem) -> NSMenu {
         // Пока впереди окно обучения — команды относятся к его тестовым данным.
         var model: AppModel { TourWindow.keyModel ?? primary }
+        // Меню общее для всех окон, выбор — только у текущего.
+        var workspace: NSWindow? {
+            guard let window = NSApp.keyWindow, window.attachedSheet == nil,
+                  window is MainWindow || window === TourWindow.current else { return nil }
+            return window
+        }
+        var selectionActive: Bool {
+            guard let workspace, !typing, model.draft == nil else { return false }
+            return KeyNavigation.selectionVisible(in: workspace, model: model)
+        }
+        func bringForward() {
+            if let tour = TourWindow.keyModel, tour === model { TourWindow.current?.makeKeyAndOrderFront(nil) }
+            else { NSApp.windows.first { $0 is MainWindow }?.makeKeyAndOrderFront(nil) }
+        }
         let main = NSMenu()
 
         main.addItem(submenu("Trudaybook", [
@@ -418,12 +459,21 @@ enum MainMenu {
                 SettingsWindow.show(model: primary, tab: .capture)
             },
             .separator(),
-            ClosureItem(String(localized: "Показать варианты создания"), key: "n", modifiers: [.command, .control]) { model.createFocusRequest += 1 },
+            ClosureItem(String(localized: "Показать варианты создания"), key: "n", modifiers: [.command, .control]) {
+                bringForward()
+                model.createFocusRequest += 1
+            },
             ClosureItem(String(localized: "Новое письмо"), key: "n") { model.create(.mail) },
             ClosureItem(String(localized: "Новая встреча"), key: "n", modifiers: [.command, .shift]) { model.create(.event) },
             ClosureItem(String(localized: "Новое напоминание"), key: "n", modifiers: [.command, .option]) { model.create(.reminder) },
             ClosureItem(String(localized: "Новый звонок"), key: "") { model.create(.phone) },
-            ClosureItem(String(localized: "Новая заметка"), key: "") { model.create(.note) },
+            ClosureItem(String(localized: "Новая заметка"), key: "j", modifiers: [.command, .shift],
+                        enabled: { model.draft == nil }) {
+                bringForward()
+                model.assistantOpen = false
+                model.dayCalendarOpen = false
+                model.create(.note)
+            },
             .separator(),
             ClosureItem(String(localized: "Открыть файл…"), key: "o", modifiers: [.command, .shift]) { LetterWindow.chooseFile(model: model) },
         ]))
@@ -440,7 +490,12 @@ enum MainMenu {
             item(String(localized: "Вставить без оформления"), #selector(NSTextView.pasteAsPlainText(_:)), key: "v", modifiers: [.command, .shift]),
             item(String(localized: "Выделить всё"), #selector(NSText.selectAll(_:)), key: "a"),
             .separator(),
-            submenu(String(localized: "Найти"), FindMenuTarget.items()),
+            submenu(String(localized: "Найти"), FindMenuTarget.items() + [
+                ClosureItem(String(localized: "Найти в списке…"), key: "f", modifiers: [.command, .option],
+                            enabled: { workspace is MainWindow && model.draft == nil }) {
+                    if let workspace { _ = FindMenuTarget.shared.focusSearch(workspace) }
+                },
+            ]),
         ]))
 
         // Заглавная буква в клавише — это ⇧: «Ответить всем» — ⇧⌘R.
@@ -450,7 +505,7 @@ enum MainMenu {
                 if let document = LetterWindow.key {
                     return !typing && document.canCompose && (action == .reply || action == .replyAll)
                 }
-                guard !typing, model.draft == nil else { return false }
+                guard selectionActive else { return false }
                 if !model.multiSelection.isEmpty {
                     return action == .archive && model.selectionItems.contains { model.listAvailability(of: .archive, for: $0).isEnabled }
                 }
@@ -477,19 +532,25 @@ enum MainMenu {
         // Приоритет — ⌘1…⌘3, ⌘0 снимает (и просто 1…3, 0 — см. `KeyNavigation`).
         let priorityItems: [NSMenuItem] = [Priority.high, .medium, .low, .none].map { priority in
             ClosureItem(priority.title, key: priority.key,
-                        enabled: { !typing && model.draft == nil && model.selectedItem != nil },
+                        enabled: { selectionActive && model.multiSelection.isEmpty && model.selectedItem != nil },
                         on: { model.selectedItem.map { model.priority(of: $0) == priority } ?? false }) {
                 if let id = model.selectedID { model.setPriority(priority, for: id) }
             }
         }
-        // Письмо в окне и файлом: ⌘S в окне письма сохраняет его, в главном — выбранное.
+        // В отдельном окне не подменяем его письмо выбором под ним.
         let letterItems: [NSMenuItem] = [
+            ClosureItem(String(localized: "Пометить прочитанным или непрочитанным"), key: "u", modifiers: [.command, .shift],
+                        enabled: { selectionActive && !model.readSelection.isEmpty }) {
+                let letters = model.readSelection
+                let read = letters.contains { !model.isRead($0) }
+                for letter in letters where model.isRead(letter) != read { model.toggleRead(letter) }
+            },
             // Из окна письма — его, из главного — выбранное.
             // Встречу — тоже: адресаты получат приглашение.
             ClosureItem(String(localized: "Переслать"), key: "f", modifiers: [.command, .shift],
                         enabled: {
-                            if let document = LetterWindow.key { return document.canCompose }
-                            return model.selectedLetter != nil || model.selectedItem.map(model.canForwardEvent) == true
+                            if let document = LetterWindow.key { return !typing && document.canCompose }
+                            return selectionActive && (model.selectedLetter != nil || model.selectedItem.map(model.canForwardEvent) == true)
                         }) {
                 if let document = LetterWindow.key {
                     document.beginForward(model: model)
@@ -500,15 +561,15 @@ enum MainMenu {
                 }
             },
             ClosureItem(String(localized: "Напечатать письмо…"), key: "p",
-                        enabled: { LetterWindow.key != nil || model.selectedItem?.kind == .mail }) { LetterPrint.run() },
+                        enabled: { LetterWindow.key != nil || (selectionActive && model.selectedLetter != nil) }) { LetterPrint.run() },
             ClosureItem(String(localized: "Открыть письмо в окне"), key: "o", modifiers: [.command, .option],
-                        enabled: { !ComposeWindow.isKey && LetterWindow.key == nil && (model.draft != nil || model.selectedItem?.kind == .mail) }) {
+                        enabled: { workspace != nil && (model.draft != nil || (selectionActive && model.selectedLetter != nil)) }) {
                 if model.draft != nil { NotificationCenter.default.post(name: .openDraftInWindow, object: nil) }
                 else if let item = model.selectedItem, item.kind == .mail { LetterWindow.show(item, model: model) }
             },
             // ⌘S занят «Отложить» — сохранение, как «Сохранить как…», с ⇧.
             ClosureItem(String(localized: "Сохранить письмо…"), key: "s", modifiers: [.command, .shift],
-                        enabled: { LetterWindow.key?.body != nil || (model.selectedItem?.kind == .mail && model.body != nil) }) {
+                        enabled: { LetterWindow.key?.body != nil || (selectionActive && model.selectedLetter != nil && model.body != nil) }) {
                 if let document = LetterWindow.key, let body = document.body {
                     LetterFileButton.save(document.item, body, raw: document.raw)
                 } else if let item = model.selectedItem, item.kind == .mail, let body = model.body {
@@ -517,7 +578,7 @@ enum MainMenu {
             },
             // Клавиша — ⌫ в списке (`KeyNavigation`): в меню ⌘⌫ отнимал бы
             // у полей ввода «стереть до начала строки».
-            ClosureItem(String(localized: "В корзину  ⌫"), key: "", enabled: { !model.trashTargets.isEmpty }) {
+            ClosureItem(String(localized: "В корзину  ⌫"), key: "", enabled: { selectionActive && !model.trashTargets.isEmpty }) {
                 model.trash(model.trashTargets)
             },
         ]
@@ -528,15 +589,24 @@ enum MainMenu {
         main.addItem(submenu(String(localized: "Разделы"), AppSection.byKey.map { section in
             ClosureItem(section.title, key: section.key, modifiers: [.command, .control],
                         on: { model.section == section }) {
-                NSApp.windows.first { $0 is MainWindow }?.makeKeyAndOrderFront(nil)
+                bringForward()
                 model.show(section)
             }
         }))
 
+        var datesActive: Bool { workspace != nil && model.hasDateNavigation }
+        func spanItem(_ span: AppModel.CalendarSpan, _ title: String, _ key: String) -> NSMenuItem {
+            ClosureItem(title, key: key, modifiers: [.command, .option],
+                        enabled: { workspace != nil && model.canChooseSpan(span) },
+                        on: { model.visibleSpan == span }) {
+                if model.section == .calendar { model.showCalendar(span) }
+                else { model.timelineSpan = span == .day ? .day : .week }
+            }
+        }
         main.addItem(submenu(String(localized: "День"), [
-            ClosureItem(String(localized: "Сегодня"), key: "t") { model.showToday() },
-            ClosureItem(String(localized: "Предыдущий день"), key: "[") { model.shiftDay(-1) },
-            ClosureItem(String(localized: "Следующий день"), key: "]") { model.shiftDay(1) },
+            ClosureItem(String(localized: "Сегодня"), key: "t", enabled: { datesActive }) { model.navigateDate(0) },
+            ClosureItem(String(localized: "Предыдущий период"), key: "[", enabled: { datesActive }) { model.navigateDate(-1) },
+            ClosureItem(String(localized: "Следующий период"), key: "]", enabled: { datesActive }) { model.navigateDate(1) },
             ClosureItem(String(localized: "Заметка в окне"), key: "j") { NoteWindow.show(model: model) },
             // Работает и из других программ (`MeetingHotKey`); здесь — чтобы его было видно.
             ClosureItem(String(localized: "Подключиться к ближайшей встрече"), key: MeetingHotKey.menuKey,
@@ -552,10 +622,17 @@ enum MainMenu {
             },
             ClosureItem(String(localized: "Чат с ИИ-ассистентом"), key: "a", modifiers: [.command, .option],
                         on: { model.assistantOpen }) {
+                bringForward()
                 withAnimation(Motion.move) { model.assistantOpen.toggle() }
+            },
+            ClosureItem(String(localized: "Календарь дня"), key: "l", modifiers: [.command, .option],
+                        on: { model.dayCalendarOpen }) {
+                bringForward()
+                withAnimation(Motion.move) { model.dayCalendarOpen.toggle() }
             },
             ClosureItem(String(localized: "Телефон"), key: "p", modifiers: [.command, .option],
                         on: { model.phoneOpen || model.section == .phone }) {
+                bringForward()
                 // На домашней — панель справа, в других разделах — свой раздел.
                 if model.section == .home {
                     withAnimation(Motion.quick) { model.phoneOpen.toggle() }
@@ -567,10 +644,11 @@ enum MainMenu {
                         on: { model.timelineAtBottom }) {
                 withAnimation(HoverMotion.animation) { model.timelineAtBottom.toggle() }
             },
-            ClosureItem(String(localized: "День"), key: "1", modifiers: [.command, .option],
-                        on: { model.timelineSpan == .day }) { model.timelineSpan = .day },
-            ClosureItem(String(localized: "Неделя"), key: "2", modifiers: [.command, .option],
-                        on: { model.timelineSpan == .week }) { model.timelineSpan = .week },
+            .separator(),
+            spanItem(.day, String(localized: "День"), "1"),
+            spanItem(.week, String(localized: "Неделя"), "2"),
+            spanItem(.month, String(localized: "Месяц"), "3"),
+            spanItem(.year, String(localized: "Год"), "4"),
         ]))
 
         let windowMenu = submenu(String(localized: "Окно"), [
@@ -625,7 +703,9 @@ enum MainMenu {
     }
 
     /// Фокус в поле ввода: буквенные сочетания действий — его, а не списка.
-    static var typing: Bool { NSApp.keyWindow?.firstResponder is NSText }
+    static var typing: Bool {
+        NSApp.keyWindow?.firstResponder is NSText || VisualNoteWebView.focused(in: NSApp.keyWindow) != nil
+    }
 }
 
 /// «Отменить» и «Повторить». В поле ввода — его правка, иначе — история

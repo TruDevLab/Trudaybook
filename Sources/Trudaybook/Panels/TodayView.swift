@@ -14,6 +14,8 @@ struct TodayView: View {
     }
 
     var body: some View {
+        // Размер окна меняет только число видимых дел, сама очередь та же.
+        let entries = model.todayQueue(phone: phone)
         VStack(spacing: MainView.gap) {
             HStack(spacing: Space.lg) {
                 HomeScreenSwitcher()
@@ -21,6 +23,7 @@ struct TodayView: View {
                 MailStatus().glassCapsule()
                 CreateButton().tourSpot(.create)
             }
+            .controlGlassGroup()
             .padding(.leading, MainView.barLeading + Space.sm)
             .padding(.trailing, Space.sm)
             .frame(height: MainView.barHeight)
@@ -32,7 +35,7 @@ struct TodayView: View {
                 let panelWidth = compact ? area.size.width : max(420, area.size.width * 0.48)
                 let leftWidth = compact || !panelOpen ? area.size.width : area.size.width - panelWidth - MainView.gap
                 ZStack(alignment: .trailing) {
-                    queue(limit: area.size.height < 720 ? 3 : 4)
+                    queue(entries, limit: area.size.height < 720 ? 3 : 4)
                         .frame(width: leftWidth)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .opacity(compact && panelOpen ? 0 : 1)
@@ -54,8 +57,7 @@ struct TodayView: View {
         }
     }
 
-    private func queue(limit: Int) -> some View {
-        let entries = model.todayQueue(phone: phone)
+    private func queue(_ entries: [TodayQueue.Entry], limit: Int) -> some View {
         let calendarReady = model.todayAgendaDate.map { model.calendar.isDate($0, inSameDayAs: model.now) } ?? false
         let loading = !calendarReady || model.isAwaitingFirstMail || model.checkingCancellations || model.todayHistoryLoading
         let incomplete = loading || model.accessProblem != nil || model.mailStatus?.error != nil || model.todayHistoryError

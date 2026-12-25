@@ -91,7 +91,7 @@ struct AttachmentChips: View {
     var body: some View {
         if !files.isEmpty {
             VStack(alignment: .leading, spacing: Space.xs) {
-                CollapsingFlow(expanded: true, spacing: Space.sm, lineSpacing: Space.sm) {
+                WrappingFlow(spacing: Space.sm, lineSpacing: Space.sm) {
                     ForEach(Array(files.enumerated()), id: \.offset) { index, file in
                         AttachmentTile(file: file) {
                             Button { files.remove(at: index) } label: {
@@ -103,7 +103,6 @@ struct AttachmentChips: View {
                             .labelHelp(String(localized: "Убрать"))
                         }
                         .help(file.name)
-                        .layoutValue(key: FlowRole.self, value: .item)
                     }
                 }
                 if total > AttachmentFiles.warnSize {
@@ -247,7 +246,7 @@ enum AttachmentSaver {
     }
 
     /// Имя из письма — его задаёт отправитель. Очистка — `AttachmentRisk.safeName`.
-    static func safeName(_ name: String) -> String {
+    nonisolated static func safeName(_ name: String) -> String {
         AttachmentRisk.safeName(name) ?? String(localized: "Вложение")
     }
 
@@ -277,7 +276,7 @@ struct ReceivedAttachments: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.sm) {
-            CollapsingFlow(expanded: true, spacing: Space.sm, lineSpacing: Space.sm) {
+            WrappingFlow(spacing: Space.sm, lineSpacing: Space.sm) {
                 ForEach(Array(files.enumerated()), id: \.offset) { _, file in
                     chip(file)
                 }
@@ -321,7 +320,6 @@ struct ReceivedAttachments: View {
                 .foregroundStyle(Palette.secondaryText)
         }
         .contentShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
-        .layoutValue(key: FlowRole.self, value: .item)
         .opacity(available ? 1 : Alpha.disabled)
         .onHover { inside in hovered = inside ? file.name : (hovered == file.name ? nil : hovered) }
         .help(available

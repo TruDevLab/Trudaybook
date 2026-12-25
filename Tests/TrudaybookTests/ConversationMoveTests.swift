@@ -125,6 +125,8 @@ struct ConversationMoveTests {
                                          groupByPerson: byPerson, retaining: other.id)
         #expect(combined.threads.isEmpty)
         #expect(combined.detached?.items == [other, first])
+        #expect(combined.thread(containing: first.id) == combined.detached)
+        #expect(combined.thread(containing: "unknown") == nil)
         let matched = MailConversations(matches: [first], context: [first, other], byPriority: false,
                                         groupByPerson: byPerson, retaining: other.id)
         #expect(matched.detached == nil)

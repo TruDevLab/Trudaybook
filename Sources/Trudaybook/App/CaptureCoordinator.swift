@@ -24,7 +24,7 @@ private final class CapturePanel: NSPanel {
             if text.hasMarkedText() && [36, 76, 53].contains(event.keyCode) { return false }
             if flags.isEmpty && !text.isFieldEditor && [36, 76].contains(event.keyCode) { return false }
         }
-        if flags == .command, let key = event.charactersIgnoringModifiers, let digit = Int(key), (1...4).contains(digit) {
+        if flags == .command, let key = event.commandKey, let digit = Int(key), (1...4).contains(digit) {
             if !event.isARepeat { CaptureCoordinator.shared?.selectKind(CaptureKind.allCases[digit - 1]) }
             return true
         }
@@ -32,13 +32,13 @@ private final class CapturePanel: NSPanel {
             CaptureCoordinator.shared?.moveKind(by: event.keyCode == 123 ? -1 : 1)
             return true
         }
-        if flags == .command, event.charactersIgnoringModifiers == "w" {
+        if flags == .command, event.commandKey == "w" {
             performClose(nil)
             return true
         }
         // У неактивирующей панели в строке меню всё ещё другое приложение.
         if flags == .command, let text = firstResponder as? NSTextView {
-            switch event.charactersIgnoringModifiers {
+            switch event.commandKey {
             case "v": text.pasteAsPlainText(nil)
             case "c": text.copy(nil)
             case "x": text.cut(nil)

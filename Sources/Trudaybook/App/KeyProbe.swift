@@ -25,6 +25,9 @@ enum KeyProbe {
         "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28,
         "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "l": 37, "j": 38,
         "k": 40, ";": 41, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47,
+        // Сырые символы русской раскладки (щ, ц, и, ш, г) и цифры с ⇧.
+        "\u{449}": 31, "\u{446}": 13, "\u{438}": 11, "\u{448}": 34, "\u{433}": 32,
+        "&": 26, "*": 28, "(": 25,
     ]
     private static let modifierNames: [String: NSEvent.ModifierFlags] = [
         "cmd": .command, "shift": .shift, "opt": .option, "ctrl": .control,
@@ -69,6 +72,37 @@ enum KeyProbe {
                         ?? (NSApp.keyWindow?.firstResponder as? NoteTextView)?.pasteImage(from: clipboard) ?? false
                     DebugLog.write("проба картинки в заметку: \(result)")
                     clipboard.releaseGlobally()
+                } else if model.options.demo, step == "shortcut-check" {
+                    let start = model.calendar.startOfDay(for: model.now)
+                    let main = model.calendar.dateComponents([.day], from: start, to: model.day).day ?? 0
+                    let panel = model.calendar.dateComponents([.day], from: start, to: model.dayCalendarDay).day ?? 0
+                    let letters = model.readSelection
+                    let read = letters.filter { model.isRead($0) }.count
+                    let notes = model.notesSectionState
+                    let find = ((NSApp.keyWindow?.firstResponder as? NSTextView)?.delegate is NSSearchField)
+                    let format = (NSApp.keyWindow?.firstResponder as? PastingTextView)?.controller?.format
+                    let style = format.map { [$0.bold, $0.italic, $0.underline].map { $0 ? "1" : "0" }.joined() } ?? "—"
+                    DebugLog.write("проба сочетаний: раздел \(model.section.rawValue), вид \(model.calendarSpan.rawValue), сдвиг \(main), панель \(model.dayCalendarOpen) \(panel), читано \(read)/\(letters.count), заметки \(notes.mode.rawValue), запрос \(notes.search.count), поиск \(find), справка \(ShortcutsWindow.current != nil), формат \(style)")
+                } else if model.options.demo, step.hasPrefix("mail-list-") {
+                    let letters = model.quickActionLetters
+                    let folders = model.moveDestinations(for: letters)
+                    switch step {
+                    case "mail-list-sent":
+                        if let sent = model.visibleListItems.first(where: { model.chatFolder(for: $0)?.role == .sent }) {
+                            model.click(sent, extend: false, toggle: false)
+                        }
+                    case "mail-list-undo": model.undoFromNotice()
+                    case "mail-list-move":
+                        if let folder = folders.first(where: { $0.role == .other }) {
+                            model.moveSelectedLetters(letters, to: folder)
+                        }
+                    case "mail-list-flush": Task { await model.flushServer() }
+                    case "mail-list-check":
+                        let moved = model.chatMoves.context.filter { model.chatFolder(for: $0)?.role == .other }.count
+                        let sent = model.visibleListItems.filter { model.chatFolder(for: $0)?.role == .sent }.count
+                        DebugLog.write("проба списка: выбрано \(letters.count), отправленных \(sent), есть папки \(!folders.isEmpty), ожидают \(model.chatMoves.pendingIDs.count), в проектах \(moved)")
+                    default: break
+                    }
                 } else if model.options.demo, step.hasPrefix("chat-") {
                     chatStep(step, model: model)
                 } else if model.options.demo, step == "capture-again", let sources = CaptureSources.current {

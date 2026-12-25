@@ -172,8 +172,10 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
         let separator = storage.length == 0 || storage.string.hasPrefix("\n") ? "" : "\n\n"
         let range = NSRange(location: 0, length: 0)
         edit(range) { storage.replaceCharacters(in: range, with: NSAttributedString(string: text + separator, attributes: attributes)) }
-        textView.setSelectedRange(NSRange(location: 0, length: 0))
-        textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
+        let blank = (text as NSString).range(of: #"\[[^\]\n]{1,60}\]"#, options: .regularExpression)
+        let start = blank.location == NSNotFound ? NSRange(location: 0, length: 0) : blank
+        textView.setSelectedRange(start)
+        textView.scrollRangeToVisible(start)
     }
 
     /// Заменить весь текст — заметка другого дня. Без отмены: ⌘Z не должен
@@ -198,18 +200,86 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
 
     // MARK: - Правка моделью
 
-    /// Выделенный кусок — что отдать модели и куда потом вернуть ответ.
-    func selection() -> (range: NSRange, text: String)? {
-        guard let view = textView else { return nil }
-        let range = view.selectedRange()
-        guard range.length > 0 else { return nil }
-        let text = (view.string as NSString).substring(with: range)
-        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : (range, text)
+    /// Пока модель работает, человек может поменять только оформление или
+    /// открыть другой редактор с тем же текстом. Сравнения строк недостаточно.
+    struct RewriteTarget {
+        let range: NSRange
+        fileprivate let original: NSAttributedString
+        fileprivate weak var view: NSTextView?
+        var text: String { original.string }
     }
 
-    /// Поставить ответ модели на место выделенного, с отменой по ⌘Z.
-    /// `false` — пока модель думала, этот кусок поправили руками:
-    /// не затирать сделанное человеком.
+    /// Модель видит только текст. Она не вернёт адрес за названием ссылки,
+    /// картинку или границы ячеек, поэтому не отдаём ей такие фрагменты.
+    func rewriteTarget(in range: NSRange? = nil) -> RewriteTarget? {
+        guard let view = textView, view.isEditable, !view.hasMarkedText(), let storage = view.textStorage,
+              range != nil || view.selectedRanges.count == 1 else { return nil }
+        let range = range ?? view.selectedRange()
+        guard range.length > 0, range.location >= 0, range.location <= storage.length - range.length,
+              Range(range, in: storage.string) != nil else { return nil }
+        var safe = true
+        storage.enumerateAttributes(in: range) { attributes, _, stop in
+            let style = attributes[.paragraphStyle] as? NSParagraphStyle
+            if attributes[.link] != nil || attributes[.attachment] != nil || style?.textBlocks.isEmpty == false {
+                safe = false
+                stop.pointee = true
+            }
+        }
+        guard safe else { return nil }
+        let original = storage.attributedSubstring(from: range)
+        guard !original.string.contains("\u{fffc}"),
+              !original.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return RewriteTarget(range: range, original: original, view: view)
+    }
+
+    func replace(_ target: RewriteTarget, with text: String) -> Bool {
+        guard let view = textView, view === target.view, view.isEditable, !view.hasMarkedText(),
+              let storage = view.textStorage, NSMaxRange(target.range) <= storage.length,
+              storage.attributedSubstring(from: target.range).isEqual(to: target.original),
+              !text.contains("\u{fffc}"), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if target.text == text { return true }
+        return replace(target.range, with: Self.formattedRewrite(text, from: target.original))
+    }
+
+    /// У неизменённых слов остаются их шрифты, подсветка и параметры абзаца.
+    /// Замена обычной строкой наследует оформление на месте исправления.
+    private static func formattedRewrite(_ text: String, from original: NSAttributedString) -> NSAttributedString {
+        let all = NSRange(location: 0, length: original.length)
+        var run = NSRange()
+        let attributes = original.attributes(at: 0, longestEffectiveRange: &run, in: all)
+        if run == all { return NSAttributedString(string: text, attributes: attributes) }
+
+        let source = original.string
+        let tokens = #/\s+|\w+|./#
+        let before = source.ranges(of: tokens)
+        let after = text.ranges(of: tokens)
+        let changes = after.map { text[$0] }.difference(from: before.map { source[$0] })
+        var removed = IndexSet(), inserted = IndexSet()
+        for change in changes {
+            switch change {
+            case .remove(let offset, _, _): removed.insert(offset)
+            case .insert(let offset, _, _): inserted.insert(offset)
+            }
+        }
+        // Идём с конца, чтобы индексы ещё не заменённых слов не смещались.
+        let result = NSMutableAttributedString(attributedString: original)
+        var oldEnd = source.endIndex, newEnd = text.endIndex
+        func update(from oldStart: String.Index, to newStart: String.Index) {
+            guard oldStart != oldEnd || newStart != newEnd else { return }
+            result.replaceCharacters(in: NSRange(oldStart..<oldEnd, in: source), with: String(text[newStart..<newEnd]))
+        }
+        let oldWords = before.indices.reversed().filter { !removed.contains($0) }
+        let newWords = after.indices.reversed().filter { !inserted.contains($0) }
+        for (old, new) in zip(oldWords, newWords) {
+            update(from: before[old].upperBound, to: after[new].upperBound)
+            oldEnd = before[old].lowerBound
+            newEnd = after[new].lowerBound
+        }
+        update(from: source.startIndex, to: text.startIndex)
+        return result
+    }
+
+    /// В исходнике Markdown команды вставляют разметку и в пустое выделение.
     func replace(_ range: NSRange, expected: String, with text: String) -> Bool {
         guard let view = textView, let storage = view.textStorage, NSMaxRange(range) <= storage.length,
               (storage.string as NSString).substring(with: range) == expected else { return false }
@@ -223,8 +293,13 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
             }
             if let color = first[.foregroundColor] { attributes[.foregroundColor] = color }
         }
-        edit(range) { storage.replaceCharacters(in: range, with: NSAttributedString(string: text, attributes: attributes)) }
-        let replaced = NSRange(location: range.location, length: (text as NSString).length)
+        return replace(range, with: NSAttributedString(string: text, attributes: attributes))
+    }
+
+    private func replace(_ range: NSRange, with replacement: NSAttributedString) -> Bool {
+        guard let view = textView, let storage = view.textStorage,
+              edit(range, { storage.replaceCharacters(in: range, with: replacement) }) else { return false }
+        let replaced = NSRange(location: range.location, length: replacement.length)
         view.setSelectedRange(replaced)
         view.scrollRangeToVisible(replaced)
         return true
@@ -243,7 +318,7 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
     /// доступно даже при выключенной модели.
     func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
         if view.selectedRange().length > 0 { CaptureSources.addCommand(to: menu, for: view) }
-        guard onRewrite != nil, selection() != nil else { return menu }
+        guard onRewrite != nil, rewriteTarget() != nil else { return menu }
         let submenu = NSMenu()
         for action in ModelPrompts.Rewrite.allCases {
             let item = NSMenuItem(title: action.title, action: #selector(rewriteFromMenu(_:)), keyEquivalent: "")
@@ -739,7 +814,9 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
     /// Return в пункте списка продолжает список; Return в пустом пункте —
     /// заканчивает его, как в Mail и Pages.
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        guard selector == #selector(NSResponder.insertNewline(_:)), let storage = textView.textStorage else { return false }
+        // В исходнике заметки отступы, задачи и блоки кода разбирает NoteTextView.
+        guard selector == #selector(NSResponder.insertNewline(_:)), !(textView is NoteTextView),
+              let storage = textView.textStorage else { return false }
         let string = textView.string as NSString
         let selection = textView.selectedRange()
         let paragraph = string.paragraphRange(for: NSRange(location: selection.location, length: 0))
@@ -779,8 +856,9 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
                      selection: view.selectedRange(), typing: view.typingAttributes)
     }
 
-    private func edit(_ range: NSRange, _ change: () -> Void) {
-        guard let view = textView, let storage = view.textStorage, NSMaxRange(range) <= storage.length else { return }
+    @discardableResult
+    private func edit(_ range: NSRange, _ change: () -> Void) -> Bool {
+        guard let view = textView, let storage = view.textStorage, NSMaxRange(range) <= storage.length else { return false }
         let before = snapshot(range, view: view, storage: storage)
         let oldLength = storage.length
         view.breakUndoCoalescing()
@@ -789,7 +867,7 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
         undo.disableUndoRegistration()
         guard view.shouldChangeText(in: range, replacementString: nil) else {
             undo.enableUndoRegistration()
-            return
+            return false
         }
         storage.beginEditing()
         change()
@@ -801,6 +879,7 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
             registerRestore(before, replacing: after, view: view)
         }
         refreshFormat()
+        return true
     }
 
     private func registerRestore(_ value: EditSnapshot, replacing range: NSRange, view: NSTextView) {
@@ -832,6 +911,22 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
 /// (`RichTextController.pasteSpecial`).
 class PastingTextView: NSTextView {
     weak var controller: RichTextController?
+
+    // У сочетания на кнопке нет контекста поля. При фокусе в теме,
+    // поиске или чате нельзя менять оформление и уводить курсор в письмо.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self, isEditable, !hasMarkedText(), let controller,
+              event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command else {
+            return super.performKeyEquivalent(with: event)
+        }
+        switch event.commandKey {
+        case "b": if !event.isARepeat { controller.toggleBold() }
+        case "i": if !event.isARepeat { controller.toggleItalic() }
+        case "u": if !event.isARepeat { controller.toggleUnderline() }
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
 
     override func paste(_ sender: Any?) {
         guard isEditable else { return }
@@ -890,23 +985,21 @@ struct RichFormatControls<Extras: View>: View {
     @ObservedObject var editor: RichTextController
     let noteTools: Bool
     let images: Bool
-    let shortcuts: Bool
     @ViewBuilder let extras: Extras
     @ViewState private var compact = false
     @ViewState private var advancedExpanded = false
 
-    init(editor: RichTextController, noteTools: Bool = false, images: Bool = false, shortcuts: Bool = true,
+    init(editor: RichTextController, noteTools: Bool = false, images: Bool = false,
          @ViewBuilder extras: () -> Extras) {
         self.editor = editor
         self.noteTools = noteTools
         self.images = images
-        self.shortcuts = shortcuts
         self.extras = extras()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
-            CollapsingFlow(expanded: true, spacing: Space.xs, lineSpacing: Space.xs) {
+            WrappingFlow(spacing: Space.xs, lineSpacing: Space.xs) {
                 if !compact { fontMenu; sizeMenu }
                 basicControls
                 if !compact { strikeButton }
@@ -914,17 +1007,20 @@ struct RichFormatControls<Extras: View>: View {
                 if compact {
                     listMenu
                     RichLinkButton(editor: editor)
-                    Button { advancedExpanded.toggle() } label: {
+                    Button { withAnimation(Motion.quick) { advancedExpanded.toggle() } } label: {
                         Label("Ещё", systemImage: advancedExpanded ? "chevron.up" : "ellipsis")
                             .foregroundStyle(.primary)
                             .padding(.horizontal, Space.xs)
+                            .frame(minHeight: ControlMetrics.fieldHeight)
                             .background(Capsule().fill(Fill.faint))
-                    }.help("Дополнительное форматирование")
+                    }
+                    .buttonStyle(ToolbarPressStyle())
+                    .help("Дополнительное форматирование")
                     extras
                 }
             }
             if !compact || advancedExpanded {
-                CollapsingFlow(expanded: true, spacing: Space.xs, lineSpacing: Space.xs) {
+                WrappingFlow(spacing: Space.xs, lineSpacing: Space.xs) {
                     if compact { fontMenu; sizeMenu; strikeButton }
                     paragraphMenu
                     if !compact { listMenu }
@@ -935,6 +1031,7 @@ struct RichFormatControls<Extras: View>: View {
                     extraFormatting
                     if !compact { extras }
                 }
+                .transition(Motion.disclosure(anchor: .topTrailing))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -942,13 +1039,13 @@ struct RichFormatControls<Extras: View>: View {
     }
 
     @ViewBuilder private var basicControls: some View {
-        RichFormatButton(symbol: "bold", help: String(localized: "Жирный (⌘B)"), selected: editor.format.bold, key: shortcuts ? "b" : nil) {
+        RichFormatButton(symbol: "bold", help: String(localized: "Жирный (⌘B)"), selected: editor.format.bold) {
             editor.toggleBold(); editor.focus()
         }
-        RichFormatButton(symbol: "italic", help: String(localized: "Курсив (⌘I)"), selected: editor.format.italic, key: shortcuts ? "i" : nil) {
+        RichFormatButton(symbol: "italic", help: String(localized: "Курсив (⌘I)"), selected: editor.format.italic) {
             editor.toggleItalic(); editor.focus()
         }
-        RichFormatButton(symbol: "underline", help: String(localized: "Подчёркнутый (⌘U)"), selected: editor.format.underline, key: shortcuts ? "u" : nil) {
+        RichFormatButton(symbol: "underline", help: String(localized: "Подчёркнутый (⌘U)"), selected: editor.format.underline) {
             editor.toggleUnderline(); editor.focus()
         }
     }
@@ -1219,8 +1316,9 @@ private struct RichLinkButton: View {
 extension ModelPrompts.Rewrite {
     var title: String {
         switch self {
+        case .compose: String(localized: "Написать по тезисам")
         case .fix: String(localized: "Исправить ошибки")
-        case .improve: String(localized: "Улучшить написание")
+        case .improve: String(localized: "Сказать проще")
         case .structure: String(localized: "Улучшить формат и структуру")
         case .shorter: String(localized: "Сократить")
         case .formal: String(localized: "Деловой тон")
@@ -1230,6 +1328,7 @@ extension ModelPrompts.Rewrite {
 
     var symbol: String {
         switch self {
+        case .compose: "pencil.and.outline"
         case .fix: "textformat.abc"
         case .improve: "wand.and.stars"
         case .structure: "list.bullet.indent"
@@ -1245,12 +1344,11 @@ struct RichFormatButton: View {
     let help: String
     var title: String?
     var selected = false
-    var key: KeyEquivalent?
     let action: () -> Void
     @ViewState private var hovered = false
 
     var body: some View {
-        let button = Button(action: action) {
+        Button(action: action) {
             HStack(spacing: Space.xs) {
                 Image(systemName: symbol)
                     .frame(width: Space.section)
@@ -1263,12 +1361,10 @@ struct RichFormatButton: View {
             .background(Capsule().fill(selected ? Fill.accentSoft : hovered ? Fill.hover : title == nil ? .clear : Fill.faint))
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .keyboardFocusRing()
         .onHover { hovered = $0 }
         .labelHelp(help)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        if let key { button.keyboardShortcut(key, modifiers: .command) }
-        else { button }
     }
 }

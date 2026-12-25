@@ -28,15 +28,21 @@ struct ItemRow: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.interfaceTextSize) private var interfaceSize
     let item: TimelineItem
-    /// Диалог, у которого это первое письмо; `nil` — обычная строка.
+    /// Общая цепочка нужна и последней строке, чтобы замкнуть фон.
     var thread: MailThread?
-    /// Письмо раскрытого диалога, не первое: с отступом.
+    /// Вложенные строки не повторяют тему и счётчик.
     var isMember = false
+    var expanded = false
     var fixedMailHeight = false
     var onSelect: (() -> Void)?
-    @ViewState private var preview = ""
+    @ViewState private var loadedPreview: (id: String, text: String)?
     @ViewState private var wideRow = false
     @AppStorage("mailListDensity") private var density: MailListDensity = .normal
+
+    private func preview(of letter: TimelineItem) -> String {
+        if let text = letter.mail?.snippet, !text.isEmpty { return text }
+        return loadedPreview?.id == letter.id ? loadedPreview?.text ?? "" : ""
+    }
 
     var body: some View {
         let status = model.status(of: item)
@@ -44,7 +50,7 @@ struct ItemRow: View {
         let latest = conversation?.head ?? item
         let selected = model.isSelected(item.id) || (model.multiSelection.isEmpty && conversation?.items.contains { $0.id == model.selectedID } == true)
         // Родитель показывает непрочитанное во всём диалоге, конверт — состояние самого письма.
-        let unread = item.kind == .mail && (!model.isRead(item) || thread.map(model.hasUnread) == true)
+        let unread = item.kind == .mail && (!model.isRead(item) || (!isMember && thread.map(model.hasUnread) == true))
         let priority = model.priority(of: item)
 
         Group {
@@ -55,20 +61,32 @@ struct ItemRow: View {
             }
         }
         .padding(.horizontal, Space.md)
-        .padding(.leading, isMember ? 22 : 0)
         .padding(.vertical, density.inset)
         .frame(height: fixedMailHeight && item.kind == .mail ? density.rowHeight(member: isMember, extra: interfaceSize.extra) : nil, alignment: .center)
-        .background(RoundedRectangle(cornerRadius: Radius.sm).fill(unread ? Fill.accentFaint : .clear))
+        .background {
+            if conversation == nil, expanded, let thread {
+                let top = isMember ? 0 : Radius.md
+                let bottom = thread.items.last?.id == item.id ? Radius.md : 0
+                let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
+                                                   bottomTrailingRadius: bottom, topTrailingRadius: top)
+                shape.fill(Fill.hover)
+                    .overlay(shape.fill(unread ? Fill.accentFaint : .clear))
+            } else if unread {
+                RoundedRectangle(cornerRadius: Radius.sm).fill(Fill.accentFaint)
+            }
+        }
         .overlay(alignment: .leading) {
             if selected {
                 Capsule().fill(Color.accentColor).frame(width: 3).padding(.vertical, Space.xs)
                     .allowsHitTesting(false)
             }
         }
-        .onGeometryChange(for: Bool.self) { $0.size.width >= 430 } action: { wideRow = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 430 } action: {
+            if wideRow != $0 { wideRow = $0 }
+        }
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            model.selectedID = item.id
+        .modifier(RowClick(inList: fixedMailHeight, open: {
+            if model.selectedID != item.id { model.selectedID = item.id }
             if model.isDraft(item) {
                 model.continueDraft(item)
             } else if item.kind == .mail {
@@ -77,12 +95,11 @@ struct ItemRow: View {
                 model.show(day: model.effectiveTime(of: item))
             }
             onSelect?()
-        }
-        .onTapGesture {
+        }, select: {
             let flags = NSEvent.modifierFlags
             model.click(item, extend: flags.contains(.shift), toggle: flags.contains(.command))
             onSelect?()
-        }
+        }))
         .actsAsRow(String(localized: "Выбрать")) {
             model.click(item, extend: false, toggle: false)
             onSelect?()
@@ -92,17 +109,17 @@ struct ItemRow: View {
         // нажатие, которое заодно активирует окно (см. главное окно).
         .allowsWindowActivationEvents(true)
         .contextMenu { ItemContextMenu(item: item) }
-        .task(id: latest.id) {
-            preview = latest.mail?.snippet ?? ""
-            if latest.kind == .mail, preview.isEmpty {
-                let loaded = await model.listPreview(of: latest.id)
-                if !Task.isCancelled { preview = loaded }
+        .task(id: latest.mail?.snippet.isEmpty == true ? latest.id : nil) {
+            if latest.mail?.snippet.isEmpty == true, loadedPreview?.id != latest.id {
+                let text = await model.listPreview(of: latest.id)
+                if !Task.isCancelled, !text.isEmpty { loadedPreview = (latest.id, text) }
             }
         }
     }
 
     private func conversationRow(_ conversation: MailThread, unread: Bool, status: ItemStatus, priority: Priority) -> some View {
         let last = conversation.head
+        let preview = preview(of: last)
         let name = model.correspondent(of: model.chatsByPerson ? item : last)
         let size = density.textSize + interfaceSize.extra
         return HStack(spacing: Space.lg) {
@@ -149,23 +166,25 @@ struct ItemRow: View {
     }
 
     private func letterRow(unread: Bool, status: ItemStatus, priority: Priority) -> some View {
-        HStack(spacing: Space.md) {
-            if let thread {
+        let preview = preview(of: item)
+        return HStack(spacing: Space.md) {
+            if let thread, !isMember {
                 // Стрелка раскрытия диалога — отдельная кнопка: сама строка
                 // открывает письмо.
-                let open = model.isThreadOpen(thread.key)
+                let open = expanded
                 Button { model.toggleThread(thread.key) } label: {
                     Image(systemName: "chevron.right")
                         .font(.app(.tiny, weight: .bold))
                         .rotationEffect(.degrees(open ? 90 : 0))
+                        .animation(Motion.quick, value: open)
                         .foregroundStyle(Palette.secondaryText)
-                        .frame(width: 28, height: 32)
+                        .frame(width: Space.section, height: ControlMetrics.groupItem)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .labelHelp(open ? String(localized: "Свернуть диалог") : String(localized: "Показать весь диалог"))
-            } else if isMember {
-                Color.clear.frame(width: 28)
+            } else if item.kind == .mail && (model.groupThreads || model.relatedTarget != nil) {
+                Color.clear.frame(width: Space.section)
             }
             // Прочитанное — открытый конверт, новое — закрытый.
             if item.kind == .mail {
@@ -196,10 +215,15 @@ struct ItemRow: View {
                     }
                 }
                 HStack(spacing: Space.xs) {
-                    Text(item.mail?.from.display ?? model.subtitle(of: item))
-                        .font(.system(size: density.metaSize + interfaceSize.extra, weight: .semibold))
-                        .lineLimit(1)
-                        .layoutPriority(1)
+                    if isMember, let info = item.mail, model.isMine(info.from) {
+                        Image(systemName: "arrow.turn.up.right").font(.app(.small)).foregroundStyle(Color.accentColor)
+                        Text("Вы").font(.system(size: density.metaSize + interfaceSize.extra, weight: .semibold))
+                    } else {
+                        Text(item.mail?.from.display ?? model.subtitle(of: item))
+                            .font(.system(size: density.metaSize + interfaceSize.extra, weight: .semibold))
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                    }
                     Text(Format.relative(item.time, now: model.now))
                         .font(.system(size: density.metaSize + interfaceSize.extra))
                         .foregroundStyle(Palette.secondaryText)
@@ -259,6 +283,28 @@ struct ItemRow: View {
         }
     }
 
+}
+
+/// Системный счётчик щелчков позволяет выбрать письмо сразу. В пачке
+/// таймлайна выбор закрывает окно, там по-прежнему ждём второй щелчок.
+private struct RowClick: ViewModifier {
+    let inList: Bool
+    let open: () -> Void
+    let select: () -> Void
+
+    func body(content: Content) -> some View {
+        if inList {
+            content.onTapGesture {
+                if let event = NSApp.currentEvent, event.type == .leftMouseUp, event.clickCount == 2 {
+                    open()
+                } else {
+                    select()
+                }
+            }
+        } else {
+            content.onTapGesture(count: 2, perform: open).onTapGesture(perform: select)
+        }
+    }
 }
 
 /// Где искать набранное: везде, у отправителя, у получателей или в копии.
@@ -323,8 +369,8 @@ struct RecipientTag: View {
 extension View {
     /// Строка системного списка без его отступов, разделителей и фона —
     /// выглядит, как прежняя стопка строк.
-    func plainListRow() -> some View {
-        listRowInsets(EdgeInsets(top: 0.5, leading: 0, bottom: 0.5, trailing: 0))
+    func plainListRow(inset: CGFloat = 0.5) -> some View {
+        listRowInsets(EdgeInsets(top: inset, leading: 0, bottom: inset, trailing: 0))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
     }
@@ -567,79 +613,7 @@ struct MailListPanel: View {
                 .contentShape(Rectangle())
                 .onTapGesture { model.showDayOverview() }
         } else {
-            ScrollViewReader { proxy in
-                // Системный список, а не стопка строк: только в нём
-                // работают свайпы двумя пальцами по трекпаду.
-                List {
-                    if let sections = model.listSections {
-                        ForEach(sections, id: \.section) { group in
-                            let collapsed = model.collapsedSections.contains(group.section.key)
-                            SectionHeader(title: title(of: group.section),
-                                          count: model.showsMailConversations ? group.threads.count : group.threads.reduce(0) { $0 + $1.count },
-                                          collapsed: collapsed) { model.toggleSection(group.section) }
-                                .plainListRow()
-                            if !collapsed {
-                                ForEach(model.rows(of: group.threads)) { entry in
-                                    row(entry)
-                                }
-                            }
-                        }
-                    } else {
-                        ForEach(model.rows(of: model.listThreads)) { entry in
-                            row(entry)
-                        }
-                    }
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                // Щелчок мимо строк — снять выбор, справа снова сводка дня:
-                // иначе, открыв письмо, к ней было не вернуться. `onTapGesture`
-                // у `List` не срабатывал: пустое место — это таблица AppKit под
-                // списком, щелчок она забирает себе.
-                .background(EmptyListClick { model.showDayOverview() })
-                .environment(\.defaultMinListRowHeight, 1)
-                .contentMargins(.horizontal, 0, for: .scrollContent)
-                // Стрелками ушли к письму за краем — список следует за выбором.
-                .onChange(of: model.selectedID) { _, id in
-                    guard let id, model.shouldScrollToSelection(id), items.contains(where: { $0.id == id }) else { return }
-                    withAnimation(Motion.quick) { proxy.scrollTo(id) }
-                }
-                .onChange(of: model.mailGrouping) { _, _ in
-                    guard let id = model.revealMailRowAfterViewChange() else { return }
-                    // Свёрнутая ветка попадёт в List на следующем проходе.
-                    DispatchQueue.main.async { proxy.scrollTo(id) }
-                }
-            }
-        }
-    }
-
-    /// Строка со свайпами: влево — действие справа, вправо — слева.
-    private func row(_ entry: AppModel.ListRow) -> some View {
-        let item = entry.item
-        return ItemRow(item: item, thread: entry.isMember ? nil : entry.thread, isMember: entry.isMember, fixedMailHeight: true)
-            .id(item.id)
-            .plainListRow()
-            .swipeActions(edge: .trailing, allowsFullSwipe: true) { swipeButton(model.swipeLeft, item) }
-            .swipeActions(edge: .leading, allowsFullSwipe: true) { swipeButton(model.swipeRight, item) }
-    }
-
-    @ViewBuilder
-    private func swipeButton(_ action: SwipeAction, _ item: TimelineItem) -> some View {
-        if model.canSwipe(action, on: item) {
-            Button { model.performSwipe(action, on: item) } label: {
-                Label(model.swipeTitle(action, on: item), systemImage: action.symbol)
-            }
-            .tint(action.tint)
-        }
-    }
-
-    private func title(of section: DateSection) -> String {
-        switch section {
-        case .today: String(localized: "Сегодня")
-        case .yesterday: String(localized: "Вчера")
-        case .day(let date): Format.dayTitle(date)
-        case .olderThanWeek: String(localized: "Старше 7 дней")
-        case .olderThanMonth: String(localized: "Старше 30 дней")
+            MailRows(disclosure: model.threadDisclosure, items: items)
         }
     }
 
@@ -697,6 +671,101 @@ struct MailListPanel: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// При вставке писем у соседей меняется индекс, но не содержимое.
+/// Выбор и прочитанность по-прежнему приходят в ItemRow через модель.
+private struct MailCell: View, Equatable {
+    let entry: AppModel.ListRow
+
+    var body: some View {
+        ItemRow(item: entry.item, thread: entry.thread, isMember: entry.isMember,
+                expanded: entry.expanded, fixedMailHeight: true)
+    }
+}
+
+/// Раскрытие ветки меняет таблицу, не затрагивая шапку, инспектор и другие окна.
+private struct MailRows: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var disclosure: AppModel.ThreadDisclosure
+    let items: [TimelineItem]
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            // Системный список, а не стопка строк: только в нём
+            // работают свайпы двумя пальцами по трекпаду.
+            List {
+                if let sections = model.listSections {
+                    ForEach(sections, id: \.section) { group in
+                        let collapsed = model.collapsedSections.contains(group.section.key)
+                        SectionHeader(title: title(of: group.section),
+                                      count: model.showsMailConversations ? group.threads.count : group.threads.reduce(0) { $0 + $1.count },
+                                      collapsed: collapsed) { model.toggleSection(group.section) }
+                            .plainListRow()
+                        if !collapsed {
+                            ForEach(model.rows(of: group.threads)) { entry in
+                                row(entry)
+                            }
+                        }
+                    }
+                } else {
+                    ForEach(model.rows(of: model.listThreads)) { entry in
+                        row(entry)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            // Щелчок мимо строк — снять выбор, справа снова сводка дня:
+            // иначе, открыв письмо, к ней было не вернуться. `onTapGesture`
+            // у `List` не срабатывал: пустое место — это таблица AppKit под
+            // списком, щелчок она забирает себе.
+            .background(EmptyListClick { model.showDayOverview() })
+            .environment(\.defaultMinListRowHeight, 1)
+            .contentMargins(.horizontal, 0, for: .scrollContent)
+            // Стрелками ушли к письму за краем — список следует за выбором.
+            .onChange(of: model.selectedID) { _, id in
+                guard let id, model.shouldScrollToSelection(id), items.contains(where: { $0.id == id }) else { return }
+                withAnimation(Motion.quick) { proxy.scrollTo(id) }
+            }
+            .onChange(of: model.mailGrouping) { _, _ in
+                guard let id = model.revealMailRowAfterViewChange() else { return }
+                // Свёрнутая ветка попадёт в List на следующем проходе.
+                DispatchQueue.main.async { proxy.scrollTo(id) }
+            }
+        }
+    }
+
+    // Модификаторы самой таблицы должны быть снаружи equatable(),
+    // иначе AppKit теряет отступы, скрытые разделители и действия свайпа.
+    private func row(_ entry: AppModel.ListRow) -> some View {
+        let item = entry.item
+        return MailCell(entry: entry)
+            .equatable()
+            .plainListRow(inset: entry.thread != nil && !model.showsMailConversations ? 0 : 0.5)
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) { swipeButton(model.swipeLeft, item) }
+            .swipeActions(edge: .leading, allowsFullSwipe: true) { swipeButton(model.swipeRight, item) }
+    }
+
+    @ViewBuilder
+    private func swipeButton(_ action: SwipeAction, _ item: TimelineItem) -> some View {
+        if model.canSwipe(action, on: item) {
+            Button { model.performSwipe(action, on: item) } label: {
+                Label(model.swipeTitle(action, on: item), systemImage: action.symbol)
+            }
+            .tint(action.tint)
+        }
+    }
+
+    private func title(of section: DateSection) -> String {
+        switch section {
+        case .today: String(localized: "Сегодня")
+        case .yesterday: String(localized: "Вчера")
+        case .day(let date): Format.dayTitle(date)
+        case .olderThanWeek: String(localized: "Старше 7 дней")
+        case .olderThanMonth: String(localized: "Старше 30 дней")
+        }
     }
 }
 

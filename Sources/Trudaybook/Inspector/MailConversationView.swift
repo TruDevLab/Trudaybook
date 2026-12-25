@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import TrudaybookCore
 
@@ -16,6 +17,7 @@ struct MailConversationView: View {
     @ViewState private var original = false
     @ViewState private var pendingScroll: String?
     @ViewState private var jumpID: String?
+    @StateObject private var historyIndex = ConversationHistoryIndex()
     // У одного письма диалог по теме и чат с человеком могут сильно
     // различаться. Разрешение на загрузку нельзя переносить между ними.
     @ViewState private var remoteImagesFor: String?
@@ -161,10 +163,7 @@ struct MailConversationView: View {
     }
 
     private func history(_ letters: [TimelineItem], target: TimelineItem, images: Binding<Bool>) -> some View {
-        let parents = ConversationChain.parents(in: letters)
-        let rows = letters.indices.reversed().map { index in
-            (id: model.chatMoves.identity(letters[index].id), index: index)
-        }
+        let index = historyIndex.snapshot(letters, selected: item.id, moves: model.chatMoves)
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: Space.xl) {
@@ -172,36 +171,38 @@ struct MailConversationView: View {
                         InlineNotice(String(localized: "Не все отправленные письма удалось загрузить."))
                             .font(.callout)
                     }
-                    ForEach(rows, id: \.id) { row in
-                        let index = row.index
-                        let letter = letters[index]
-                        let newDay = index == letters.count - 1
-                            || !model.calendar.isDate(letter.time, inSameDayAs: letters[index + 1].time)
-                        if newDay {
-                            Text(Format.dayTitle(letter.time))
-                                .font(.app(.label, weight: .medium))
-                                .foregroundStyle(Palette.secondaryText)
-                                .padding(.vertical, Space.xs)
-                        }
-                        MailBubble(item: letter, selected: letter.id == item.id, replying: letter.id == target.id,
-                                   parent: parents[letter.id], allowRemote: images, jump: {
-                            jumpID = model.chatMoves.identity($0.id)
-                        }, open: {
-                            if item.id == letter.id { original = true }
-                            else { LetterWindow.show(letter, model: model) }
-                        }) {
-                            // Имена вложений и полный текст меняют высоту уже
-                            // показанной реплики после загрузки предпросмотра.
-                            guard pendingScroll == row.id else { return }
-                            proxy.scrollTo(row.id, anchor: .bottom)
-                            pendingScroll = nil
+                    ForEach(index.rows) { row in
+                        // В LazyVStack на каждое письмо приходится ровно один
+                        // элемент, даже если у него есть заголовок дня.
+                        VStack(spacing: Space.xl) {
+                            let letter = letters[row.index]
+                            if row.index == letters.count - 1
+                                || !model.calendar.isDate(letter.time, inSameDayAs: letters[row.index + 1].time) {
+                                Text(Format.dayTitle(letter.time))
+                                    .font(.app(.label, weight: .medium))
+                                    .foregroundStyle(Palette.secondaryText)
+                                    .padding(.vertical, Space.xs)
+                            }
+                            MailBubble(item: letter, selected: letter.id == item.id, replying: letter.id == target.id,
+                                       parent: index.parents?[letter.id], allowRemote: images, jump: {
+                                jumpID = model.chatMoves.identity($0.id)
+                            }, open: {
+                                if item.id == letter.id { original = true }
+                                else { LetterWindow.show(letter, model: model) }
+                            }) {
+                                // Имена вложений и полный текст меняют высоту уже
+                                // показанной реплики после загрузки предпросмотра.
+                                guard pendingScroll == row.id else { return }
+                                proxy.scrollTo(row.id, anchor: .bottom)
+                                pendingScroll = nil
+                            }
                         }
                         .id(row.id)
                     }
-                    if letters.contains(where: { $0.id == item.id }), let invitation = model.invitation {
+                    if index.containsSelected, let invitation = model.invitation {
                         InvitationCard(item: item, invitation: invitation)
                     }
-                    if letters.contains(where: { $0.id == item.id }), let started = model.replyDraft(for: item) {
+                    if index.containsSelected, let started = model.replyDraft(for: item) {
                         ReplyDraftPlaque(item: item, draft: started)
                     }
                 }
@@ -209,6 +210,7 @@ struct MailConversationView: View {
             }
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.top, for: .alignment)
+            .task(id: index.id) { await historyIndex.completeLinks(for: index) }
             .onChange(of: jumpID) { _, id in
                 guard let id else { return }
                 withAnimation(Motion.quick) { proxy.scrollTo(id, anchor: .center) }
@@ -217,7 +219,7 @@ struct MailConversationView: View {
             .onChange(of: model.chatContext.chain?.loading) { _, loading in
                 if loading == false { proxy.scrollTo(model.chatMoves.identity(target.id), anchor: .center) }
             }
-            .onChange(of: rows.last?.id, initial: true) { previous, latest in
+            .onChange(of: index.rows.last?.id, initial: true) { previous, latest in
                 if previous != nil, previous != latest, let latest, let author = letters.first?.mail?.from, model.isMine(author) {
                     pendingScroll = latest
                     proxy.scrollTo(latest, anchor: .bottom)
@@ -228,6 +230,73 @@ struct MailConversationView: View {
                     proxy.scrollTo(model.chatMoves.identity(target.id), anchor: .center)
                 }
             }
+        }
+    }
+}
+
+/// Номера строк и ссылки на исходные письма зависят от заголовков.
+/// Изменение размеров окна, ввод ответа и загрузка тел их не меняют.
+@MainActor
+private final class ConversationHistoryIndex: ObservableObject {
+    nonisolated let objectWillChange = ObservableObjectPublisher()
+
+    struct Row: Identifiable {
+        let id: String
+        let index: Int
+    }
+
+    struct Snapshot {
+        let id = UUID()
+        let letters: [TimelineItem]
+        let selected: String
+        let containsSelected: Bool
+        let rows: [Row]
+        var parents: [String: TimelineItem]?
+    }
+
+    private var cached: Snapshot?
+
+    func snapshot(_ letters: [TimelineItem], selected: String, moves: ConversationMoves) -> Snapshot {
+        if let cached, cached.selected == selected, cached.letters == letters { return cached }
+        let rows = letters.indices.reversed().map { Row(id: moves.identity(letters[$0].id), index: $0) }
+        // У короткой цепочки сразу известна окончательная высота реплик.
+        // В длинной разбор тысяч Message-ID может задержать первый кадр.
+        let snapshot = Snapshot(letters: letters, selected: selected,
+                                containsSelected: letters.contains { $0.id == selected }, rows: rows,
+                                parents: letters.count <= 64 ? ConversationChain.parents(in: letters) : nil)
+        cached = snapshot
+        return snapshot
+    }
+
+    func completeLinks(for snapshot: Snapshot) async {
+        guard snapshot.parents == nil, !Task.isCancelled else { return }
+        let letters = snapshot.letters
+        let parents = await Task.detached(priority: .userInitiated) { ConversationChain.parents(in: letters) }.value
+        guard !Task.isCancelled, cached?.id == snapshot.id else { return }
+        objectWillChange.send()
+        cached?.parents = parents
+    }
+}
+
+/// Сворачивание длинного текста учитывает подпись. Готовим каждый
+/// запрошенный вариант один раз и освобождаем вместе с самой репликой.
+@MainActor
+private final class BubblePreview {
+    let message: ConversationMessage
+    let files: [String]
+    private lazy var hidden = message.display(signatures: .hidden)
+    private lazy var text = message.display(signatures: .text)
+
+    init(_ result: (message: ConversationMessage, files: [String])) {
+        message = result.message
+        files = result.files
+    }
+
+    func display(signatures mode: ChatSignatureMode) -> ConversationMessage {
+        switch mode {
+        case .full: message
+        case .hidden: hidden
+        case .text: text
         }
     }
 }
@@ -243,7 +312,7 @@ private struct MailBubble: View {
     let jump: (TimelineItem) -> Void
     let open: () -> Void
     let loaded: () -> Void
-    @ViewState private var preview: (message: ConversationMessage, files: [String])?
+    @ViewState private var preview: BubblePreview?
     @ViewState private var failed = false
     @ViewState private var expanded = false
     @ViewState private var showSignature = false
@@ -382,8 +451,12 @@ private struct MailBubble: View {
             guard visible, preview == nil else { return }
             let result = await model.conversationPreview(for: item)
             guard !Task.isCancelled else { return }
-            preview = result
-            failed = result == nil
+            if let result {
+                preview = BubblePreview(result)
+                if failed { failed = false }
+            } else {
+                failed = true
+            }
         }
         .onChange(of: preview != nil || failed) { _, ready in if ready { loaded() } }
         .onChange(of: model.chatSignatureMode) { _, _ in showSignature = false }
@@ -412,11 +485,12 @@ private struct MailBubble: View {
     }
 
     @ViewBuilder private var message: some View {
-        let content = preview?.message.display(signatures: showSignature ? .full : model.chatSignatureMode)
+        let content = preview?.display(signatures: showSignature ? .full : model.chatSignatureMode)
         let parts = expanded || showSignature ? content?.parts : content?.collapsed ?? content?.parts
         if let parts, !parts.isEmpty {
             let firstRemote = parts.firstIndex(where: \.isRemotePicture)
-            ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+            ForEach(parts.indices, id: \.self) { index in
+                let part = parts[index]
                 switch part {
                 case .text(let text):
                     messageText(text)

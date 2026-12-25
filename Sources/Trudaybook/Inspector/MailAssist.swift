@@ -1,7 +1,7 @@
 import SwiftUI
 import TrudaybookCore
 
-/// Свёрнутая плашка «Кратко» над письмом: раскрыли — Trunook пересказывает.
+/// Свёрнутая плашка «Кратко» над письмом.
 ///
 /// Свёрнута всегда, пока её не раскроют: пересказ — это письмо, отданное
 /// модели, и делать это без просьбы человека незачем. Готовый пересказ
@@ -86,9 +86,10 @@ struct SummaryPlaque: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: Space.xl) {
-                    if code == "disabled" {
-                        Button("Открыть настройки") { SettingsWindow.show(model: model, tab: .trunook) }
-                    } else {
+                    if code == "disabled" || code == "noModel" || code == "offline" {
+                        Button("Открыть настройки") { SettingsWindow.show(model: model, tab: .ai) }
+                    }
+                    if code != "disabled" {
                         Button("Попробовать снова") { model.summarize(item, again: true) }
                     }
                 }

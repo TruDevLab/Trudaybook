@@ -88,6 +88,7 @@ struct MainView: View {
                 Spacer(minLength: 0)
                 CreateButton().tourSpot(.create)
             }
+            .controlGlassGroup()
             .padding(.leading, Self.barLeading)
             .padding(.trailing, Space.sm)
             .frame(height: Self.barHeight)
@@ -233,6 +234,7 @@ struct MainView: View {
         // Место заголовка окна — тоже наше (см. `applicationDidFinishLaunching`).
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: minimumMainWidth)
+        .task(id: model.sentRequest) { await model.loadConversationSent() }
         .onAppear { updateWindowMinimum() }
         .onChange(of: model.dashboardHome) { updateWindowMinimum() }
         .onChange(of: model.section) { updateWindowMinimum() }
@@ -601,7 +603,7 @@ struct PhoneButton: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .glassCapsule()
         .labelHelp(phone.unseenMissed > 0 ? String(localized: "Телефон: пропущенных — \(phone.unseenMissed) (⌥⌘P)")
                                          : String(localized: "Телефон (⌥⌘P)"))
@@ -659,6 +661,7 @@ struct ActionBar: View {
             CreateButton()
                 .tourSpot(.create)
         }
+        .controlGlassGroup()
         .padding(.horizontal, Space.sm)
         .padding(.leading, MainView.barLeading)
         .frame(height: MainView.barHeight)
@@ -814,7 +817,7 @@ struct ActionDropButton: View {
                 .scaleEffect(isTargeted ? 1.05 : 1)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .onHover { inside in withAnimation(HoverMotion.animation) { isHovered = inside } }
         .opacity(availability?.isEnabled == false ? 0.45 : 1)
         .help(helpText)
@@ -827,7 +830,7 @@ struct ActionDropButton: View {
 
     private var helpText: String {
         if case .disabled(let reason) = availability { return reason }
-        return String(localized: "\(action.title) — перетащите сюда элемент или нажмите ⌘\(String(action.key).uppercased())")
+        return String(localized: "\(action.title) — перетащите сюда элемент или нажмите \(action.shortcut)")
     }
 }
 
@@ -899,6 +902,7 @@ struct DayHeader: View {
             }
             .glassBar(height: Self.barHeight)
         }
+        .controlGlassGroup()
     }
 
     /// Строка дня ниже панели действий — и капсулы ниже.
@@ -924,9 +928,8 @@ struct BarIconButton: View {
                 .modifier(GlassButtonSurface(hovered: hovered && isEnabled))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .keyboardFocusRing()
-        .opacity(isEnabled ? 1 : Alpha.disabled)
         .onHover { hovered = $0 }
         .labelHelp(help)
     }
@@ -949,9 +952,8 @@ struct BarTextButton: View {
                 .modifier(GlassButtonSurface(hovered: hovered && isEnabled))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ToolbarPressStyle())
         .keyboardFocusRing()
-        .opacity(isEnabled ? 1 : Alpha.disabled)
         .onHover { hovered = $0 }
         .help(help)
     }
