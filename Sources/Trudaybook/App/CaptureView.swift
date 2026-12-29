@@ -497,7 +497,7 @@ private struct CaptureFields: View {
             } else if session.proposal == nil {
                 Button { session.formulate() } label: { Label("Сформулировать", systemImage: "sparkles") }
                     .buttonStyle(.borderless)
-                    .help("Сформулировать локально с помощью Ollama")
+                    .help("Сформулировать с помощью модели на этом Mac")
             }
             Spacer()
             if session.saving { ProgressView().controlSize(.small) }

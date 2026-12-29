@@ -59,6 +59,8 @@ struct EWSFolder: Sendable, Equatable {
     var parentID: String?
     var name: String
     var folderClass: String?
+    var unreadCount: Int? = nil
+    var totalCount: Int? = nil
 
     /// Только почтовые папки: календарь, контакты и задачи — не сюда.
     var isMail: Bool {
@@ -192,6 +194,13 @@ enum EWSRequest {
             """)
     }
 
+    static func markAllRead(inFolder id: String) -> String {
+        """
+        <m:MarkAllItemsAsRead><m:ReadFlag>true</m:ReadFlag><m:SuppressReadReceipts>true</m:SuppressReadReceipts>\
+        <m:FolderIds>\(folderRef(id))</m:FolderIds></m:MarkAllItemsAsRead>
+        """
+    }
+
     /// Пометить отвеченным так, как это делает Outlook: последнее действие —
     /// ответ (или ответ всем), значок стрелки и время ответа.
     static func markAnswered(_ id: String, all: Bool, at time: Date) -> String {
@@ -281,20 +290,26 @@ enum EWSRequest {
 
     // MARK: - Папки
 
-    static func findFolders() -> String {
+    static func findFolders(offset: Int) -> String {
         """
         <m:FindFolder Traversal="Deep"><m:FolderShape><t:BaseShape>IdOnly</t:BaseShape><t:AdditionalProperties>\
         <t:FieldURI FieldURI="folder:DisplayName"/><t:FieldURI FieldURI="folder:FolderClass"/>\
-        <t:FieldURI FieldURI="folder:ParentFolderId"/></t:AdditionalProperties></m:FolderShape>\
+        <t:FieldURI FieldURI="folder:ParentFolderId"/><t:FieldURI FieldURI="folder:UnreadCount"/>\
+        <t:FieldURI FieldURI="folder:TotalCount"/>\
+        </t:AdditionalProperties></m:FolderShape>\
+        <m:IndexedPageFolderView MaxEntriesReturned="200" Offset="\(offset)" BasePoint="Beginning"/>\
         <m:ParentFolderIds>\(folderRef("msgfolderroot"))</m:ParentFolderIds></m:FindFolder>
         """
     }
 
     /// Id особых папок — чтобы узнать их в общем списке.
-    static func getFolders(_ distinguishedIDs: [String]) -> String {
-        """
-        <m:GetFolder><m:FolderShape><t:BaseShape>IdOnly</t:BaseShape></m:FolderShape>\
-        <m:FolderIds>\(distinguishedIDs.map(folderRef).joined())</m:FolderIds></m:GetFolder>
+    static func getFolders(_ ids: [String], withCounts: Bool = false) -> String {
+        let counts = withCounts
+            ? #"<t:AdditionalProperties><t:FieldURI FieldURI="folder:UnreadCount"/><t:FieldURI FieldURI="folder:TotalCount"/></t:AdditionalProperties>"#
+            : ""
+        return """
+        <m:GetFolder><m:FolderShape><t:BaseShape>IdOnly</t:BaseShape>\(counts)</m:FolderShape>\
+        <m:FolderIds>\(ids.map(folderRef).joined())</m:FolderIds></m:GetFolder>
         """
     }
 
@@ -399,15 +414,47 @@ enum EWSRequest {
     static func parseFolders(_ response: XMLTreeNode) throws -> [EWSFolder] {
         guard let message = try responseMessages(response).first else { return [] }
         guard isSuccess(message) else { throw failure(message) }
-        return message.first("Folders")?.children.compactMap { node in
-            guard let id = node.child("FolderId")?.attributes["Id"] else { return nil }
-            return EWSFolder(
-                id: id,
-                parentID: node.child("ParentFolderId")?.attributes["Id"],
-                name: node.child("DisplayName")?.text ?? "",
-                folderClass: node.child("FolderClass")?.text
-            )
-        } ?? []
+        return message.first("Folders")?.children.compactMap(parseFolder) ?? []
+    }
+
+    static func parseFolderPage(_ response: XMLTreeNode, offset: Int) throws -> (folders: [EWSFolder], next: Int?) {
+        guard let message = try responseMessages(response).first else {
+            throw MailNetworkError.protocolError(String(localized: "пустой ответ"))
+        }
+        guard isSuccess(message) else { throw failure(message) }
+        guard let root = message.child("RootFolder") else {
+            throw MailNetworkError.protocolError(String(localized: "пустой ответ"))
+        }
+        let nodes = root.child("Folders")?.children ?? []
+        let folders = nodes.compactMap(parseFolder)
+        let last = root.attributes["IncludesLastItemInRange"]
+        guard last == "false" || last == "0" else { return (folders, nil) }
+        let next = root.attributes["IndexedPagingOffset"].flatMap(UInt32.init).map(Int.init) ?? (offset + nodes.count)
+        guard next > offset, !nodes.isEmpty else { throw MailNetworkError.protocolError("EWS FindFolder") }
+        return (folders, next)
+    }
+
+    private static func parseFolder(_ node: XMLTreeNode) -> EWSFolder? {
+        guard let id = node.child("FolderId")?.attributes["Id"] else { return nil }
+        return EWSFolder(id: id, parentID: node.child("ParentFolderId")?.attributes["Id"],
+                         name: node.child("DisplayName")?.text ?? "", folderClass: node.child("FolderClass")?.text,
+                         unreadCount: folderCount(node, field: "UnreadCount"),
+                         totalCount: folderCount(node, field: "TotalCount"))
+    }
+
+    /// В GetFolder ответы идут в порядке запроса, включая отказы по отдельным папкам.
+    static func parseFolderCounts(_ response: XMLTreeNode) throws -> [MailFolder.Counts?] {
+        try responseMessages(response).map { message in
+            guard isSuccess(message), let node = message.child("Folders")?.children.first else { return nil }
+            return MailFolder.Counts(unread: folderCount(node, field: "UnreadCount"),
+                                     total: folderCount(node, field: "TotalCount"))
+        }
+    }
+
+    private static func folderCount(_ node: XMLTreeNode, field: String) -> Int? {
+        guard let count = node.child(field).flatMap({ Int32($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }),
+              count >= 0 else { return nil }
+        return Int(count)
     }
 
     /// Id особых папок по порядку запроса; несуществующая — `nil`.

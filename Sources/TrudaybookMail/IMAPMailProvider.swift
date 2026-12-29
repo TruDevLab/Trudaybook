@@ -35,6 +35,9 @@ public actor IMAPMailProvider: MailProvider {
     private var operationWaiters: [CheckedContinuation<Void, Never>] = []
     private var mailboxes: [IMAPMailbox] = []
     private var mailboxesListedAt = Date.distantPast
+    private var folderCounts: [String: MailFolder.Counts] = [:]
+    private var unreadLoadedAt = Date.distantPast
+    private var dirtyUnread = Set<String>()
     /// С какого дня письма лежат в кэше. Раньше — дозагружаются по запросу.
     private var syncedSince: Date
     private var dashboardHistorySync: (from: Date, at: Date)?
@@ -147,8 +150,9 @@ public actor IMAPMailProvider: MailProvider {
         await client.setLog(log)
         try await client.connect()
         try await client.login(user: account.imapUser, password: password)
-        loggedIn = true
         try await listMailboxes()
+        unreadLoadedAt = .distantPast
+        loggedIn = true
     }
 
     private func listMailboxes() async throws {
@@ -308,6 +312,10 @@ public actor IMAPMailProvider: MailProvider {
         try await loadBody(itemID, markRead: false)
     }
 
+    public func cachedExcerpt(of itemID: String) async -> String? {
+        await cache.excerpt(of: itemID, account: account.id)
+    }
+
     private func loadBody(_ itemID: String, markRead: Bool) async throws -> MailBody {
         guard let (mailbox, uid) = Self.parse(itemID) else { throw MailNetworkError.protocolError(String(localized: "чужое письмо")) }
         if let raw = cache.body(uid: uid, mailbox: mailbox, account: account.id) {
@@ -336,11 +344,23 @@ public actor IMAPMailProvider: MailProvider {
         try await perform {
             try await select(mailbox)
             try await client.uidStore([uid], read ? "+FLAGS.SILENT (\\Seen)" : "-FLAGS.SILENT (\\Seen)")
+            dirtyUnread.insert(mailbox)
             if let latest = cache.message(uid: uid, mailbox: mailbox, account: account.id) {
                 var flags = latest.flags.filter { $0.caseInsensitiveCompare("\\Seen") != .orderedSame }
                 if read { flags.append("\\Seen") }
                 try cache.updateFlags([uid: flags], mailbox: mailbox, account: account.id)
             }
+        }
+    }
+
+    public func markAllRead(inFolder folderID: String) async throws {
+        try await perform {
+            let selection = try await client.select(folderID)
+            guard !selection.readOnly else { throw ReadFlagError.unsupported }
+            if selection.exists > 0 { try await client.markSelectedMailboxRead() }
+            dirtyUnread.insert(folderID)
+            try checkVersion(selection.uidValidity, mailbox: folderID)
+            try cache.markFolderRead(folderID, account: account.id)
         }
     }
 
@@ -370,6 +390,7 @@ public actor IMAPMailProvider: MailProvider {
         try await perform {
             try await select(mailbox)
             try await client.uidMove([uid], to: archive)
+            dirtyUnread.formUnion([mailbox, archive])
         }
         try cache.markMoved([uid], mailbox: mailbox, account: account.id)
         changeHandler?()
@@ -395,6 +416,7 @@ public actor IMAPMailProvider: MailProvider {
             }
             try await verifyMoveSource(source)
             var copy = try await client.uidMoveOne(uid, to: folderID)
+            dirtyUnread.formUnion([folder, folderID])
             defer { changeHandler?() }
             if copy == nil { copy = try? await findMovedMessage(source, in: folderID) }
             do {
@@ -449,6 +471,7 @@ public actor IMAPMailProvider: MailProvider {
         try await perform {
             try await select(mailbox)
             try await client.uidMove([uid], to: "INBOX")
+            dirtyUnread.formUnion([mailbox, "INBOX"])
         }
         try cache.delete([uid], mailbox: mailbox, account: account.id)
         if let messageID { try cache.deleteMoved(messageID: messageID, mailbox: "INBOX", account: account.id) }
@@ -470,6 +493,7 @@ public actor IMAPMailProvider: MailProvider {
         try await perform {
             try await select(mailbox)
             try await client.uidMove([uid], to: trash)
+            dirtyUnread.formUnion([mailbox, trash])
         }
         try cache.delete([uid], mailbox: mailbox, account: account.id)
         changeHandler?()
@@ -508,6 +532,7 @@ public actor IMAPMailProvider: MailProvider {
                     let copy = mail.bcc.isEmpty ? data : MessageBuilder.build(mail, from: account.me, messageID: messageID, includeBcc: true)
                     try await client.append(copy, to: sent)
                 }
+                dirtyUnread.insert(sent)
             }
         }
         changeHandler?()
@@ -538,6 +563,7 @@ public actor IMAPMailProvider: MailProvider {
             try await client.append(data, to: drafts, flags: "(\\Seen \\Draft)")
             let old = Array(Set(found + [previous.uid].compactMap { $0 }))
             try await client.uidExpunge(old)
+            dirtyUnread.insert(drafts)
             return old
         }
         if !old.isEmpty { try? cache.delete(old, mailbox: drafts, account: account.id) }
@@ -556,6 +582,7 @@ public actor IMAPMailProvider: MailProvider {
                 old += try await client.uidSearch("HEADER Message-ID \(IMAPArgument.quoted("<\(messageID)>"))")
             }
             try await client.uidExpunge(old)
+            dirtyUnread.insert(drafts)
             return old
         }
         if !old.isEmpty { try? cache.delete(old, mailbox: drafts, account: account.id) }
@@ -572,12 +599,10 @@ public actor IMAPMailProvider: MailProvider {
     // MARK: - Папки и поиск
 
     public func folders() async throws -> [MailFolder] {
-        // Папки заводят и переименовывают в других программах — список
-        // перечитывается, как у Exchange (`EWSMailProvider.folderListLifetime`).
-        try await perform {
-            if Date().timeIntervalSince(mailboxesListedAt) > EWSMailProvider.folderListLifetime {
-                try await listMailboxes()
-            }
+        do {
+            try await perform { try await loadFolderUnread() }
+        } catch {
+            if mailboxes.isEmpty || error is CancellationError { throw error }
         }
         let order: [MailFolder.Role] = [.inbox, .sent, .archive, .drafts, .junk, .trash, .other]
         return mailboxes.filter(\.isSelectable).map { mailbox in
@@ -587,12 +612,59 @@ public actor IMAPMailProvider: MailProvider {
             // Архивом выбрана своя папка — у неё остаётся собственное имя.
             let chosenArchive = role == .archive && mailbox.rawName == account.archiveFolder
             let name = chosenArchive ? mailbox.displayName : (Self.title(for: role) ?? mailbox.displayName)
-            return MailFolder(id: mailbox.rawName, name: name, role: role, path: path)
+            let counts = folderCounts[IMAPClient.mailboxStatusKey(mailbox.rawName)]
+            return MailFolder(id: mailbox.rawName, name: name, role: role, path: path,
+                              unreadCount: counts?.unread, totalCount: counts?.total)
         }
         .sorted { lhs, rhs in
             let left = order.firstIndex(of: lhs.role) ?? order.count
             let right = order.firstIndex(of: rhs.role) ?? order.count
             return left == right ? lhs.path.localizedCompare(rhs.path) == .orderedAscending : left < right
+        }
+    }
+
+    /// Выполняется в очереди IMAP: между запросом числа и его записью
+    /// другая операция не успеет поменять флаги или перенести письмо.
+    private func loadFolderUnread() async throws {
+        let lifetime = EWSMailProvider.folderListLifetime
+        let full = Date().timeIntervalSince(unreadLoadedAt) >= lifetime
+        if full {
+            var listing: (mailboxes: [IMAPMailbox], counts: [String: MailFolder.Counts])?
+            do {
+                listing = try await client.listMailboxesWithCounts()
+            } catch MailNetworkError.server(_) {
+                // Некоторые серверы объявляют расширение, но отклоняют команду.
+                guard await client.isConnected else { throw MailNetworkError.closed }
+            }
+            if let listing {
+                mailboxes = listing.mailboxes
+                mailboxesListedAt = Date()
+                folderCounts.merge(listing.counts) { previous, fresh in previous.merging(fresh) }
+            } else if Date().timeIntervalSince(mailboxesListedAt) >= lifetime {
+                try await listMailboxes()
+            }
+            let selectable = mailboxes.filter(\.isSelectable)
+            let keys = Set(selectable.map { IMAPClient.mailboxStatusKey($0.rawName) })
+            folderCounts = folderCounts.filter { keys.contains($0.key) }
+            // Если сервер пропустил STATUS в пакетном ответе, спрашиваем папку отдельно.
+            dirtyUnread = Set(selectable.map(\.rawName).filter {
+                let counts = listing?.counts[IMAPClient.mailboxStatusKey($0)]
+                return counts?.unread == nil || counts?.total == nil
+            })
+            unreadLoadedAt = Date()
+        }
+        for mailbox in dirtyUnread.sorted() {
+            try Task.checkCancellation()
+            do {
+                if let counts = try await client.folderCounts(in: mailbox) {
+                    let key = IMAPClient.mailboxStatusKey(mailbox)
+                    folderCounts[key] = folderCounts[key, default: .init()].merging(counts)
+                }
+            } catch MailNetworkError.server(_) {
+                // Отказ в одной папке не должен скрывать остальные.
+                guard await client.isConnected else { throw MailNetworkError.closed }
+            }
+            dirtyUnread.remove(mailbox)
         }
     }
 

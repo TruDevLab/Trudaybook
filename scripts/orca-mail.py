@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 OLLAMA = "http://127.0.0.1:11434"
-MODEL = "qwen3:8b"
+MODEL = "qwen3:4b-instruct"
 MAIL_TOOLS = {"search_inbox", "read_message", "prepare_reply", "archive_message",
               "list_calendar_events", "prepare_event"}
 SYSTEM = (
@@ -147,7 +147,7 @@ def ask(inbox, prompt):
     for _ in range(5):
         reply = local_json("/api/chat", {
             "model": MODEL, "messages": messages, "tools": inbox.tools,
-            "stream": False, "think": False, "options": {"num_ctx": 8192, "num_predict": 1024},
+            "stream": False, "options": {"num_ctx": 8192, "num_predict": 1024},
         })["message"]
         calls = reply.get("tool_calls", [])
         if not calls:

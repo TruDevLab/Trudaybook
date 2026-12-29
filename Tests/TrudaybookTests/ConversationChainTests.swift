@@ -12,6 +12,46 @@ struct ConversationChainTests {
         return TimelineItem(id: "\(n)", title: title, time: Date(timeIntervalSince1970: Double(n)), detail: .mail(info))
     }
 
+    @Test("Подсказка учитывает только предыдущие реплики нужного ящика и убирает повторы цитат")
+    func typingContext() async {
+        func letter(_ n: Int, _ title: String, _ text: String, account: String = "work", parent: String? = nil) -> TimelineItem {
+            var item = mail(n, title, account: account, parent: parent)
+            if case .mail(var info) = item.detail { info.snippet = text; item.detail = .mail(info) }
+            return item
+        }
+        let anchor = letter(7, "Re: Смета", "Устаревший фрагмент", parent: "3@x")
+        let history = [
+            letter(1, "Смета", "Нужны цены."),
+            letter(2, "Отпуск", "Другая тема."),
+            letter(3, "Re: Смета", "До пятницы.\n> Нужны цены.", parent: "1@x"),
+            letter(4, "Re: Смета", "Другой ящик.", account: "home", parent: "3@x"),
+            letter(5, "Re: Смета", "Удалено.", parent: "3@x"),
+            letter(6, "Re: Смета", "Соседняя переписка без ссылок."),
+            letter(8, "Re: Смета", "Более поздний ответ.", parent: "7@x")
+        ]
+        let provider = DemoMailProvider(clock: { Date(timeIntervalSince1970: 1_790_182_800) })
+        let result = await MailCompletionHistory.texts(for: anchor, original: "Какая сумма?", among: history,
+                                                       provider: provider) { $0.id != "5" }
+        #expect(result == ["Какая сумма?", "До пятницы.", "Нужны цены."])
+    }
+
+    @Test("При отсутствии прямого родителя используем References без соседней ветки и без повторов")
+    func typingReferences() async {
+        var root = mail(1, "Договор", parent: "1@x")
+        var sibling = mail(2, "Re: Договор", parent: "1@x")
+        let reply = mail(4, "Re: Договор", parent: "missing", refs: ["<1@X>", "missing"])
+        if case .mail(var info) = root.detail { info.snippet = "Договор приложен."; root.detail = .mail(info) }
+        if case .mail(var info) = sibling.detail { info.snippet = "Другой вопрос."; sibling.detail = .mail(info) }
+        let provider = DemoMailProvider(clock: { Date(timeIntervalSince1970: 1_790_182_800) })
+        let result = await MailCompletionHistory.texts(for: reply, original: "Подпишем?", among: [root, sibling],
+                                                       provider: provider) { _ in true }
+        #expect(result == ["Подпишем?", "Договор приложен."])
+        let orphan = mail(5, "Re: Договор")
+        let isolated = await MailCompletionHistory.texts(for: orphan, original: "Привет!", among: [root, sibling],
+                                                         provider: provider) { _ in true }
+        #expect(isolated == ["Привет!"])
+    }
+
     @Test func includeThirdPartyButNotPersonsOtherTopicsOrMailbox() {
         let first = mail(1, "Старт")
         let samePeer = mail(2, "Цена")

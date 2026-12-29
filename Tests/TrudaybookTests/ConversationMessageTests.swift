@@ -6,6 +6,31 @@ import Testing
 struct ConversationMessageTests {
     private let bytes = Data([137, 80, 78, 71, 13, 10, 26, 10])
 
+    @Test("В чат передаётся разметка таблицы, а границы подписи и цитаты остаются известны")
+    func formattedTable() throws {
+        let body = MailBody(html: """
+            <p><strong>&#128680; Сводка</strong></p>
+            <table><tr><th colspan="2">Статус</th></tr>
+            <tr><td>План</td><td><em>Готов</em></td></tr></table>
+            <p><a href="https://example.test/plan">Подробнее</a></p>
+            <div class="gmail_signature">Команда проекта</div>
+            <p>Анна пишет:</p><p>Старая сводка</p>
+            """, text: "Сводка. План готов.")
+        let message = ConversationMessage(body)
+        let formatted = try #require(message.formatting)
+        #expect(formatted.html.contains(#"<th colspan="2">"#))
+        #expect(formatted.html.contains("<em>Готов</em>"))
+        #expect(formatted.html.contains(#"href="https://example.test/plan""#))
+        #expect(formatted.currentText?.contains("🚨 Сводка") == true)
+        #expect(formatted.currentText?.contains("Старая сводка") == false)
+        #expect(formatted.beforeSignature?.contains("Команда проекта") == false)
+        #expect(message.hasSignature)
+    }
+
+    @Test func numericReferencesDecodeOnce() {
+        #expect(MailModel.stripHTML("&#128680; &#x1F534; &amp;#64; &#0;") == "🚨 🔴 &#64; &#0;")
+    }
+
     private func mail(html: String? = nil) -> MailBody {
         var lines = [
             "Content-Type: multipart/related; boundary=rel", "",

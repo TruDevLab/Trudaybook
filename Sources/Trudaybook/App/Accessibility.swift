@@ -13,8 +13,13 @@ extension View {
     /// Подсказка и название для VoiceOver — у кнопки, на которой только значок.
     /// Строку — через `String(localized:)`: свои функции компилятор
     /// в выгрузку перевода не берёт.
-    func labelHelp<S: StringProtocol>(_ text: S) -> some View {
-        help(text).accessibilityLabel(Text(text))
+    @ViewBuilder
+    func labelHelp<S: StringProtocol>(_ text: S, visibleOnHover: Bool = false) -> some View {
+        if visibleOnHover {
+            modifier(VisibleHoverTitle(title: String(text))).accessibilityLabel(Text(text))
+        } else {
+            help(text).accessibilityLabel(Text(text))
+        }
     }
 
     /// Вид, который нажимается жестом, — для VoiceOver кнопка с тем же действием.
@@ -28,6 +33,43 @@ extension View {
     func actsAsRow(_ actionName: String, action: @escaping () -> Void) -> some View {
         accessibilityElement(children: .contain)
             .accessibilityAction(named: Text(actionName), action)
+    }
+}
+
+/// Название под компактным значком, внутри окна и без сдвига соседних кнопок.
+private struct VisibleHoverTitle: ViewModifier {
+    let title: String
+    @ViewState private var hovered = false
+
+    private static let snapshotTitle: String? = {
+        let arguments = CommandLine.arguments
+        let prefix = "title:"
+        guard arguments.contains("--demo"), arguments.contains("--snapshot"),
+              let flag = arguments.firstIndex(of: "--hover"),
+              let argument = arguments.dropFirst(flag + 1).first, argument.hasPrefix(prefix) else { return nil }
+        return String(argument.dropFirst(prefix.count))
+    }()
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovered = $0 }
+            .overlay {
+                if hovered || Self.snapshotTitle == title {
+                    GeometryReader { button in
+                        Text(title)
+                            .font(.app(.label, weight: .medium))
+                            .fixedSize()
+                            .padding(.horizontal, Space.sm)
+                            .padding(.vertical, Space.xs)
+                            .background(Fill.hoverTitle, in: RoundedRectangle(cornerRadius: Radius.sm))
+                            .overlay { RoundedRectangle(cornerRadius: Radius.sm).strokeBorder(Fill.stroke) }
+                            .frame(width: button.size.width, alignment: .trailing)
+                            .offset(y: button.size.height + Space.xs)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
     }
 }
 

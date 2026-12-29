@@ -30,7 +30,7 @@ public enum MailAdvice {
                 "additionalProperties": false]
     }
 
-    public static func prompt(source: String, draft: String) -> [Ollama.Message] {
+    public static func prompt(source: String, draft: String, compareTopics: Bool = false) -> [Ollama.Message] {
         let data = ["source": MailModel.excerpt(source, limit: maxSource), "draft": draft]
         let input = try! JSONSerialization.data(withJSONObject: data, options: [.sortedKeys, .withoutEscapingSlashes])
         let russian = draft.range(of: #"\p{Cyrillic}"#, options: .regularExpression) != nil
@@ -50,7 +50,11 @@ public enum MailAdvice {
         Use concern = none for unrelated. Acknowledging an uncertain deadline is appropriate.
         phrase: quote the problematic words from draft exactly in their original language. Leave empty for none. JSON only.
         """
-        return [.init(.system, rules), .init(.user, String(decoding: input, as: UTF8.self))]
+        let detail = russian
+            ? "Сначала сравни, о чём source и о чём draft. Если у них разные предметы обсуждения и draft никак не реагирует на source, выбери unrelated."
+            : "First compare the subjects of source and draft. If the subjects differ and draft does not address source in any way, choose unrelated."
+        let system = compareTopics && !source.isEmpty ? rules + "\n" + detail : rules
+        return [.init(.system, system), .init(.user, String(decoding: input, as: UTF8.self))]
     }
 
     public static func assessment(_ raw: String, source: String, draft: String) -> Assessment? {

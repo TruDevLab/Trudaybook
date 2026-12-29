@@ -1,5 +1,5 @@
 APP      := Trudaybook
-VERSION  := 1.6.0
+VERSION  := 1.7.0
 # Номер сборки растёт со временем: так две сборки одной версии различимы.
 BUILDNO  := $(shell date +%y%m%d%H%M)
 # В macOS лежит GNU Make 3.81: `.SHELLFLAGS` он молча игнорирует, поэтому
@@ -58,6 +58,7 @@ bundle: check-identity build
 	@cp "$(BIN)/$(APP)" $(BUNDLE)/Contents/MacOS/$(APP)
 	@cp Resources/Info.plist $(BUNDLE)/Contents/Info.plist
 	@cp Resources/Trudaybook.icns $(BUNDLE)/Contents/Resources/Trudaybook.icns
+	@cp Resources/TrudaybookMail.wav Resources/TrudaybookMeeting.wav $(BUNDLE)/Contents/Resources/
 	@rm -rf $(BUNDLE)/Contents/Resources/Backgrounds
 	@cp -R Resources/Backgrounds $(BUNDLE)/Contents/Resources/Backgrounds
 	@for lang in Resources/*.lproj; do rm -rf $(BUNDLE)/Contents/Resources/$$(basename $$lang); cp -R $$lang $(BUNDLE)/Contents/Resources/; done
@@ -72,7 +73,11 @@ bundle: check-identity build
 	@for lang in Resources/*.lproj; do cp -R $$lang $(APPEX)/Contents/Resources/; done
 	@/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" -c "Set :CFBundleVersion $(BUILDNO)" \
 		$(APPEX)/Contents/Info.plist
+ifeq ($(CONF),release)
+	@strip -S "$(BUNDLE)/Contents/MacOS/$(APP)" "$(APPEX)/Contents/MacOS/TrudaybookWidgets"
+endif
 	@xattr -cr $(BUNDLE)
+	@/bin/bash scripts/build-inference.sh "$(BUNDLE)" "$(IDENTITY)"
 	@codesign --force --sign "$(IDENTITY)" --timestamp=none \
 		--entitlements Widgets/TrudaybookWidgets.entitlements $(APPEX)
 	@codesign --force --sign "$(IDENTITY)" --timestamp=none \

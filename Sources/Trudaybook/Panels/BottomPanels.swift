@@ -35,13 +35,13 @@ struct ItemRow: View {
     var expanded = false
     var fixedMailHeight = false
     var onSelect: (() -> Void)?
-    @ViewState private var loadedPreview: (id: String, text: String)?
+    @ViewState private var loadedPreview: (id: String, preview: ListMailPreview)?
     @ViewState private var wideRow = false
     @AppStorage("mailListDensity") private var density: MailListDensity = .normal
 
     private func preview(of letter: TimelineItem) -> String {
         if let text = letter.mail?.snippet, !text.isEmpty { return text }
-        return loadedPreview?.id == letter.id ? loadedPreview?.text ?? "" : ""
+        return loadedPreview?.id == letter.id ? loadedPreview?.preview.text ?? "" : ""
     }
 
     var body: some View {
@@ -52,6 +52,7 @@ struct ItemRow: View {
         // Родитель показывает непрочитанное во всём диалоге, конверт — состояние самого письма.
         let unread = item.kind == .mail && (!model.isRead(item) || (!isMember && thread.map(model.hasUnread) == true))
         let priority = model.priority(of: item)
+        let fill = selected && item.kind == .mail ? Fill.mailSelection : unread ? Fill.accentFaint : .clear
 
         Group {
             if let conversation {
@@ -70,9 +71,9 @@ struct ItemRow: View {
                 let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
                                                    bottomTrailingRadius: bottom, topTrailingRadius: top)
                 shape.fill(Fill.hover)
-                    .overlay(shape.fill(unread ? Fill.accentFaint : .clear))
-            } else if unread {
-                RoundedRectangle(cornerRadius: Radius.sm).fill(Fill.accentFaint)
+                    .overlay(shape.fill(fill))
+            } else if selected || unread {
+                RoundedRectangle(cornerRadius: Radius.sm).fill(fill)
             }
         }
         .overlay(alignment: .leading) {
@@ -97,11 +98,11 @@ struct ItemRow: View {
             onSelect?()
         }, select: {
             let flags = NSEvent.modifierFlags
-            model.click(item, extend: flags.contains(.shift), toggle: flags.contains(.command))
+            model.click(item, extend: flags.contains(.shift), toggle: flags.contains(.command), thread: thread)
             onSelect?()
         }))
         .actsAsRow(String(localized: "Выбрать")) {
-            model.click(item, extend: false, toggle: false)
+            model.click(item, extend: false, toggle: false, thread: thread)
             onSelect?()
         }
         .modifier(ListDragSource(item: item))
@@ -109,10 +110,10 @@ struct ItemRow: View {
         // нажатие, которое заодно активирует окно (см. главное окно).
         .allowsWindowActivationEvents(true)
         .contextMenu { ItemContextMenu(item: item) }
-        .task(id: latest.mail?.snippet.isEmpty == true ? latest.id : nil) {
-            if latest.mail?.snippet.isEmpty == true, loadedPreview?.id != latest.id {
-                let text = await model.listPreview(of: latest.id)
-                if !Task.isCancelled, !text.isEmpty { loadedPreview = (latest.id, text) }
+        .task(id: latest.kind == .mail ? latest.id : nil) {
+            guard latest.kind == .mail, loadedPreview?.id != latest.id else { return }
+            if let preview = await model.listMailPreview(for: latest), !Task.isCancelled {
+                loadedPreview = (latest.id, preview)
             }
         }
     }
@@ -126,9 +127,8 @@ struct ItemRow: View {
             Button { model.toggleRead(item) } label: {
                 Avatar(name: name, size: ControlMetrics.primaryAction)
                     .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: model.isRead(item) ? "envelope.open.fill" : "envelope.fill")
+                        MailReadGlyph(isRead: model.isRead(item))
                             .font(.app(.tiny, weight: .medium))
-                            .foregroundStyle(model.isRead(item) ? Palette.secondaryText : Color.accentColor)
                             .padding(Space.xxs)
                             .background(.background, in: Circle())
                     }
@@ -146,6 +146,7 @@ struct ItemRow: View {
                 HStack(spacing: Space.xs) {
                     Text((model.chatsByPerson ? last : item).conversationSubject)
                         .fontWeight(unread ? .semibold : .regular).lineLimit(1)
+                    mentionMark(for: last)
                     Spacer(minLength: 0)
                     rowMarks(status: status, priority: priority, compact: true)
                 }
@@ -189,8 +190,7 @@ struct ItemRow: View {
             // Прочитанное — открытый конверт, новое — закрытый.
             if item.kind == .mail {
                 Button { model.toggleRead(item) } label: {
-                    Image(systemName: model.isRead(item) ? "envelope.open" : "envelope")
-                        .foregroundStyle(Color.accentColor)
+                    MailReadGlyph(isRead: model.isRead(item))
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
@@ -208,6 +208,7 @@ struct ItemRow: View {
                             .font(.system(size: density.textSize + interfaceSize.extra, weight: unread ? .semibold : .regular))
                             .lineLimit(1)
                             .layoutPriority(1)
+                        mentionMark(for: item)
                         if !wideRow {
                             Spacer(minLength: 0)
                             rowMarks(status: status, priority: priority, compact: true)
@@ -229,6 +230,7 @@ struct ItemRow: View {
                         .foregroundStyle(Palette.secondaryText)
                         .lineLimit(1)
                         .fixedSize()
+                    if isMember { mentionMark(for: item) }
                     Spacer(minLength: Space.xs)
                     if !isMember && wideRow {
                         ViewThatFits(in: .horizontal) {
@@ -247,6 +249,15 @@ struct ItemRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder private func mentionMark(for item: TimelineItem) -> some View {
+        if loadedPreview?.id == item.id, loadedPreview?.preview.mentionsMe == true {
+            Image(systemName: "at")
+                .font(.app(.label, weight: .semibold))
+                .foregroundStyle(Palette.warningText)
+                .labelHelp(String(localized: "В письме вас упомянули"))
         }
     }
 
@@ -376,6 +387,15 @@ extension View {
     }
 }
 
+struct MailReadGlyph: View {
+    let isRead: Bool
+
+    var body: some View {
+        Image(systemName: isRead ? "envelope.open" : "envelope.fill")
+            .foregroundStyle(isRead ? Palette.secondaryText : Color.accentColor)
+    }
+}
+
 /// Значок приоритета справа в строке: ⌃⌃ красный, = оранжевый, ⌄ синий.
 struct PriorityMark: View {
     let priority: Priority
@@ -494,11 +514,11 @@ struct MailListPanel: View {
             HStack(spacing: Space.xs) {
                 // Входящие — всегда первой вкладкой: это список по умолчанию.
                 if !primary.contains(where: { $0.id == model.inboxFolderID }) {
-                    tab(String(localized: "Входящие"), count: model.inboxUnread.count, folderID: model.inboxFolderID)
+                    let inbox = model.mainMailFolder(.inbox)
+                    tab(String(localized: "Входящие"), folder: inbox)
                 }
                 ForEach(primary) { folder in
-                    tab(folder.name, count: folder.id == model.inboxFolderID ? model.inboxUnread.count : nil,
-                        folderID: folder.id)
+                    tab(folder.name, folder: folder)
                 }
             }
             .padding(Space.xxs)
@@ -513,14 +533,10 @@ struct MailListPanel: View {
                 ForEach(otherGroups, id: \.name) { group in
                     if let name = group.name {
                         Section(name) {
-                            ForEach(group.folders) { folder in
-                                Button(folder.path) { model.show(list: .folder(folder.id)) }
-                            }
+                            ForEach(group.folders, content: otherFolderButton)
                         }
                     } else {
-                        ForEach(group.folders) { folder in
-                            Button(folder.path) { model.show(list: .folder(folder.id)) }
-                        }
+                        ForEach(group.folders, content: otherFolderButton)
                     }
                 }
             } label: {
@@ -534,6 +550,12 @@ struct MailListPanel: View {
             .padding(.horizontal, Space.sm)
             .background(Capsule().fill(currentOtherName == nil ? .clear : Fill.accentSoft))
         }
+    }
+
+    private func otherFolderButton(_ folder: MailFolder) -> some View {
+        let count = model.mailFolderCountMode.count(folder) ?? 0
+        let title = count > 0 ? "\(folder.path) (\(count.formatted()))" : folder.path
+        return Button(title) { model.show(list: .folder(folder.id)) }
     }
 
     /// Загрузка, порядок и поиск — справа над списком.
@@ -649,8 +671,9 @@ struct MailListPanel: View {
         return String(localized: "Папка пуста")
     }
 
-    /// `folderID` — `nil`, пока сервер не отдал папки: тогда вкладка — Входящие.
-    private func tab(_ title: String, count: Int?, folderID: String?) -> some View {
+    /// `folder` — `nil`, пока сервер не отдал папки: тогда вкладка — Входящие.
+    private func tab(_ title: String, folder: MailFolder?) -> some View {
+        let folderID = folder?.id
         let selected = folderID.map(model.isListing(folderID:)) ?? (model.listMode == .inbox)
         return Button {
             model.show(list: folderID.map { .folder($0) } ?? .inbox)
@@ -660,9 +683,9 @@ struct MailListPanel: View {
                     .font(.callout.weight(selected ? .semibold : .regular))
                     .lineLimit(1)
                     .fixedSize()
-                // Непрочитанные: ноль не показываем — пустая вкладка и так видна.
-                if let count, count > 0 {
-                    Tag(text: "\(count)", tint: Palette.warning, style: .badge)
+                if let folder, let count = model.mailFolderCountMode.count(folder), count > 0 {
+                    Tag(text: count.formatted(), tint: Palette.warning, style: .badge)
+                        .accessibilityLabel(Text(model.mailFolderCountMode.label(count)))
                 }
             }
             .padding(.horizontal, Space.md)
@@ -671,6 +694,7 @@ struct MailListPanel: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .contextMenu { FolderReadMenu(folder: folder) }
     }
 }
 

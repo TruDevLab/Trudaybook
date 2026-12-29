@@ -58,7 +58,7 @@ struct ChatReplyContext: View {
             let text = letter.mail?.snippet ?? ""
             excerpt = String(text.prefix(240).split(whereSeparator: \.isWhitespace).joined(separator: " "))
             if excerpt.isEmpty {
-                let fresh = await model.listPreview(of: letter.id)
+                let fresh = await model.listMailPreview(for: letter)?.text ?? ""
                 if !Task.isCancelled { excerpt = fresh }
             }
         }

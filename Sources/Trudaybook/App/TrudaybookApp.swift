@@ -158,6 +158,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let handled = MainActor.assumeIsolated { () -> Bool in
                 KeyboardInteraction.shared.observe(incoming)
                 guard incoming.type == .keyDown, let self, let model = self.model else { return false }
+                // Esc должен закрыть видимую подсказку раньше кнопки «Отмена» письма.
+                if let field = incoming.window?.firstResponder as? PastingTextView,
+                   field.handleCompletionKey(incoming) { return true }
                 if self.captureSources?.handleLocalKey(incoming) == true { return true }
                 if let palette = QuickPanel.current, incoming.window === palette {
                     return palette.handle(incoming)
@@ -181,6 +184,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let version = model.options.updatePreview { model.updates.preview(version: version) }
         Task {
             await model.start()
+            if model.options.demo, model.options.snapshotPath != nil,
+               Bundle.main.bundleIdentifier == "com.trudaybook.Trudaybook.demo" {
+                let arguments = CommandLine.arguments
+                if let flag = arguments.firstIndex(of: "--builtin-import"), flag + 1 < arguments.count {
+                    await model.ai.probeImport(URL(fileURLWithPath: arguments[flag + 1]))
+                }
+                if arguments.contains("--builtin-probe") { await model.ai.probeBuiltin() }
+            }
             if model.options.demo, CommandLine.arguments.contains("--demo-mail-mcp") { model.setMailMCPAccount(model.mailMCPBoxes.first?.accountID) }
             if model.options.demo, CommandLine.arguments.contains("--demo-calendar-mcp") { model.calendarMCPEnabled = true }
             if !pendingURLs.isEmpty {
@@ -206,6 +217,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if model.options.dayCalendar { model.dayCalendarOpen = true }
             if model.options.phoneCall { model.phone.simulateActive() }
             if model.options.incomingCall { model.phone.simulateIncoming() }
+            if let mode = model.options.meetingAlertPreview { model.meetingAlerts.preview(mode, model: model) }
+            if let mode = model.options.mailAlertPreview { model.previewMailAlert(mode) }
             if model.options.missed > 0 { model.phone.simulateMissed(model.options.missed) }
             if let question = model.options.ask { model.assistant.send(question) }
             if model.options.demo, model.options.interactionProbe {
@@ -288,7 +301,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Редактор встречи — отдельное окно поверх главного.
                 if model.options.demo && model.options.keyProbe != nil { TourWindow.logExample() }
                 model.logDemoCaptureCounts()
-                WindowSnapshot.write(QuickPanel.current ?? capture.window ?? IncomingCallWindow.current ?? menuBar?.popoverWindow ?? EventEditorWindow.current ?? TourWindow.current
+                WindowSnapshot.write(QuickPanel.current ?? capture.window ?? IncomingCallWindow.current ?? model.meetingAlerts.window
+                                     ?? model.notifier.popup.window ?? menuBar?.popoverWindow ?? EventEditorWindow.current ?? TourWindow.current
                                      ?? LetterWindow.current ?? ComposeWindow.current ?? NoteWindow.current ?? SettingsWindow.current
                                      ?? ShortcutsWindow.current
                                      ?? (model.options.demo ? window.attachedSheet : nil)
@@ -407,6 +421,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         mailMCP?.stop()
+        model?.meetingAlerts.stop()
         model?.phone.shutdown()
     }
 }

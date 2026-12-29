@@ -318,6 +318,8 @@ private struct MailBubble: View {
     @ViewState private var showSignature = false
     @ViewState private var showRecipients = false
     @ViewState private var visible = false
+    @ViewState private var formattedHeight: CGFloat?
+    @ViewState private var unavailableFormatting: ChatSignatureMode?
 
     var body: some View {
         let mine = item.mail.map { model.isMine($0.from) } ?? false
@@ -335,7 +337,7 @@ private struct MailBubble: View {
                 }
                 if model.mailReadMode == .manual {
                     Button { model.toggleRead(item) } label: {
-                        Image(systemName: model.isRead(item) ? "envelope.open" : "envelope")
+                        MailReadGlyph(isRead: model.isRead(item))
                             .padding(Space.xxs).contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
@@ -458,19 +460,29 @@ private struct MailBubble: View {
                 failed = true
             }
         }
-        .onChange(of: preview != nil || failed) { _, ready in if ready { loaded() } }
-        .onChange(of: model.chatSignatureMode) { _, _ in showSignature = false }
+        .onChange(of: previewReady) { _, ready in if ready { loaded() } }
+        .onChange(of: model.chatSignatureMode) { _, _ in showSignature = false; formattedHeight = nil }
+        .onChange(of: showSignature) { _, _ in formattedHeight = nil }
         .onDisappear {
             // Состояние LazyVStack может пережить уход строки за край окна.
             // Не накапливаем в нём исходные файлы всей переписки.
-            if preview?.message.hasEmbeddedPictures == true {
+            if preview?.message.hasEmbeddedPictures == true || preview?.message.formatting != nil {
                 preview = nil
+                formattedHeight = nil
+                unavailableFormatting = nil
             }
         }
     }
 
     private var readAction: String {
         model.isRead(item) ? String(localized: "Пометить непрочитанным") : String(localized: "Пометить прочитанным")
+    }
+
+    private var signatures: ChatSignatureMode { showSignature ? .full : model.chatSignatureMode }
+
+    private var previewReady: Bool {
+        guard let preview else { return failed }
+        return preview.message.formatting == nil || unavailableFormatting == signatures || formattedHeight != nil
     }
 
     @ViewBuilder private func folderMark(_ folder: MailFolder?) -> some View {
@@ -485,22 +497,41 @@ private struct MailBubble: View {
     }
 
     @ViewBuilder private var message: some View {
-        let content = preview?.display(signatures: showSignature ? .full : model.chatSignatureMode)
+        let content = preview?.display(signatures: signatures)
         let parts = expanded || showSignature ? content?.parts : content?.collapsed ?? content?.parts
+        let formatted = unavailableFormatting == signatures ? nil : preview?.message.formatting
+        let hasMore = if formatted != nil {
+            (formattedHeight ?? 0) > ControlMetrics.chatPreviewHeight
+        } else {
+            content?.collapsed != nil
+        }
         if let parts, !parts.isEmpty {
+            if let formatted {
+                let fullHeight = formattedHeight ?? ControlMetrics.fieldHeight
+                MailBodyView(body: MailBody(html: formatted.html), allowRemote: false, messageID: item.id,
+                             onHeight: { height in
+                                 if height > 12_000 { unavailableFormatting = signatures }
+                                 else if height > 0 { formattedHeight = ceil(height) }
+                             },
+                             chatPresentation: ChatHTMLPresentation(formatting: formatted, signatures: signatures),
+                             onFormattingUnavailable: { unavailableFormatting = signatures })
+                    .frame(maxWidth: .infinity)
+                    .frame(height: expanded || showSignature ? fullHeight : min(fullHeight, ControlMetrics.chatPreviewHeight))
+            }
             let firstRemote = parts.firstIndex(where: \.isRemotePicture)
             ForEach(parts.indices, id: \.self) { index in
                 let part = parts[index]
                 switch part {
                 case .text(let text):
-                    messageText(text)
+                    if formatted == nil { messageText(text) }
                 case .picture(let picture):
-                    if allowRemote || !part.isRemotePicture || index == firstRemote {
+                    if (formatted == nil || part.isRemotePicture),
+                       allowRemote || !part.isRemotePicture || index == firstRemote {
                         ConversationPicture(picture: picture, allowRemote: $allowRemote)
                     }
                 }
             }
-            if !showSignature, content?.collapsed != nil {
+            if !showSignature, hasMore {
                 Button(expanded ? String(localized: "Свернуть текст") : String(localized: "Развернуть")) {
                     expanded.toggle()
                 }

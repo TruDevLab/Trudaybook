@@ -84,8 +84,25 @@ public final class CombinedMailProvider: MailProvider {
         try await box(ofItem: itemID).provider.peekBody(of: itemID)
     }
 
+    public func cachedExcerpt(of itemID: String) async -> String? {
+        guard let box = try? box(ofItem: itemID) else { return nil }
+        return await box.provider.cachedExcerpt(of: itemID)
+    }
+
     public func setRead(_ read: Bool, itemID: String) async throws {
         try await box(ofItem: itemID).provider.setRead(read, itemID: itemID)
+    }
+
+    public func markAllRead(inFolder folderID: String) async throws {
+        // Сначала проверяем состав общей папки во всех ящиках.
+        let targets = try await resolve(folderID, requireAll: true)
+        var firstError: Error?
+        for target in targets {
+            try Task.checkCancellation()
+            do { try await target.box.provider.markAllRead(inFolder: target.folder) }
+            catch { firstError = firstError ?? error }
+        }
+        if let firstError { throw firstError }
     }
 
     public func respond(to itemID: String, invitation: Invitation, response: InvitationResponse, comment: String?) async throws {
@@ -171,20 +188,28 @@ public final class CombinedMailProvider: MailProvider {
     public func folders() async throws -> [MailFolder] {
         let many = boxes.count > 1
         // `gather` возвращает папки в порядке ящиков, внутри — как их отдал ящик.
-        let own = try await gather(boxes) { box in
-            try await box.provider.folders().map { folder in
+        let byBox = try await gather(boxes) { box in
+            let folders = try await box.provider.folders().map { folder in
                 var folder = folder
                 folder.id = Self.folderID(account: box.accountID, folder: folder.id)
                 if many { folder.accountName = box.name }
                 return folder
             }
+            return [folders]
         }
+        let own = byBox.flatMap { $0 }
         guard many else { return own }
-        let shared = Self.sharedRoles
-            .filter { role in own.contains { $0.role == role } }
-            .map { role in
-                MailFolder(id: Self.sharedPrefix + role.rawValue, name: Self.sharedTitle(role), role: role)
+        let shared = Self.sharedRoles.compactMap { role -> MailFolder? in
+            // Состав общей папки совпадает с resolve: по одной папке роли из каждого ящика.
+            let sources = byBox.compactMap { $0.first { $0.role == role } }
+            guard !sources.isEmpty else { return nil }
+            func sum(_ field: KeyPath<MailFolder, Int?>) -> Int? {
+                let values = sources.compactMap { $0[keyPath: field] }
+                return byBox.count == boxes.count && values.count == sources.count ? values.reduce(0, +) : nil
             }
+            return MailFolder(id: Self.sharedPrefix + role.rawValue, name: Self.sharedTitle(role), role: role,
+                              unreadCount: sum(\.unreadCount), totalCount: sum(\.totalCount))
+        }
         return shared + own
     }
 
@@ -272,10 +297,10 @@ public final class CombinedMailProvider: MailProvider {
 
     /// Какие папки каких ящиков стоят за идентификатором: одна папка
     /// одного ящика или папка этой роли в каждом ящике.
-    private func resolve(_ folderID: String) async throws -> [Target] {
+    private func resolve(_ folderID: String, requireAll: Bool = false) async throws -> [Target] {
         if folderID.hasPrefix(Self.sharedPrefix) {
             let role = MailFolder.Role(rawValue: String(folderID.dropFirst(Self.sharedPrefix.count)))
-            return try await gather(boxes) { box -> [Target] in
+            return try await gather(boxes, requireAll: requireAll) { box -> [Target] in
                 let match = try await box.provider.folders().first { $0.role == role }
                 return match.map { [Target(box: box, folder: $0.id)] } ?? []
             }
@@ -293,6 +318,7 @@ public final class CombinedMailProvider: MailProvider {
     /// ящика сообщает его строка состояния.
     private func gather<Source: Sendable, T: Sendable>(
         _ sources: [Source],
+        requireAll: Bool = false,
         _ work: @escaping @Sendable (Source) async throws -> [T]
     ) async throws -> [T] {
         guard !sources.isEmpty else { return [] }
@@ -322,7 +348,7 @@ public final class CombinedMailProvider: MailProvider {
                 firstError = firstError ?? error
             }
         }
-        if !succeeded, let firstError { throw firstError }
+        if requireAll || !succeeded, let firstError { throw firstError }
         return items
     }
 }

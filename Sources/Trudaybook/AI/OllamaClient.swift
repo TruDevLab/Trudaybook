@@ -71,14 +71,15 @@ struct OllamaClient: Sendable {
     /// Ответ модели потоком. `onText` получает весь текст на этот миг —
     /// чату, чтобы показывать ответ по мере написания.
     func chat(model: String, messages: [Ollama.Message], temperature: Double? = nil,
-              format: [String: Any]? = nil,
+              format: [String: Any]? = nil, forTyping: Bool = false,
               onText: (@MainActor @Sendable (String) -> Void)? = nil) async throws -> String {
         try Task.checkCancellation()
         var request = URLRequest(url: url("api/chat"))
+        if forTyping { request.timeoutInterval = 10 }
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: Ollama.chatBody(
-            model: model, messages: messages, temperature: temperature, format: format))
+            model: model, messages: messages, temperature: temperature, format: format, forTyping: forTyping))
         let (bytes, response) = try await stream(request)
         // Старые серверы принимают только строку в format. Правила разбора
         // ответа на стороне приложения остаются теми же и без схемы.
@@ -87,15 +88,26 @@ struct OllamaClient: Sendable {
             for try await byte in bytes.prefix(2048) { notice.append(byte) }
             let message = String(decoding: notice, as: UTF8.self).lowercased()
             if message.contains("format") || message.contains("schema") {
-                return try await chat(model: model, messages: messages, temperature: temperature, onText: onText)
+                return try await chat(model: model, messages: messages, temperature: temperature,
+                                      forTyping: forTyping, onText: onText)
             }
         }
         try check(response, nil)
+        // Отмена должна остановить вычисление и в паузе между строками
+        // ответа, чтобы следующий запрос не ждал лишних токенов.
+        return try await withTaskCancellationHandler {
+            try await answer(bytes, forTyping: forTyping, onText: onText)
+        } onCancel: { bytes.task.cancel() }
+    }
+
+    private func answer(_ bytes: URLSession.AsyncBytes, forTyping: Bool,
+                        onText: (@MainActor @Sendable (String) -> Void)?) async throws -> String {
         var text = ""
         for try await line in bytes.lines {
             try Task.checkCancellation()
             guard let chunk = Ollama.chunk(in: line) else { continue }
             if let error = chunk.error { throw Failure.server(error) }
+            if forTyping && chunk.truncated { throw URLError(.cannotDecodeContentData) }
             if !chunk.text.isEmpty {
                 text += chunk.text
                 if let onText {

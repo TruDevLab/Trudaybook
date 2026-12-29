@@ -127,16 +127,49 @@ struct EWSTests {
 
     @Test func foldersGetRolesAndPaths() {
         let all = [
-            EWSFolder(id: "F-in", parentID: "ROOT", name: "Входящие", folderClass: "IPF.Note"),
+            EWSFolder(id: "F-in", parentID: "ROOT", name: "Входящие", folderClass: "IPF.Note", unreadCount: 0),
             EWSFolder(id: "F-sent", parentID: "ROOT", name: "Отправленные", folderClass: "IPF.Note"),
             EWSFolder(id: "F-arch", parentID: "ROOT", name: "Архив", folderClass: "IPF.Note"),
-            EWSFolder(id: "F-proj", parentID: "F-in", name: "Проекты", folderClass: "IPF.Note"),
+            EWSFolder(id: "F-proj", parentID: "F-in", name: "Проекты", folderClass: "IPF.Note", unreadCount: 417),
             EWSFolder(id: "F-cal", parentID: "ROOT", name: "Календарь", folderClass: "IPF.Appointment"),
         ]
         let folders = EWSMailProvider.mailFolders(all, roles: ["F-in": ("inbox", .inbox), "F-sent": ("sentitems", .sent)])
         #expect(folders.map(\.id) == ["inbox", "sentitems", "F-arch", "F-proj"])
         #expect(folders[2].role == .archive)
         #expect(folders[3].path == "Входящие / Проекты")
+        #expect(folders.map(\.unreadCount) == [0, nil, nil, 417])
+    }
+
+    @Test func findFolderReadsCountsEvenOnPartialPages() throws {
+        let xml = """
+            <FindFolderResponse><ResponseMessages><FindFolderResponseMessage ResponseClass="Success">
+            <RootFolder IncludesLastItemInRange="false" IndexedPagingOffset="8"><Folders>
+            <Folder><FolderId Id="Inbox"/><UnreadCount>0</UnreadCount><TotalCount>900</TotalCount></Folder>
+            <Folder><FolderId Id="Projects"/><ParentFolderId Id="Inbox"/><UnreadCount>417</UnreadCount><TotalCount>500</TotalCount></Folder>
+            <Folder><FolderId Id="Pending"/></Folder>
+            </Folders></RootFolder></FindFolderResponseMessage></ResponseMessages></FindFolderResponse>
+            """
+        let page = try EWSRequest.parseFolderPage(XMLTreeNode.parse(Data(xml.utf8)), offset: 5)
+        #expect(page.folders.map(\.unreadCount) == [0, 417, nil])
+        #expect(page.folders.map(\.totalCount) == [900, 500, nil])
+        #expect(page.folders[1].parentID == "Inbox")
+        #expect(page.next == 8)
+        #expect(EWSRequest.findFolders(offset: 8).contains(#"Offset="8""#))
+        #expect(EWSRequest.findFolders(offset: 8).contains("folder:UnreadCount"))
+        #expect(EWSRequest.findFolders(offset: 8).contains("folder:TotalCount"))
+    }
+
+    @Test func getFolderReadCountsKeepsResponseOrder() throws {
+        let xml = """
+            <GetFolderResponse><ResponseMessages>
+            <GetFolderResponseMessage ResponseClass="Success"><Folders><Folder><UnreadCount>0</UnreadCount><TotalCount>310</TotalCount></Folder></Folders></GetFolderResponseMessage>
+            <GetFolderResponseMessage ResponseClass="Error"><ResponseCode>ErrorFolderNotFound</ResponseCode></GetFolderResponseMessage>
+            <GetFolderResponseMessage ResponseClass="Success"><Folders><Folder><UnreadCount>12</UnreadCount></Folder></Folders></GetFolderResponseMessage>
+            </ResponseMessages></GetFolderResponse>
+            """
+        let counts = try EWSRequest.parseFolderCounts(XMLTreeNode.parse(Data(xml.utf8)))
+        #expect(counts.map { $0?.unread } == [0, nil, 12])
+        #expect(counts.map { $0?.total } == [310, nil, nil])
     }
 
     @Test func chosenArchiveFolderWins() {
@@ -174,8 +207,9 @@ struct EWSTests {
             EWSRequest.respond(to: "A=", response: .decline, comment: "<не смогу> & \"перенесём\""),
             EWSRequest.respond(to: "A=", response: .accept, comment: nil),
             EWSRequest.send(mime: Data("Subject: x\r\n\r\ny".utf8)),
-            EWSRequest.findFolders(),
-            EWSRequest.getFolders(["inbox", "sentitems"]),
+            EWSRequest.findFolders(offset: 0),
+            EWSRequest.getFolders(["inbox", "sentitems"], withCounts: true),
+            EWSRequest.markAllRead(inFolder: "inbox"),
             EWSRequest.createFolder("Архив"),
             EWSCalendarRequest.forward("C=", to: [Person(name: "Ольга <О>", address: "olga@company.test")], comment: "Посмотри & скажи"),
         ]

@@ -4,9 +4,17 @@ public enum ChatSignatureMode: String, CaseIterable, Sendable {
     case hidden, text, full
 }
 
-/// В реплике нет браузера. Адрес картинки остаётся данными до разрешения
-/// пользователя, а произвольные ссылки и стили письма загрузок не вызывают.
+/// Данные реплики. Разметка предназначена для просмотра без сетевых
+/// загрузок. Адрес внешней картинки остаётся данными до разрешения.
 public struct ConversationMessage: Sendable {
+    public struct Formatting: Equatable, Sendable {
+        public let html: String
+        /// Текст до цитаты, если её нужно отсечь в HTML.
+        public let currentText: String?
+        /// Текст перед подписью для тех же настроек, что у обычной реплики.
+        public let beforeSignature: String?
+    }
+
     public enum Part: Equatable, Sendable {
         case text(String)
         case picture(Picture)
@@ -37,8 +45,9 @@ public struct ConversationMessage: Sendable {
 
     public let parts: [Part]
     public let collapsed: [Part]?
+    public let formatting: Formatting?
     private let withoutSignature: [Part]?
-    public var hasSignature: Bool { withoutSignature != nil }
+    public var hasSignature: Bool { withoutSignature != nil || formatting?.beforeSignature != nil }
 
     public init(_ letter: MailBody, sender: String? = nil) {
         var parser = Parser(letter: letter)
@@ -48,12 +57,14 @@ public struct ConversationMessage: Sendable {
         // Если всё письмо — одна визитка или баннер, оставляем его
         // доступным. У общей подписи может не быть текста перед ней.
         let visible = body?.isEmpty == false ? body : nil
-        self.init(parts: layout.parts(signature: visible == nil ? nil : boundary), withoutSignature: visible)
+        let formatting = parser.formatting(sender: sender)
+        self.init(parts: layout.parts(signature: visible == nil ? nil : boundary), withoutSignature: visible, formatting: formatting)
     }
 
-    private init(parts: [Part], withoutSignature: [Part]? = nil) {
+    private init(parts: [Part], withoutSignature: [Part]? = nil, formatting: Formatting? = nil) {
         self.parts = parts
         self.withoutSignature = withoutSignature
+        self.formatting = formatting
         collapsed = Self.shortVersion(of: parts)
     }
 
@@ -105,9 +116,14 @@ private extension ConversationMessage {
         static let image = "\u{fffc}"
         var text = ""
         var pictures: [Picture] = []
+        var removedQuote = false
 
         var words: String {
-            text.replacingOccurrences(of: Self.image, with: "")
+            words(until: text.endIndex)
+        }
+
+        func words(until end: String.Index) -> String {
+            text[..<end].replacingOccurrences(of: Self.image, with: "")
                 .replacingOccurrences(of: Self.signature, with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -176,17 +192,21 @@ private extension ConversationMessage {
 
     struct Parser {
         let letter: MailBody
+        private var richLayout: Layout?
         private var budget = 10 * 1024 * 1024
         private static let imageTag = try! NSRegularExpression(pattern: #"(?i)<img\b(?:"[^"]*"|'[^']*'|[^"'<>\x00]++)*>"#)
         private static let attribute = try! NSRegularExpression(pattern: #"\s+([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#)
         private static let placeholder = try! NSRegularExpression(pattern: #"(?i)\[(cid:[^\]\r\n]+|https?://[^\]\s]+)\]"#)
         private static let marker = try! NSRegularExpression(pattern: "\u{fffc}([0-9]+)\u{fffc}")
+        private static let richTags = try! NSRegularExpression(
+            pattern: #"(?i)<(?:table|[ou]l|h[1-6]|pre|blockquote|a|strong|em|[bius]|font)\b|\sstyle\s*="#)
 
         init(letter: MailBody) { self.letter = letter }
 
         mutating func parse() -> Layout {
             guard let html = letter.html, !html.isEmpty else { return parsePlain(plainText()) }
             var rich = parseHTML(html)
+            richLayout = rich
             let marked = rich.text.contains(Layout.signature)
             if !marked, rich.pictures.isEmpty { return parsePlain(plainText()) }
             guard let text = letter.text, !text.isEmpty else { return rich }
@@ -201,6 +221,16 @@ private extension ConversationMessage {
             }
             if onlyImages { rich.text += "\n" + plain.words }
             return rich
+        }
+
+        func formatting(sender: String?) -> Formatting? {
+            guard let html = letter.html, html.utf8.count <= 12 * 1024 * 1024,
+                  let layout = richLayout, !layout.words.isEmpty,
+                  Self.richTags.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)) != nil else { return nil }
+            let before = layout.footerStart(sender: sender).map { layout.words(until: $0) }
+            let marked = ConversationSignature.markHTML(Self.clean(html), marker: "<span data-trudaybook-footer></span>")
+            return Formatting(html: marked, currentText: layout.removedQuote ? layout.words : nil,
+                              beforeSignature: before?.isEmpty == false ? before : nil)
         }
 
         private func plainText() -> String {
@@ -227,9 +257,9 @@ private extension ConversationMessage {
             }
             marked += source.substring(from: position)
             marked = ConversationSignature.markHTML(marked, marker: Layout.signature)
-            guard !tags.isEmpty || marked.contains(Layout.signature) else { return Layout() }
-            let text = ReplyHistory.stripQuoted(MailModel.plainText(MailBody(html: marked)))
-            return split(text, matching: Self.marker, html: true) { index in
+            let whole = MailModel.plainText(MailBody(html: marked))
+            let text = ReplyHistory.stripQuoted(whole)
+            var layout = split(text, matching: Self.marker, html: true) { index in
                 guard let number = Int(index), tags.indices.contains(number) else { return nil }
                 let tag = source.substring(with: tags[number]) as NSString
                 var values: [String: String] = [:]
@@ -246,6 +276,8 @@ private extension ConversationMessage {
                 return (src.replacingOccurrences(of: "&amp;", with: "&", options: .caseInsensitive),
                         String((values["alt"] ?? "").prefix(160)), width)
             }
+            layout.removedQuote = text != whole
+            return layout
         }
 
         private static func clean(_ text: String) -> String {

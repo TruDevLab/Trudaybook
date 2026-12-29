@@ -209,7 +209,7 @@ struct LetterWindowView: View {
                              reviewReplyID: document.reviewingReply ? item.id : nil)
                     .background(Panel())
             } else {
-            header
+            header.zIndex(1)
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: Space.lg) {
                     Text(item.title)

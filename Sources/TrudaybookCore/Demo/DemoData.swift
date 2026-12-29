@@ -255,12 +255,25 @@ public actor DemoMailProvider: MailProvider {
 
     public func setRead(_ read: Bool, itemID: String) { readFlags[itemID] = read }
 
+    public func markAllRead(inFolder folderID: String) {
+        for item in messages(inFolder: folderID, limit: .max) { readFlags[item.id] = true }
+    }
+
     public func body(of itemID: String) -> MailBody {
         setRead(true, itemID: itemID)
         return peekBody(of: itemID)
     }
 
+    public func cachedExcerpt(of itemID: String) async -> String? {
+        guard MailItemID.account(of: itemID) == accountID, !trashed.contains(itemID) else { return nil }
+        return String(demoBody(itemID).plainText.prefix(1024))
+    }
+
     public func peekBody(of itemID: String) -> MailBody {
+        demoBody(itemID)
+    }
+
+    private func demoBody(_ itemID: String) -> MailBody {
         if let draft = drafts.values.first(where: { $0.item.id == itemID })?.mail {
             return MailBody(html: draft.html, text: draft.text, attachments: draft.attachments)
         }
@@ -268,6 +281,19 @@ public actor DemoMailProvider: MailProvider {
         if let reviewSample, itemID.hasPrefix("mail:\(accountID):"), !itemID.hasPrefix("mail:\(accountID):sent-"),
            !itemID.hasSuffix("-invite"), !itemID.hasSuffix("-cancel") {
             return MailBody(text: Demo.reviewMessage(for: reviewSample))
+        }
+        if itemID == "mail:\(accountID):project-brief", let text = exampleText(for: itemID) {
+            let html = """
+                <p>\(text)</p>
+                <p><strong>&#128680; \(String(localized: "План проекта на неделю"))</strong></p>
+                <table border="1" cellpadding="6" style="border-collapse: collapse">
+                <thead><tr><th>\(String(localized: "Задача"))</th><th>\(String(localized: "Срок"))</th><th>\(String(localized: "Статус"))</th></tr></thead>
+                <tbody><tr><td>\(String(localized: "Календарь"))</td><td>\(String(localized: "Сегодня"))</td><td><em>\(String(localized: "В работе"))</em></td></tr></tbody>
+                </table>
+                <p><a href="https://example.test/plan">\(String(localized: "Подробнее"))</a></p>
+                <div class="signature"><p>— \(Demo.people[0].display)</p></div>
+                """
+            return MailBody(html: html, text: text)
         }
         if let text = exampleText(for: itemID) { return MailBody(text: text) }
         if itemID.hasSuffix("-invite") { return invitationBody() }
@@ -318,7 +344,7 @@ public actor DemoMailProvider: MailProvider {
     public func moveMessage(_ item: TimelineItem, to folderID: String) async throws -> TimelineItem? {
         guard MailItemID.account(of: item.id) == accountID, item.mail?.accountID == accountID,
               !trashed.contains(item.id), !drafts.values.contains(where: { $0.item.id == item.id }),
-              folders().contains(where: { $0.id == folderID && $0.role != .drafts }) else {
+              folderDefinitions.contains(where: { $0.id == folderID && $0.role != .drafts }) else {
             throw MoveError.unsupported
         }
         let moved = located(item, in: folderID)
@@ -367,6 +393,9 @@ public actor DemoMailProvider: MailProvider {
     private var sent: [String: (item: TimelineItem, body: MailBody)] = [:]
 
     private func exampleText(for id: String) -> String? {
+        if id == "mail:\(accountID):project-brief", let address = me.address {
+            return String(localized: "@\(address), посмотри план перед встречей.")
+        }
         if let day = prototypeDay {
             switch id {
             case "mail:\(accountID):\(day)-4":
@@ -382,6 +411,15 @@ public actor DemoMailProvider: MailProvider {
     }
 
     public func folders() -> [MailFolder] {
+        folderDefinitions.map { folder in
+            var folder = folder
+            let items = messages(inFolder: folder.id, limit: .max)
+            folder.counts = .init(unread: items.count { $0.mail?.isRead == false }, total: items.count)
+            return folder
+        }
+    }
+
+    private var folderDefinitions: [MailFolder] {
         [
             MailFolder(id: "INBOX", name: String(localized: "Входящие"), role: .inbox),
             MailFolder(id: "Sent", name: String(localized: "Отправленные"), role: .sent),
@@ -425,6 +463,12 @@ public actor DemoMailProvider: MailProvider {
             }
         case "Drafts":
             items = drafts.values.map(\.item)
+        case "Work/Archive":
+            let id = "mail:\(accountID):project-brief"
+            items = [TimelineItem(id: id, title: String(localized: "План проекта на неделю"),
+                                  time: calendar.startOfDay(for: now),
+                                  detail: .mail(MailInfo(accountID: accountID, from: Demo.people[0], to: [me],
+                                                         messageID: "\(id)@company.test", isRead: false)))]
         default:
             items = []
         }
@@ -438,7 +482,7 @@ public actor DemoMailProvider: MailProvider {
     public func localMessages() async -> [TimelineItem] {
         var result: [TimelineItem] = []
         var seen = Set<String>()
-        for folder in folders() {
+        for folder in folderDefinitions {
             guard !Task.isCancelled else { return [] }
             for item in messages(inFolder: folder.id, limit: 500) where item.mail?.movedAway != true {
                 if seen.insert(item.id).inserted { result.append(item) }
@@ -450,7 +494,7 @@ public actor DemoMailProvider: MailProvider {
     public func search(_ text: String, inFolder folderID: String?, fullText: Bool) -> [TimelineItem] {
         let query = MailSearchQuery(text)
         guard !query.isEmpty else { return [] }
-        let pool = (folderID.map { [$0] } ?? folders().map(\.id))
+        let pool = (folderID.map { [$0] } ?? folderDefinitions.map(\.id))
             .flatMap { messages(inFolder: $0, limit: 500) }
         return pool.filter { item in
             query.matches(item)

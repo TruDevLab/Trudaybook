@@ -43,6 +43,11 @@ a Today action list. Saved filters are available under Filters in Mail.
 The switch at the top opens the classic timeline. In a narrow window, the
 queue and the selected item take turns using the workspace.
 
+On your first day, Today offers to set up mail and a SIP phone. You’ll only
+see options you haven’t configured yet. Click × to dismiss the suggestion.
+Starting the next day, Today shows at most one tip a day. You can turn
+tips off in Settings → General → Home screen.
+
 The universal **+** at the top right creates an email, meeting, reminder,
 call or note. Click the adjacent arrow or hover to choose.
 
@@ -58,7 +63,7 @@ call or note. Click the adjacent arrow or hover to choose.
 - Conversation previews, Find Related for the complete thread including sent replies,
   and configurable read marking. Unread messages and threads containing unread
   mail are highlighted.
-- In the regular mail list, expand a thread to see your recent replies.
+- In the regular mail list, click a thread to expand it and see your recent replies.
   Open any reply separately. Archiving incoming messages leaves your replies
   in Sent.
 - Use the buttons above the list to archive, move or delete one or more
@@ -168,8 +173,23 @@ and output automatically if audio stops. With TLS the call is encrypted.
 
 ## Assistant on this Mac
 
-Through [Ollama](https://ollama.com) — free, and Trudaybook offers to install
-it (Settings → AI). Emails and notes go nowhere.
+**Settings → AI** defaults to the **built-in engine**. It processes text locally
+with Metal. For Macs with at least 8 GB of memory, we recommend
+**[Qwen3.5 4B](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF)** (2.74 GB).
+Trudaybook checks that at least 3 GB of disk space will remain after the download.
+
+Click “Download” to get the model from Hugging Face. If Trudaybook finds
+the same file in its cache or in Ollama, click “Install from Disk” or
+“Import from Ollama”. Ollama can stay closed. After installation, click
+“Test with Sample Email”.
+
+**Your own model.** Click “Choose GGUF File…” and select a single text chat
+model file from a trusted source. Compatible Qwen, Llama 3 and Gemma variants
+are supported. Trudaybook checks the file and makes an independent copy. You
+can switch between installed models and delete copies without touching the
+originals. In [Ollama](https://ollama.com) mode, you can select a local model
+you installed yourself, including one that supports images. Your choices are
+saved. Check important details against the original email.
 
 - **Chat** knows your meetings, emails, reminders and notes; tiles with ready
   requests (“My day”, “Awaiting reply”, “Summarize email”), questions by voice.
@@ -184,6 +204,12 @@ it (Settings → AI). Emails and notes go nowhere.
   in downloaded mail.
 - **Email summary**, labels “Important”, “Conversation”, “Notifications”,
   “Newsletters”.
+- **Typing suggestions** are off by default. In **Settings → AI**, turn on
+  “Suggest text as I type an email”. When you pause at the end of a line,
+  the local model may suggest a continuation based on the subject and draft.
+  For replies, it also uses excerpts from the current thread already on
+  this Mac. Press Tab to accept one word at a time, Esc to dismiss the
+  suggestion, or ⌘Z to undo the last word you accepted.
 - **Writing help** is available in the email editor and conversation view.
   Use “Write from notes” to turn an outline into an email. You can fix errors,
   simplify, shorten, organize or change the tone. With no selection, changes
@@ -229,7 +255,7 @@ from 2:30 PM to 3:15 PM” and choose **Services → Create in Trudaybook…**
 in the app's menu. In the panel, press ⌘1 for a reminder, ⌘2 for a meeting,
 ⌘3 for an email or ⌘4 for a note. You can edit the note's file name and full text.
 You send email and invitations from the editor. “Rewrite with AI” offers
-wording from a local Ollama model.
+wording from the selected local model.
 
 In Trudaybook, use the Create menu or right-click selected text in a message
 or note. **⌃⇧N** (Control + Shift + N) opens the panel while Trudaybook is running.
@@ -247,7 +273,9 @@ pointer over the selected text.
 
 - **Menu bar** — the month, today's meetings and “Join”.
 - **Widgets** “Today” and “Inbox” (unread) on the desktop.
-- **Notifications** for new emails, with a reply right from the notification.
+- **Notifications** for email and meetings have distinct sounds in Trudaybook
+  pop-ups. Snooze a meeting alert or show it full screen when the meeting starts.
+  You can reply to email from a macOS notification.
 - **Look** — Liquid Glass on macOS 26, light and dark, backgrounds and the
   “Sky” theme that follows the time of day and the weather. Russian, English
   and Chinese.
@@ -303,9 +331,9 @@ pointer over the selected text.
 - **Weather** comes from Trunook, if installed. Without it — only if you turn it
   on in Settings → Calendars → Weather: then the forecast is requested from
   Open-Meteo with coordinates rounded to about 10 km, or by city name.
-- **AI** — only an Ollama model on this Mac (`127.0.0.1`); Ollama cloud models
-  are never offered or used. The only downloads are Ollama itself (ollama.com)
-  and models — when you press the button.
+- **AI** runs on this Mac. The built-in service has no network access.
+  Ollama mode uses `127.0.0.1` and excludes cloud models.
+  Ollama and models download only when you request them.
 - **A response to an invitation** — to Exchange as a command to your own
   server; for a macOS calendar — as an email to the organizer from your mailbox.
 - **Telemost** — sign in with Yandex ID and create links through the Yandex

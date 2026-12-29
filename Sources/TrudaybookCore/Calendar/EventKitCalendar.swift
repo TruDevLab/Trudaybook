@@ -53,6 +53,7 @@ public protocol CalendarProvider: AnyObject {
     func requestAccess() async
     /// Встречи и напоминания со сроком в промежутке `[from, to)`.
     func items(from: Date, to: Date) async -> [TimelineItem]
+    func events(from: Date, to: Date) async -> [TimelineItem]
     /// Невыполненные напоминания со сроком раньше `date`.
     func overdueReminders(before date: Date) async -> [TimelineItem]
     /// Перенести встречу (длительность сохраняется) или срок напоминания.
@@ -94,6 +95,10 @@ public protocol CalendarProvider: AnyObject {
 }
 
 public extension CalendarProvider {
+    func events(from: Date, to: Date) async -> [TimelineItem] {
+        await items(from: from, to: to).filter { $0.kind == .event }
+    }
+
     /// Календарь macOS отвечать на приглашения не умеет (`EKParticipant`
     /// только для чтения).
     func respond(_ item: TimelineItem, response: InvitationResponse, comment: String?, proposed: DateInterval?) async throws {
@@ -260,14 +265,14 @@ public final class EventKitCalendar: CalendarProvider {
         return result + reminders
     }
 
+    public func events(from: Date, to: Date) async -> [TimelineItem] {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess, let calendars = visible(.event) else { return [] }
+        let predicate = store.predicateForEvents(withStart: from, end: to, calendars: calendars)
+        return store.events(matching: predicate).filter { $0.status != .canceled }.compactMap(Self.item(from:))
+    }
+
     public func items(from: Date, to: Date) async -> [TimelineItem] {
-        var result: [TimelineItem] = []
-        if EKEventStore.authorizationStatus(for: .event) == .fullAccess, let calendars = visible(.event) {
-            let predicate = store.predicateForEvents(withStart: from, end: to, calendars: calendars)
-            result += store.events(matching: predicate)
-                .filter { $0.status != .canceled }
-                .compactMap(Self.item(from:))
-        }
+        var result = await events(from: from, to: to)
         if EKEventStore.authorizationStatus(for: .reminder) == .fullAccess, let lists = visible(.reminder) {
             // С запасом в день: срок без времени EventKit хранит «плавающей»
             // датой и сравнивает её с границами по-своему — напоминание на весь

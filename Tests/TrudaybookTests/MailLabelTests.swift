@@ -130,7 +130,7 @@ struct OllamaTests {
 
     @Test("Картинки — в сообщении, только если есть; умения модели — из /api/show")
     func картинкиИУмения() {
-        let body = Ollama.chatBody(model: "qwen3:8b", messages: [
+        let body = Ollama.chatBody(model: "gemma3:4b", messages: [
             Ollama.Message(.system, "промт"),
             Ollama.Message(.user, "что на снимке?", images: ["aGk="]),
         ])
@@ -144,30 +144,35 @@ struct OllamaTests {
     @Test("Облачные модели не выбираются никогда")
     func облако() {
         #expect(Ollama.isCloudModel("gpt-oss:120b-cloud"))
-        #expect(!Ollama.isCloudModel("qwen3:8b"))
+        #expect(!Ollama.isCloudModel("qwen3:4b-instruct"))
         #expect(Ollama.choose(selected: "gpt-oss:120b-cloud", installed: installed("gpt-oss:120b-cloud")) == nil)
         #expect(Ollama.choose(selected: "gpt-oss:120b-cloud", installed: installed("gpt-oss:120b-cloud", "gemma3:4b")) == "gemma3:4b")
     }
 
-    @Test("Выбор: выбранная, затем рекомендованная машине, затем не тяжелее её")
+    @Test("Явный выбор сохраняется, автоматически предпочитаем лёгкую модель")
     func выбор() {
-        let all = installed("gpt-oss:20b", "qwen3:8b", "qwen3:4b-instruct")
-        let medium = Ollama.catalogue[1]
-        #expect(Ollama.choose(selected: "qwen3:4b-instruct", installed: all, recommended: medium) == "qwen3:4b-instruct")
-        #expect(Ollama.choose(selected: nil, installed: all, recommended: medium) == "qwen3:8b")
-        #expect(Ollama.choose(selected: nil, installed: installed("gpt-oss:20b", "qwen3:4b-instruct"), recommended: medium) == "qwen3:4b-instruct")
+        let all = installed("gpt-oss:20b", "local:latest", "qwen3:4b-instruct")
+        let light = Ollama.catalogue[0]
+        #expect(Ollama.choose(selected: "local", installed: all, recommended: light) == "local:latest")
+        #expect(Ollama.choose(selected: "gpt-oss:20b", installed: all, recommended: light) == "gpt-oss:20b")
+        #expect(Ollama.choose(selected: nil, installed: all, recommended: light) == "qwen3:4b-instruct")
+        #expect(Ollama.choose(selected: nil, installed: all) == "qwen3:4b-instruct")
         #expect(Ollama.choose(selected: "нет-такой", installed: installed("llama3:latest")) == "llama3:latest")
         #expect(Ollama.same("nomic-embed-text", "nomic-embed-text:latest"))
-        #expect(!Ollama.same("qwen3:4b", "qwen3:8b"))
+        #expect(!Ollama.same("qwen3:4b", "qwen3:4b-instruct"))
     }
 
-    @Test("Тело запроса: окно контекста под промт, без раздумий — только по каталогу")
+    @Test("Параметры запроса зависят от длины текста и типа модели даже при ручной установке")
     func запрос() throws {
         let long = String(repeating: "я", count: 30_000)
-        let body = Ollama.chatBody(model: "qwen3:8b", messages: [.init(.user, long)])
+        let body = Ollama.chatBody(model: "qwen3:4b", messages: [.init(.user, long)])
         let options = try #require(body["options"] as? [String: Any])
         #expect(options["num_ctx"] as? Int == 32_768)
         #expect(body["think"] as? Bool == false)
+        #expect(Ollama.skipsThinking("Qwen3:1.7B"))
+        #expect(!Ollama.skipsThinking("other/qwen3:4b"))
+        #expect(!Ollama.skipsThinking("qwen3:4b-instruct"))
+        #expect(!Ollama.skipsThinking("qwen3:4b-cloud"))
         #expect(Ollama.chatBody(model: "gpt-oss:20b", messages: [.init(.user, "x")])["think"] == nil)
         #expect(JSONSerialization.isValidJSONObject(body))
     }
@@ -178,8 +183,8 @@ struct OllamaTests {
         #expect(Ollama.chunk(in: #"{"message":{"content":"","thinking":"хм"},"done":true}"#) == .init(text: "", done: true, error: nil))
         #expect(Ollama.chunk(in: #"{"error":"model not found"}"#)?.error == "model not found")
         #expect(Ollama.chunk(in: "мусор") == nil)
-        let tags = Data(#"{"models":[{"name":"qwen3:8b","size":5225388164},{"model":"gemma3:4b"}]}"#.utf8)
-        #expect(Ollama.models(in: tags).map(\.name) == ["qwen3:8b", "gemma3:4b"])
+        let tags = Data(#"{"models":[{"name":"qwen3:4b-instruct","size":2497293803},{"model":"gemma3:4b"}]}"#.utf8)
+        #expect(Ollama.models(in: tags).map(\.name) == ["qwen3:4b-instruct", "gemma3:4b"])
     }
 
     @Test("Загрузка модели: доля по всем слоям и не убывает")
@@ -193,13 +198,14 @@ struct OllamaTests {
         #expect(Ollama.pullError(in: #"{"error":"pull model manifest: file does not exist"}"#) != nil)
     }
 
-    @Test("Каталог: что по силам машине")
+    @Test("Рекомендация Ollama остаётся лёгкой при любом объёме памяти")
     func каталог() {
         let gb: Int64 = 1_000_000_000
-        #expect(Ollama.recommended(ram: 24 * gb, freeDisk: 200 * gb).tag == "qwen3:8b")
-        #expect(Ollama.recommended(ram: 64 * gb, freeDisk: 200 * gb).tag == "gpt-oss:20b")
-        #expect(Ollama.recommended(ram: 4 * gb, freeDisk: 200 * gb).tag == "qwen3:4b-instruct")
-        #expect(Ollama.fit(Ollama.catalogue[2], ram: 24 * gb, freeDisk: 200 * gb) == .needsRAM(32 * gb))
-        if case .needsDisk = Ollama.fit(Ollama.catalogue[1], ram: 24 * gb, freeDisk: 4 * gb) {} else { Issue.record("место не проверено") }
+        #expect(Ollama.catalogue.map(\.tag) == ["qwen3:4b-instruct", "gpt-oss:20b"])
+        for ram: Int64 in [4, 8, 24, 64] {
+            #expect(Ollama.recommended(ram: ram * gb, freeDisk: 200 * gb).tag == "qwen3:4b-instruct")
+        }
+        #expect(Ollama.fit(Ollama.catalogue[1], ram: 24 * gb, freeDisk: 200 * gb) == .needsRAM(32 * gb))
+        #expect(Ollama.fit(Ollama.catalogue[0], ram: 24 * gb, freeDisk: 4 * gb) == .needsDisk(1_497_293_803))
     }
 }

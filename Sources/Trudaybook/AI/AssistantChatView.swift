@@ -60,7 +60,7 @@ struct AssistantChatView: View {
             }
         }
         .environment(\.chatTextSize, CGFloat(textSize))
-        .task {
+        .task(id: ai.backend) {
             await ai.refresh()
             session.refreshCapabilities()
         }
@@ -107,7 +107,7 @@ struct AssistantChatView: View {
                     .font(.caption).buttonStyle(.link)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Space.lg)
             }
-            if let problem = ai.problem {
+            if let problem = ai.problem ?? imageProblem {
                 Divider()
                 HStack(spacing: Space.md) {
                     InlineNotice(problem).font(.callout)
@@ -562,18 +562,20 @@ struct AssistantChatView: View {
     /// Модель чата — коротким названием; выбор — среди местных моделей.
     private var modelMenu: some View {
         Menu {
-            Picker("Модель", selection: $session.model) {
-                Text(ai.activeModel.map { String(localized: "Как везде · \($0)") } ?? String(localized: "Как везде"))
-                    .tag(String?.none)
-                ForEach(ai.localModels) { item in
-                    Text(item.name).tag(Optional(item.name))
+            if ai.backend == .ollama {
+                Picker("Модель", selection: $session.model) {
+                    Text(ai.activeModel.map { String(localized: "Как везде · \($0)") } ?? String(localized: "Как везде"))
+                        .tag(String?.none)
+                    ForEach(ai.localModels) { item in
+                        Text(item.name).tag(Optional(item.name))
+                    }
                 }
+                .pickerStyle(.inline)
+                Divider()
             }
-            .pickerStyle(.inline)
-            Divider()
             Button("Настройки ИИ…") { SettingsWindow.show(model: model, tab: .ai) }
         } label: {
-            Text(Self.shortName(session.model ?? ai.activeModel))
+            Text(Self.shortName(ai.backend == .builtin ? ai.activeModel : session.model ?? ai.activeModel))
                 .font(.caption)
                 .lineLimit(1)
                 .frame(maxWidth: 96)
@@ -588,14 +590,25 @@ struct AssistantChatView: View {
         title.count <= limit ? title : title.prefix(limit).trimmingCharacters(in: .whitespaces) + "…"
     }
 
-    /// «qwen3:8b» — как есть; длинное «hf.co/автор/модель:метка» — без пути.
+    /// Короткое имя — как есть; длинное «hf.co/автор/модель:метка» — без пути.
     static func shortName(_ name: String?) -> String {
         guard let name, !name.isEmpty else { return String(localized: "Модель") }
         return name.split(separator: "/").last.map(String.init) ?? name
     }
 
+    private var imageProblem: String? {
+        guard !session.seesImages, session.attachments.contains(where: {
+            if case .image = $0.kind { return true }
+            return false
+        }) else { return nil }
+        if ai.backend == .ollama {
+            return String(localized: "Выберите модель с поддержкой изображений или уберите изображение.")
+        }
+        return String(localized: "Встроенный движок работает только с текстом. Уберите изображение.")
+    }
+
     private var canSend: Bool {
-        !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !session.attachments.isEmpty
+        imageProblem == nil && (!question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !session.attachments.isEmpty)
     }
 
     private func send() {

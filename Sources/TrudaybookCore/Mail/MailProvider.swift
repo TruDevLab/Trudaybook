@@ -113,6 +113,20 @@ public struct MailFolder: Identifiable, Hashable, Sendable {
         case inbox, sent, archive, drafts, trash, junk, other
     }
 
+    public struct Counts: Hashable, Sendable {
+        public var unread: Int?
+        public var total: Int?
+
+        public init(unread: Int? = nil, total: Int? = nil) {
+            self.unread = unread
+            self.total = total
+        }
+
+        public func merging(_ fresh: Counts) -> Counts {
+            Counts(unread: fresh.unread ?? unread, total: fresh.total ?? total)
+        }
+    }
+
     /// Имя на сервере — по нему папку и выбирают.
     public var id: String
     /// Имя для человека.
@@ -123,13 +137,19 @@ public struct MailFolder: Identifiable, Hashable, Sendable {
     /// Чья папка, когда ящиков несколько: адрес для заголовка в меню.
     /// `nil` — у папок одного ящика и у общих («Входящие» всех ящиков).
     public var accountName: String?
+    /// Число во всей папке по данным источника. `nil` — источник его не сообщил.
+    public var counts: Counts
+    public var unreadCount: Int? { counts.unread }
+    public var totalCount: Int? { counts.total }
 
-    public init(id: String, name: String, role: Role, path: String? = nil, accountName: String? = nil) {
+    public init(id: String, name: String, role: Role, path: String? = nil, accountName: String? = nil,
+                unreadCount: Int? = nil, totalCount: Int? = nil) {
         self.id = id
         self.name = name
         self.role = role
         self.path = path ?? name
         self.accountName = accountName
+        counts = Counts(unread: unreadCount, total: totalCount)
     }
 }
 
@@ -165,6 +185,8 @@ public protocol MailProvider: AnyObject, Sendable {
     func peekBody(of itemID: String) async throws -> MailBody
     /// Изменить флаг прочтения без загрузки тела.
     func setRead(_ read: Bool, itemID: String) async throws
+    /// Вся папка на сервере, включая письма вне локального кэша.
+    func markAllRead(inFolder folderID: String) async throws
     func archive(_ itemID: String) async throws
     /// В «Корзину» ящика — не стереть навсегда: письмо можно вернуть
     /// из «Корзины» здесь же или в любой почте. С таймлайна оно уходит.
@@ -189,6 +211,8 @@ public protocol MailProvider: AnyObject, Sendable {
     /// Снимок для быстрого перехода. Даже список папок нельзя запрашивать
     /// у сервера, открытие палитры не должно подключаться к ящику.
     func localMessages() async -> [TimelineItem]
+    /// Набор ответа не должен обращаться к серверу даже за непрочитанным письмом.
+    func cachedExcerpt(of itemID: String) async -> String?
     /// Поиск в папке (или во всех, если `nil`). `fullText` — искать и в тексте
     /// писем на сервере, а не только в теме и отправителе.
     func search(_ text: String, inFolder folderID: String?, fullText: Bool) async throws -> [TimelineItem]
@@ -214,6 +238,7 @@ public protocol MailProvider: AnyObject, Sendable {
 
 public extension MailProvider {
     func localMessages() async -> [TimelineItem] { [] }
+    func cachedExcerpt(of itemID: String) async -> String? { nil }
 
     func dashboardMessages(from: Date, to: Date) async throws -> [TimelineItem] {
         try await messages(from: from, to: to)
@@ -232,6 +257,7 @@ public extension MailProvider {
     func peekBody(of itemID: String) async throws -> MailBody { try await body(of: itemID) }
 
     func setRead(_ read: Bool, itemID: String) async throws { throw ReadFlagError.unsupported }
+    func markAllRead(inFolder folderID: String) async throws { throw ReadFlagError.unsupported }
 
     func moveToInbox(_ itemID: String, messageID: String?) async throws { throw MoveError.unsupported }
     func moveMessage(_ item: TimelineItem, to folderID: String) async throws -> TimelineItem? {

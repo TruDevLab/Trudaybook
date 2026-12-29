@@ -2,15 +2,45 @@ import AppKit
 import UserNotifications
 import TrudaybookCore
 
-/// Уведомления о новых письмах: в Центре уведомлений macOS и/или в вырезе
-/// Trunook. Какие — выбирается в настройках, выбор хранится в UserDefaults.
+/// Каналы уведомлений о новых письмах и их настройки.
 @MainActor
 final class MailNotifier: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
-    @Published var isEnabled: Bool { didSet { save(isEnabled, "notifyEnabled") } }
-    @Published var toMac: Bool { didSet { save(toMac, "notifyMac") } }
-    @Published var toTrunook: Bool { didSet { save(toTrunook, "notifyTrunook") } }
+    @Published var isEnabled: Bool {
+        didSet {
+            save(isEnabled, "notifyEnabled")
+            if isEnabled {
+                if !hasDestination { toPopup = true }
+            } else {
+                popup.close()
+            }
+        }
+    }
+    @Published var toPopup: Bool {
+        didSet {
+            save(toPopup, "notifyPopup")
+            if !toPopup { popup.close() }
+            disableWithoutDestination()
+        }
+    }
+    @Published var toMac: Bool {
+        didSet {
+            save(toMac, "notifyMac")
+            disableWithoutDestination()
+        }
+    }
+    @Published var toTrunook: Bool {
+        didSet {
+            save(toTrunook, "notifyTrunook")
+            disableWithoutDestination()
+        }
+    }
     /// Отправитель и тема в тексте. Выключено — просто «Новое письмо».
-    @Published var showPreview: Bool { didSet { save(showPreview, "notifyPreview") } }
+    @Published var showPreview: Bool {
+        didSet {
+            save(showPreview, "notifyPreview")
+            if !showPreview { popup.close() }
+        }
+    }
     @Published var playSound: Bool { didSet { save(playSound, "notifySound") } }
     /// Кнопки «Открыть в Trudaybook» и «Показать превью» на плашке Trunook.
     /// Прежде были «Ответить» и «В архив» — решение о письме, которого
@@ -35,17 +65,24 @@ final class MailNotifier: NSObject, ObservableObject, UNUserNotificationCenterDe
     var onSnooze: ((String, TimeInterval) -> Void)?
     /// В тестовом режиме настройки не записываются.
     var persists = true
+    let popup = MailAlertWindow()
 
     private let defaults = UserDefaults.standard
+    private var hasDestination: Bool { toPopup || toMac || toTrunook }
 
     override init() {
         let defaults = UserDefaults.standard
         func flag(_ key: String, _ fallback: Bool) -> Bool {
             defaults.object(forKey: key) == nil ? fallback : defaults.bool(forKey: key)
         }
-        isEnabled = flag("notifyEnabled", false)
-        toMac = flag("notifyMac", true)
-        toTrunook = flag("notifyTrunook", false)
+        let enabled = flag("notifyEnabled", true)
+        let mac = flag("notifyMac", false)
+        let trunook = flag("notifyTrunook", false)
+        isEnabled = enabled
+        toMac = mac
+        toTrunook = trunook
+        // Раньше в настройках можно было оставить уведомления без канала.
+        toPopup = flag("notifyPopup", true) || (enabled && !mac && !trunook)
         showPreview = flag("notifyPreview", true)
         playSound = flag("notifySound", true)
         trunookButtons = flag("notifyTrunookButtons", true)
@@ -54,6 +91,10 @@ final class MailNotifier: NSObject, ObservableObject, UNUserNotificationCenterDe
 
     private func save(_ value: Bool, _ key: String) {
         if persists { defaults.set(value, forKey: key) }
+    }
+
+    private func disableWithoutDestination() {
+        if isEnabled && !hasDestination { isEnabled = false }
     }
 
     /// Центр уведомлений есть только у приложения с бандлом — в тестах его нет.
@@ -100,23 +141,31 @@ final class MailNotifier: NSObject, ObservableObject, UNUserNotificationCenterDe
     func notify(_ letters: [TimelineItem], ownPlaque: Set<String> = [], account: (TimelineItem) -> String?) {
         guard isEnabled, !letters.isEmpty else { return }
         let newest = letters.sorted { $0.time > $1.time }
+        let notices = newest.prefix(3).map { letter in
+            let sender = letter.mail?.from.display ?? String(localized: "Новое письмо")
+            return MailAlertWindow.Notice(title: showPreview ? sender : String(localized: "Новое письмо"),
+                                          subtitle: account(letter), body: showPreview ? letter.title : "", itemID: letter.id)
+        }
+        let primary = newest.count == 1 ? notices[0] : summary(of: newest)
+        let shown = showPopup(primary)
+        let soundInMac = playSound && !shown
         if newest.count > 3 {
-            let senders = Array(NSOrderedSet(array: newest.compactMap { $0.mail?.from.display })) as? [String] ?? []
-            let title = String(localized: "\(newest.count) \(RecurrenceRule.plural(newest.count, String(localized: "новое письмо"), String(localized: "новых письма"), String(localized: "новых писем")))")
-            let body = showPreview ? String(localized: "От: ") + senders.prefix(3).joined(separator: ", ") + (senders.count > 3 ? "…" : "") : ""
-            deliver(id: "batch-\(UUID().uuidString)", title: title, subtitle: nil, body: body, itemID: newest.first?.id)
+            deliver(id: "batch-\(UUID().uuidString)", notice: primary, soundInMac: soundInMac)
             return
         }
-        for letter in newest {
-            let sender = letter.mail?.from.display ?? String(localized: "Новое письмо")
-            if showPreview {
-                deliver(id: letter.id, title: sender, subtitle: account(letter), body: letter.title, itemID: letter.id,
-                        skipTrunook: ownPlaque.contains(letter.id), letter: letter)
-            } else {
-                deliver(id: letter.id, title: String(localized: "Новое письмо"), subtitle: account(letter), body: "", itemID: letter.id,
-                        skipTrunook: ownPlaque.contains(letter.id))
-            }
+        for (index, notice) in notices.enumerated() {
+            let letter = newest[index]
+            deliver(id: letter.id, notice: notice, soundInMac: soundInMac && index == 0,
+                    skipTrunook: ownPlaque.contains(letter.id), letter: showPreview ? letter : nil)
         }
+    }
+
+    private func summary(of newest: [TimelineItem]) -> MailAlertWindow.Notice {
+        let senders = Array(NSOrderedSet(array: newest.compactMap { $0.mail?.from.display })) as? [String] ?? []
+        let count = newest.count
+        let title = String(localized: "\(count) \(RecurrenceRule.plural(count, String(localized: "новое письмо"), String(localized: "новых письма"), String(localized: "новых писем")))")
+        let body = showPreview ? String(localized: "От: ") + senders.prefix(3).joined(separator: ", ") + (senders.count > 3 ? "…" : "") : ""
+        return MailAlertWindow.Notice(title: title, subtitle: nil, body: body, itemID: newest.first?.id)
     }
 
     /// Пока в Trunook шёл фокус, уведомления ждали, — теперь одно общее.
@@ -126,20 +175,31 @@ final class MailNotifier: NSObject, ObservableObject, UNUserNotificationCenterDe
         let title = String(localized: "Пока вы работали — \(count) \(RecurrenceRule.plural(count, String(localized: "письмо"), String(localized: "письма"), String(localized: "писем")))")
         let body = important > 0 ? String(localized: "Важных: \(important)") : ""
         let newest = letters.max { $0.time < $1.time }
-        deliver(id: "batch-focus-\(UUID().uuidString)", title: title, subtitle: nil, body: body, itemID: newest?.id)
+        let notice = MailAlertWindow.Notice(title: title, subtitle: nil, body: body, itemID: newest?.id)
+        let shown = showPopup(notice)
+        deliver(id: "batch-focus-\(UUID().uuidString)", notice: notice, soundInMac: playSound && !shown)
     }
 
     /// Пробное уведомление — из настроек, чтобы увидеть, как выглядит.
     func sendTest() {
-        let was = isEnabled
-        isEnabled = true
-        deliver(id: "test-\(UUID().uuidString)", title: showPreview ? String(localized: "Анна Смирнова") : String(localized: "Новое письмо"), subtitle: nil,
-                body: showPreview ? String(localized: "Так будет выглядеть уведомление о новом письме") : "", itemID: nil)
-        isEnabled = was
+        let title = showPreview ? String(localized: "Анна Смирнова") : String(localized: "Новое письмо")
+        let body = showPreview ? String(localized: "Так будет выглядеть уведомление о новом письме") : ""
+        let notice = MailAlertWindow.Notice(title: title, subtitle: nil, body: body, itemID: nil)
+        let shown = showPopup(notice)
+        deliver(id: "test-\(UUID().uuidString)", notice: notice, soundInMac: playSound && !shown)
     }
 
-    private func deliver(id: String, title: String, subtitle: String?, body: String, itemID: String?,
+    private func showPopup(_ notice: MailAlertWindow.Notice) -> Bool {
+        guard toPopup else { return false }
+        return popup.show(notice, shouldPlaySound: { [weak self] in self?.playSound == true }) { [weak self] itemID in
+            LetterWindow.showMainWindow()
+            self?.onOpen?(itemID)
+        }
+    }
+
+    private func deliver(id: String, notice: MailAlertWindow.Notice, soundInMac: Bool,
                          skipTrunook: Bool = false, letter: TimelineItem? = nil) {
+        let (title, subtitle, body, itemID) = (notice.title, notice.subtitle, notice.body, notice.itemID)
         if toTrunook, !skipTrunook {
             let text = body.isEmpty ? title : "\(title): \(body)"
             let source = subtitle ?? String(localized: "Почта")
@@ -185,7 +245,7 @@ final class MailNotifier: NSObject, ObservableObject, UNUserNotificationCenterDe
                 }
                 guard showPreview, let letter else {
                     TrunookLink.shared.send(source: source, title: text, buttons: buttons, onAnswer: handler)
-                    return deliverMac(id: id, title: title, subtitle: subtitle, body: body, itemID: itemID)
+                    return deliverMac(id: id, notice: notice, sound: soundInMac)
                 }
                 // Текст письма — тело с сервера, но не дольше трёх секунд:
                 // плашка о новом письме не должна опаздывать. Не успело —
@@ -200,7 +260,7 @@ final class MailNotifier: NSObject, ObservableObject, UNUserNotificationCenterDe
                 TrunookLink.shared.send(source: source, title: text)
             }
         }
-        deliverMac(id: id, title: title, subtitle: subtitle, body: body, itemID: itemID)
+        deliverMac(id: id, notice: notice, sound: soundInMac)
     }
 
     /// Начало тела письма, не дольше трёх секунд.
@@ -244,16 +304,18 @@ final class MailNotifier: NSObject, ObservableObject, UNUserNotificationCenterDe
         return String(text.prefix(3000))
     }
 
-    private func deliverMac(id: String, title: String, subtitle: String?, body: String, itemID: String?) {
+    private func deliverMac(id: String, notice: MailAlertWindow.Notice, sound: Bool) {
         guard toMac, let center else { return }
         let content = UNMutableNotificationContent()
-        content.title = title
-        if let subtitle { content.subtitle = subtitle }
-        content.body = body
+        content.title = notice.title
+        if let subtitle = notice.subtitle { content.subtitle = subtitle }
+        content.body = notice.body
         content.threadIdentifier = "mail"
-        if itemID != nil { content.categoryIdentifier = "mail" }
-        if playSound { content.sound = .default }
-        if let itemID { content.userInfo = ["itemID": itemID] }
+        if sound { content.sound = AlertSound.mail.macNotification }
+        if let itemID = notice.itemID {
+            content.categoryIdentifier = "mail"
+            content.userInfo = ["itemID": itemID]
+        }
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
             if let error { DebugLog.write("уведомления: macOS не принял — \(error.localizedDescription)") }
         }
@@ -266,7 +328,8 @@ final class MailNotifier: NSObject, ObservableObject, UNUserNotificationCenterDe
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        let options: UNNotificationPresentationOptions = [.banner, .list]
+        return notification.request.content.sound == nil ? options : options.union(.sound)
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,

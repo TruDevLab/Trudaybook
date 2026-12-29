@@ -208,6 +208,17 @@ public final class MailCache: @unchecked Sendable {
         }
     }
 
+    func markFolderRead(_ mailbox: String, account: String) throws {
+        try locked {
+            try db.run("""
+                UPDATE messages SET flags = trim(flags || ' ' || ?)
+                WHERE account = ? AND mailbox = ?
+                  AND instr(' ' || lower(flags) || ' ', ?) = 0
+                  AND instr(' ' || flags || ' ', ?) = 0
+                """, [.text("\\Seen"), .text(account), .text(mailbox), .text(" \\seen "), .text(" \(Self.movedFlag) ")])
+        }
+    }
+
     public func delete(_ uids: [UInt32], mailbox: String, account: String) throws {
         try locked {
             try db.transaction {
@@ -432,6 +443,21 @@ public final class MailCache: @unchecked Sendable {
     }
 
     // MARK: - Тела
+
+    /// Ограничиваем саму выборку из SQLite. Распаковывать большие вложения
+    /// ради нескольких слов в редакторе слишком дорого.
+    func excerpt(of itemID: String, account: String) async -> String? {
+        guard !Task.isCancelled, MailItemID.account(of: itemID) == account,
+              let (mailbox, uid) = CachedItem.parse(itemID) else { return nil }
+        let raw: Data? = locked {
+            var value: Data?
+            db.query("SELECT raw FROM bodies WHERE account = ? AND mailbox = ? AND uid = ? AND length(raw) <= 1048576",
+                     [.text(account), .text(mailbox), .integer(Int64(uid))]) { row in value = row.blob(0) }
+            return unseal(value)
+        }
+        guard let raw, !Task.isCancelled else { return nil }
+        return CachedItem.snippet(raw)
+    }
 
     public func body(uid: UInt32, mailbox: String, account: String) -> Data? {
         locked {

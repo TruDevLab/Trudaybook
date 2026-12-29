@@ -90,6 +90,7 @@ struct MailReviewRequest {
     }
 
     func evaluate(model: AppModel, update: (MailReviewReport) -> Void) async -> MailReviewReport {
+        let generation = model.ai.generation
         var report = preliminary
         var source = ""
         let ownText = signatureChanged ? "" : MailReview.latestMessage(draft)
@@ -133,7 +134,7 @@ struct MailReviewRequest {
             return report
         }
         guard !ownText.isEmpty else { return report }
-        guard model.aiEnabled, model.ai.problem == nil else {
+        guard model.aiEnabled, model.ai.problem == nil, model.ai.generation == generation else {
             if report.points.isEmpty {
                 report.notice = String(localized: "Текст и оформление проверены без ИИ.")
             } else {
@@ -153,7 +154,7 @@ struct MailReviewRequest {
         local.checkedSource = false
         update(local)
         if report.points.isEmpty {
-            let result = await model.ai.chat(MailAdvice.prompt(source: source, draft: ownText),
+            let result = await model.ai.chat(MailAdvice.prompt(source: source, draft: ownText, compareTopics: model.ai.clarifyReview),
                                              purpose: "проверка смысла письма", temperature: 0,
                                              format: MailAdvice.format(reply: !source.isEmpty))
             guard case .success(let raw) = result, !Task.isCancelled,
@@ -167,7 +168,7 @@ struct MailReviewRequest {
         }
         let batch = MailReview.batch(report.points.map(\.question))
         guard !batch.isEmpty else { return report }
-        let result = await model.ai.chat(MailReview.prompt(questions: batch, draft: ownText),
+        let result = await model.ai.chat(MailReview.prompt(questions: batch, draft: ownText, clarifyDeferral: model.ai.clarifyReview),
                                          purpose: "проверка письма", temperature: 0,
                                          format: MailReview.format(count: batch.count))
         guard case .success(let raw) = result, !Task.isCancelled else {

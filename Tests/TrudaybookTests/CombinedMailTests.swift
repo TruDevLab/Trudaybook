@@ -30,6 +30,9 @@ struct CombinedMailTests {
         let inbox = try await combined.messages(inFolder: "all:inbox", limit: 50)
         let item = try #require(inbox.first { $0.mail?.accountID == "A" })
         try await combined.setRead(false, itemID: item.id)
+        let excerpt = await combined.cachedExcerpt(of: item.id)
+        #expect(excerpt?.isEmpty == false)
+        #expect(await combined.cachedExcerpt(of: "mail:unknown:0") == nil)
         _ = try await combined.peekBody(of: item.id)
         let unread = await first.messages(inFolder: "INBOX", limit: 300).first { $0.id == item.id }
         #expect(unread?.mail?.isRead == false)
@@ -149,12 +152,28 @@ struct CombinedMailTests {
         let own = folders.dropFirst(3)
         #expect(own.first?.id == "A:INBOX")
         #expect(own.contains { $0.id == "B:Work/Projects" && $0.accountName == "me@icloud.test" })
+        #expect(own.first { $0.id == "B:Work/Archive" }?.unreadCount == 1)
+        let expected = own.filter { $0.role == .inbox }.compactMap(\.unreadCount).reduce(0, +)
+        #expect(folders.first?.unreadCount == expected)
+        let total = own.filter { $0.role == .inbox }.compactMap(\.totalCount).reduce(0, +)
+        #expect(folders.first?.totalCount == total)
 
         let inboxes = try await combined.messages(inFolder: "all:inbox", limit: 1000)
         #expect(Set(inboxes.compactMap { $0.mail?.accountID }) == ["A", "B"])
         #expect(inboxes.map(\.time) == inboxes.map(\.time).sorted(by: >))
         let onlyB = try await combined.messages(inFolder: "B:INBOX", limit: 1000)
         #expect(!onlyB.isEmpty && onlyB.allSatisfy { $0.mail?.accountID == "B" })
+
+        let archived = try #require(try await combined.messages(inFolder: "B:Work/Archive", limit: 1).first)
+        try await combined.setRead(true, itemID: archived.id)
+        let refreshed = try await combined.folders()
+        #expect(refreshed.first { $0.id == "B:Work/Archive" }?.unreadCount == 0)
+        #expect(refreshed.first { $0.id == "A:Work/Archive" }?.unreadCount == 1)
+        try await combined.markAllRead(inFolder: "all:inbox")
+        let marked = try await combined.folders()
+        #expect(marked.first?.unreadCount == 0)
+        #expect(marked.first?.totalCount == total)
+        #expect(marked.first { $0.id == "A:Work/Archive" }?.unreadCount == 1)
     }
 
     @Test func singleBoxHasNoSharedFolders() async throws {
@@ -174,7 +193,9 @@ struct CombinedMailTests {
             .init(accountID: "B", name: "b", provider: BrokenMailProvider()),
         ])
         #expect(!(try await combined.messages(from: today.0, to: today.1)).isEmpty)
-        #expect(!(try await combined.folders()).isEmpty)
+        let folders = try await combined.folders()
+        #expect(folders.first { $0.id == "A:Work/Archive" }?.unreadCount == 1)
+        #expect(folders.first { $0.id == "all:inbox" }?.unreadCount == nil)
 
         let allBroken = CombinedMailProvider([.init(accountID: "B", name: "b", provider: BrokenMailProvider())])
         await #expect(throws: BrokenMailProvider.Offline.self) {

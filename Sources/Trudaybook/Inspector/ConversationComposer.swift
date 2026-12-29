@@ -59,6 +59,9 @@ struct ConversationComposer: View {
         }
         .padding(Space.xl)
         .disabled(draft.sending)
+        .modifier(MailTypingSuggestions(editor: editor, ai: model.ai, letter: letter,
+                                        quote: draft.reply.quote?.text, subject: draft.reply.subject, signature: nil,
+                                        account: draft.reply.accountID, paused: draft.sending || writing.progress != nil))
         .dropDestination(for: URL.self) { urls, _ in
             guard !draft.sending, !draft.loading, urls.contains(where: \.isFileURL) else { return false }
             draft.add(urls)

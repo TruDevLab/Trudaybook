@@ -224,7 +224,7 @@ public enum MailReview {
         return ["type": "object", "properties": properties, "required": keys, "additionalProperties": false]
     }
 
-    public static func prompt(questions: [String], draft: String) -> [Ollama.Message] {
+    public static func prompt(questions: [String], draft: String, clarifyDeferral: Bool = false) -> [Ollama.Message] {
         let rows = Dictionary(uniqueKeysWithValues: questions.enumerated().map { (String($0.offset + 1), $0.element) })
         let input: [String: Any] = ["questions": rows, "draft": latestMessage(draft)]
         let json = try! JSONSerialization.data(withJSONObject: input, options: [.sortedKeys, .withoutEscapingSlashes])
@@ -244,7 +244,12 @@ public enum MailReview {
             missing = no answer. A shared topic, thanks or repeated question is not an answer.
             unknown = unclear. Leave quote empty for missing and unknown. Never invent an answer or translate quotes.
             """
-        return [.init(.system, rules), .init(.user, String(decoding: json, as: UTF8.self))]
+        // Модель может оставить пустой quote из-за разной лексики в вопросе
+        // и обещании. Без цитаты проверка не примет даже верную оценку.
+        let detail = russian
+            ? "Если автор обещает выяснить или сообщить запрошенные сведения позже, процитируй это обещание в quote и выбери partial, даже если в нём нет слов из вопроса."
+            : "If the author promises to find or provide the requested information later, quote that promise and choose partial even when it uses different words."
+        return [.init(.system, clarifyDeferral ? rules + "\n" + detail : rules), .init(.user, String(decoding: json, as: UTF8.self))]
     }
 
     // MARK: - Сверка с черновиком

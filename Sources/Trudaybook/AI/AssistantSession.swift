@@ -298,13 +298,15 @@ final class AssistantSession: ObservableObject {
     func refreshCapabilities() {
         guard let app else { return }
         let requested = model
+        let revision = app.ai.generation
+        // Переключение может на время оставить чат без подходящей модели.
+        // Вложение принадлежит черновику, решение убрать его остаётся за человеком.
+        seesImages = false
+        guard app.ai.backend == .ollama else { return }
         Task {
             let found = await app.ai.capabilities(of: requested)
-            guard requested == model else { return }
+            guard requested == model, app.ai.generation == revision else { return }
             seesImages = found.contains("vision")
-            if !seesImages {
-                attachments.removeAll { if case .image = $0.kind { true } else { false } }
-            }
         }
     }
 
@@ -539,7 +541,7 @@ final class AssistantSession: ObservableObject {
                     guard var info = letters[i].mail else { continue }
                     var preview = app.quickMailPreviews[letters[i].id] ?? info.snippet
                     if preview.count < 90 && i < 5 {
-                        let found = await app.listPreview(of: letters[i].id)
+                        let found = await app.listMailPreview(for: letters[i])?.text ?? ""
                         if !found.isEmpty { preview = found }
                     }
                     info.snippet = preview
@@ -610,7 +612,7 @@ final class AssistantSession: ObservableObject {
                 let prompt = ModelPrompts.summary(subject: item.title, from: info.from.formatted,
                     to: recipients(info.to), cc: recipients(info.cc),
                     reader: .init(name: app.accounts.first { $0.id == info.accountID }?.me.name, addresses: app.ownAddresses),
-                    text: raw, language: AppLanguage.code)
+                    text: raw, language: AppLanguage.code, compact: app.ai.backend == .builtin)
                 let result = try await app.ai.chat([.init(.user, prompt)], model: model, purpose: "чат, письмо",
                                                    temperature: LocalAI.preciseTemperature).get()
                 return Answer(text: ModelPrompts.summaryText(Assistant.visibleText(result)) ?? "", prompt: question)

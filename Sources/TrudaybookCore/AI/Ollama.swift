@@ -14,6 +14,8 @@ public enum Ollama {
     /// Потолок длины ответа. Без него модель на неудачном промте способна
     /// генерировать до упора, и запрос просто зависает.
     public static let answerTokens = 2048
+    /// Подсказка в строке ввода нужна, пока человек ещё не продолжил сам.
+    public static let suggestionTokens = 24
 
     /// Облачная модель под местным адресом: `gpt-oss:120b-cloud`, `…:cloud`.
     public static func isCloudModel(_ name: String) -> Bool {
@@ -50,14 +52,13 @@ public enum Ollama {
         }
     }
 
-    /// Тело `/api/chat`. `think: false` — только тем моделям, которым каталог
-    /// это велит (`Offer.skipsThinking`): `qwen3:8b` без раздумий отвечает
-    /// за секунды при тех же ответах, а иные модели, наоборот, выносят
-    /// рассуждение прямо в текст.
+    /// Тело `/api/chat`. Решение о `think: false` не зависит от того,
+    /// установил ли человек модель через приложение или самостоятельно.
     /// `temperature` — для пересказа и меток почти ноль: с обычной (0,8)
     /// маленькая модель досочиняла задачи и сроки, которых в письме нет.
     public static func chatBody(model: String, messages: [Message], keepAlive: String = "30m",
-                                temperature: Double? = nil, format: [String: Any]? = nil) -> [String: Any] {
+                                temperature: Double? = nil, format: [String: Any]? = nil,
+                                forTyping: Bool = false) -> [String: Any] {
         let characters = messages.map(\.content.count).reduce(0, +)
         var body: [String: Any] = [
             "model": model,
@@ -68,7 +69,8 @@ public enum Ollama {
             },
             "stream": true,
             "keep_alive": keepAlive,
-            "options": ["num_predict": answerTokens, "num_ctx": contextWindow(forCharacters: characters)],
+            "options": ["num_predict": forTyping ? suggestionTokens : answerTokens,
+                        "num_ctx": contextWindow(forCharacters: characters)],
         ]
         if let format { body["format"] = format }
         if skipsThinking(model) { body["think"] = false }
@@ -85,6 +87,7 @@ public enum Ollama {
         public var text: String
         public var done: Bool
         public var error: String?
+        public var truncated = false
     }
 
     public static func chunk(in line: String) -> Chunk? {
@@ -92,7 +95,8 @@ public enum Ollama {
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         if let error = object["error"] as? String { return Chunk(text: "", done: true, error: String(error.prefix(300))) }
         let text = ((object["message"] as? [String: Any])?["content"] as? String) ?? ""
-        return Chunk(text: text, done: (object["done"] as? Bool) ?? false, error: nil)
+        return Chunk(text: text, done: (object["done"] as? Bool) ?? false, error: nil,
+                     truncated: object["done_reason"] as? String == "length")
     }
 
     // MARK: - Модели
@@ -144,8 +148,8 @@ public enum Ollama {
         }
     }
 
-    /// Одна ли это модель. Ollama зовёт скачанное `qwen3:8b`, а без метки —
-    /// `имя:latest`; сами метки различаются: `qwen3:4b` и `qwen3:8b` разные.
+    /// Ollama дописывает к имени без метки `:latest`. Остальные метки
+    /// могут означать разные модели даже у одного семейства.
     public static func same(_ a: String, _ b: String) -> Bool {
         func normal(_ name: String) -> String {
             let lower = name.lowercased()
@@ -186,12 +190,10 @@ public enum Ollama {
 
     // MARK: - Каталог
 
-    /// Предложение скачать модель: что за модель, сколько весит и какой
-    /// машине по силам. Человек не обязан знать, что такое `qwen3:8b`, —
-    /// ему нужно понять, какая из трёх подойдёт его компьютеру.
+    /// Для выбора модели показываем размер файла и требования к памяти.
     public struct Offer: Equatable, Sendable, Identifiable {
         public enum Tier: Int, Comparable, Sendable {
-            case light, medium, powerful
+            case light, powerful
             public static func < (lhs: Tier, rhs: Tier) -> Bool { lhs.rawValue < rhs.rawValue }
         }
 
@@ -199,13 +201,8 @@ public enum Ollama {
         public let tier: Tier
         /// Вес скачивания в байтах — десятичных, как считает macOS.
         public let bytes: Int64
-        /// Сколько памяти должно быть на машине: вдвое против веса, до
-        /// настоящей конфигурации (2,5 → 8, 5,2 → 16, 13,8 → 32) — модели
-        /// нужно уместиться рядом с работой человека.
+        /// Запас памяти нужен для контекста и других программ.
         public let minRAM: Int64
-        /// Отвечать без раздумий — замерено в Trunook: у `qwen3:8b` раздумья
-        /// стоили секунд на каждом ответе и ничего не давали.
-        public let skipsThinking: Bool
 
         public var id: String { tag }
     }
@@ -213,13 +210,14 @@ public enum Ollama {
     /// Состав и веса — из Trunook (`ModelCatalogue`), там каждую замеряли:
     /// вызовы, даты, время ответа. Незамеренных моделей здесь нет.
     public static let catalogue: [Offer] = [
-        Offer(tag: "qwen3:4b-instruct", tier: .light, bytes: 2_497_293_803, minRAM: 8_000_000_000, skipsThinking: false),
-        Offer(tag: "qwen3:8b", tier: .medium, bytes: 5_225_388_164, minRAM: 16_000_000_000, skipsThinking: true),
-        Offer(tag: "gpt-oss:20b", tier: .powerful, bytes: 13_793_441_244, minRAM: 32_000_000_000, skipsThinking: false),
+        Offer(tag: "qwen3:4b-instruct", tier: .light, bytes: 2_497_293_803, minRAM: 8_000_000_000),
+        Offer(tag: "gpt-oss:20b", tier: .powerful, bytes: 13_793_441_244, minRAM: 32_000_000_000),
     ]
 
+    /// У обычной Qwen3 рассуждения замедляли ответы на письма. Ограничиваем
+    /// параметр метками размера, чтобы не менять режим Instruct и чужих сборок.
     public static func skipsThinking(_ model: String) -> Bool {
-        catalogue.contains { $0.skipsThinking && same($0.tag, model) }
+        model.lowercased().range(of: #"^qwen3:[0-9]+(?:\.[0-9]+)?b$"#, options: .regularExpression) != nil
     }
 
     /// Запас на диске сверх веса модели — чтобы машина не встала сразу после загрузки.
@@ -241,17 +239,16 @@ public enum Ollama {
         return .fits
     }
 
-    /// Что советуем этой машине: самый тяжёлый разряд, прошедший оба порога,
-    /// а не прошёл ни один — самый лёгкий (строка скажет, чего не хватает).
+    /// Приоритет у лёгкой модели даже на мощном Mac. Если ресурсов
+    /// недостаточно, в строке модели покажем, чего не хватает.
     public static func recommended(ram: Int64, freeDisk: Int64) -> Offer {
-        catalogue.filter { fit($0, ram: ram, freeDisk: freeDisk) == .fits }.max { $0.tier < $1.tier }
+        catalogue.first { fit($0, ram: ram, freeDisk: freeDisk) == .fits }
             ?? catalogue[0]
     }
 
-    /// Какой моделью отвечать: выбранной, если она скачана и местная; иначе
-    /// рекомендованной этой машине; иначе самой сильной скачанной из каталога
-    /// (не тяжелее рекомендованной — тяжёлая на слабой машине «отвечает»
-    /// минутами); иначе любой скачанной местной.
+    /// Сначала учитываем явный выбор, включая установленную вручную модель.
+    /// Для автоматического подбора идём от лёгкой к тяжёлой в пределах
+    /// рекомендации, затем берём первую доступную местную модель.
     /// `nil` — отвечать нечем: модели нет или есть только облачные.
     public static func choose(selected: String?, installed: [InstalledModel], recommended: Offer? = nil) -> String? {
         let local = installed.filter(\.canChatLocally)
@@ -259,7 +256,7 @@ public enum Ollama {
             if let match = local.first(where: { same($0.name, name) }) { return match.name }
         }
         let ceiling = recommended?.tier ?? .powerful
-        for offer in catalogue.reversed() where offer.tier <= ceiling {
+        for offer in catalogue where offer.tier <= ceiling {
             if let match = local.first(where: { same($0.name, offer.tag) }) { return match.name }
         }
         return local.first?.name

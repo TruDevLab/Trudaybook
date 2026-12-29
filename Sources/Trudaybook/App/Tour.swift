@@ -109,7 +109,7 @@ struct TourStep {
                      text: String(localized: "Здесь собраны дела, которые требуют внимания: ближайшая встреча, напоминания, письма, добавленные вами или вернувшиеся после отложения, приглашения и звонки без ответа. Закрывайте дела прямо в очереди. Сохранённые фильтры находятся в почте."), section: .home),
             TourStep(spots: [.assistantButton], symbol: "bubble.left.and.text.bubble.right",
                      title: String(localized: "Ассистент"),
-                     text: String(localized: "Ассистент может пересказать письмо, составить ответ или подготовить встречу и напоминание. Он работает локально через Ollama. Откройте чат и попробуйте пример."), section: .mail,
+                     text: String(localized: "Ассистент может пересказать письмо, составить ответ или подготовить встречу и напоминание. Он работает на этом Mac. Откройте чат и попробуйте пример."), section: .mail,
                      task: .openAssistant, taskTitle: String(localized: "Откройте чат кнопкой слева")),
             TourStep(spots: [.assistant], symbol: "rectangle.on.rectangle",
                      title: String(localized: "Предлагает ассистент — решаете вы"),

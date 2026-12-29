@@ -30,6 +30,7 @@ enum Space {
 /// Размеры интерактивных элементов: поле, кнопка в группе и главное действие.
 enum ControlMetrics {
     static let fieldHeight: CGFloat = 28
+    static let chatPreviewHeight: CGFloat = 480
     static let groupItem: CGFloat = 32
     static let primaryAction: CGFloat = 36
 }
@@ -58,6 +59,10 @@ enum Fill {
     static var stroke: Color { Color.primary.opacity(SystemLook.contrast ? 0.4 : 0.085) }
     /// Заметная нейтральная заливка: занятое время, ручка, полоса.
     static var strong: Color { Color.primary.opacity(SystemLook.contrast ? 0.4 : 0.25) }
+    /// Выбор письма должен отличаться от акцентной заливки непрочитанного.
+    static let mailSelection = Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
+    /// Подпись может лежать поверх адресатов или заголовка.
+    static let hoverTitle = Color(nsColor: .windowBackgroundColor)
 
     /// Акцент: выбранная строка, слабая подсветка.
     static let accentFaint = Color.accentColor.opacity(0.08)

@@ -5,6 +5,37 @@ import Testing
 
 @Suite("Шифрование кэша писем")
 struct MailCacheSealingTests {
+    @Test func markFolderReadPreservesOtherFlagsAndFolders() throws {
+        let cache = try MailCache.inMemory()
+        func letter(_ mailbox: String, _ uid: UInt32, _ flags: [String]) -> CachedMessage {
+            CachedMessage(mailbox: mailbox, uid: uid, internalDate: .distantPast, flags: flags,
+                          header: Data(), size: 0)
+        }
+        try cache.upsert([
+            letter("Work", 1, ["\\Answered"]), letter("Work", 2, ["\\seen"]), letter("Work", 3, [MailCache.movedFlag]),
+            letter("Work/Projects", 1, []),
+        ], account: "A")
+        try cache.upsert([letter("Work", 1, [])], account: "B")
+        try cache.markFolderRead("Work", account: "A")
+        #expect(cache.message(uid: 1, mailbox: "Work", account: "A")?.flags == ["\\Answered", "\\Seen"])
+        #expect(cache.message(uid: 2, mailbox: "Work", account: "A")?.flags == ["\\seen"])
+        #expect(cache.message(uid: 3, mailbox: "Work", account: "A")?.flags == [MailCache.movedFlag])
+        #expect(cache.message(uid: 1, mailbox: "Work/Projects", account: "A")?.flags == [])
+        #expect(cache.message(uid: 1, mailbox: "Work", account: "B")?.flags == [])
+    }
+    @Test("Подсказки получают только небольшой фрагмент из кэша своего ящика")
+    func completionExcerpt() async throws {
+        let key = try #require(DataSealer(keyData: DataSealer.newKeyData()))
+        let cache = try MailCache.inMemory(sealer: key)
+        let letter = Data("Content-Type: text/plain; charset=utf-8\r\n\r\nСмета на пятницу".utf8)
+        try cache.storeBody(letter, uid: 3, mailbox: "INBOX", account: "a")
+        #expect(await cache.excerpt(of: "mail:a:3:INBOX", account: "a") == "Смета на пятницу")
+        #expect(await cache.excerpt(of: "mail:b:3:INBOX", account: "a") == nil)
+        #expect(await cache.excerpt(of: "mail:a:4:INBOX", account: "a") == nil)
+        try cache.storeBody(letter + Data(repeating: 65, count: 1 << 20), uid: 3, mailbox: "INBOX", account: "a")
+        #expect(await cache.excerpt(of: "mail:a:3:INBOX", account: "a") == nil)
+    }
+
     @Test("Заголовки и тела на диске зашифрованы, чужой ключ не читает, подделка не проходит")
     func шифр() throws {
         let key = try #require(DataSealer(keyData: DataSealer.newKeyData()))

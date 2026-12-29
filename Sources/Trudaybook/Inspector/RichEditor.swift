@@ -20,6 +20,8 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
     weak var textView: NSTextView? {
         didSet {
             if textView !== oldValue {
+                (oldValue as? PastingTextView)?.enableCompletion(false)
+                (textView as? PastingTextView)?.enableCompletion(completionProvider != nil)
                 undo = UndoManager()
                 refreshFormat()
             }
@@ -37,6 +39,15 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
     /// заметки. Загрузка через `load` сюда не приходит.
     var onChange: (() -> Void)?
     var onSelectionChange: (() -> Void)?
+    /// Провайдер меняется и при переходе к другому письму в том же поле.
+    var completionProvider: (@MainActor (String) async -> String?)? {
+        didSet { (textView as? PastingTextView)?.enableCompletion(completionProvider != nil) }
+    }
+
+    private var completion: MailCompletionDisplay? { (textView as? PastingTextView)?.mailCompletion }
+    var visibleCompletion: String? { completion?.visibleText }
+    func dismissCompletion() { completion?.dismiss() }
+
     /// Правка выделенного моделью — пункт «ИИ» в меню правой кнопки.
     /// `nil` — пункта нет (заметки, выключенный ИИ).
     var onRewrite: ((ModelPrompts.Rewrite) -> Void)?
@@ -182,6 +193,7 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
     /// возвращать заметку соседнего дня.
     func load(_ text: NSAttributedString) {
         guard let textView, let storage = textView.textStorage else { return }
+        dismissCompletion()
         storage.setAttributedString(text)
         undo.removeAllActions()
         textView.typingAttributes = [.font: Self.bodyFont, .foregroundColor: NSColor.textColor]
@@ -306,6 +318,7 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
+        completion?.selectionChanged()
         onSelectionChange?()
         let selected = (textView?.selectedRange().length ?? 0) > 0
         if selected != hasSelection { hasSelection = selected }
@@ -841,6 +854,7 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
     }
 
     func textDidChange(_ notification: Notification) {
+        dismissCompletion()
         refreshFormat()
         onChange?()
     }
@@ -911,6 +925,124 @@ final class RichTextController: NSObject, ObservableObject, NSTextViewDelegate {
 /// (`RichTextController.pasteSpecial`).
 class PastingTextView: NSTextView {
     weak var controller: RichTextController?
+    fileprivate private(set) var mailCompletion: MailCompletionDisplay?
+    private var completionKey: UInt16?
+    private var suppressIMECommit = false
+
+    fileprivate func enableCompletion(_ enabled: Bool) {
+        if let previous = mailCompletion {
+            previous.dismiss()
+            inlinePredictionType = previous.systemPrediction
+        }
+        completionKey = nil
+        mailCompletion = enabled ? MailCompletionDisplay(in: self) : nil
+        // Два серых продолжения нельзя рисовать одновременно у одного курсора.
+        if enabled { inlinePredictionType = .no }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        mailCompletion?.draw()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        if accepted { mailCompletion?.dismiss() }
+        return accepted
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        mailCompletion?.dismiss()
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    /// В окне ответа у кнопки «Отмена» тоже Esc. Пока видна подсказка,
+    /// обрабатываем его до сочетаний кнопок SwiftUI.
+    func handleCompletionKey(_ event: NSEvent) -> Bool {
+        guard let mailCompletion, event.type == .keyDown,
+              event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+              !hasMarkedText() else { return false }
+        // Удерживая Tab, не принимаем всю фразу и не вставляем табуляцию
+        // после последнего слова. Удерживая Esc, не закрываем сам ответ.
+        if event.isARepeat { return completionKey == event.keyCode }
+        completionKey = nil
+        switch event.keyCode {
+        case 48:
+            guard mailCompletion.acceptWord() else { return false }
+        case KeyNavigation.escape:
+            let visible = mailCompletion.visibleText != nil
+            mailCompletion.dismiss()
+            guard visible else { return false }
+        default: return false
+        }
+        completionKey = event.keyCode
+        return true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if handleCompletionKey(event) { return }
+        if let mailCompletion, hasMarkedText() {
+            // Некоторые способы ввода подтверждают уже показанные иероглифы
+            // простым снятием пометки. Уход с поля или Esc таким вводом не считаем.
+            let range = markedRange()
+            let confirm = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+                && (event.keyCode == 49 || event.keyCode == KeyNavigation.returnKey
+                    || event.keyCode == KeyNavigation.enter || event.characters?.first?.isNumber == true)
+            let previous = suppressIMECommit
+            suppressIMECommit = true
+            defer { suppressIMECommit = previous }
+            let length = textStorage?.length ?? 0
+            super.keyDown(with: event)
+            guard confirm, range.location != NSNotFound, range.length > 0, !hasMarkedText(),
+                  mailCompletion === self.mailCompletion else { return }
+            let end = selectedRange().location
+            // При замене пиньиня на иероглифы письмо может стать короче.
+            // Курсор должен остаться между принятым словом и прежним хвостом.
+            if end > range.location, (textStorage?.length ?? 0) - end == length - NSMaxRange(range) {
+                mailCompletion.didType()
+            }
+            return
+        }
+        // Изменения текста приходят и от шаблона, отмены, вставки из буфера.
+        // Продолжение нужно только после печати в одной точке ввода.
+        guard let mailCompletion, !hasMarkedText(), selectedRanges.count == 1, selectedRange().length == 0,
+              event.modifierFlags.intersection([.command, .control]).isEmpty,
+              let characters = event.characters, !characters.isEmpty,
+              characters.rangeOfCharacter(from: .controlCharacters) == nil else {
+            super.keyDown(with: event)
+            return
+        }
+        let length = textStorage?.length ?? 0
+        let rest = mailCompletion.remainder(after: characters)
+        super.keyDown(with: event)
+        if mailCompletion === self.mailCompletion, !hasMarkedText(), (textStorage?.length ?? 0) > length {
+            mailCompletion.didType(rest)
+        }
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        mailCompletion?.dismiss()
+        let previous = suppressIMECommit
+        suppressIMECommit = true
+        defer { suppressIMECommit = previous }
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        // Панель вариантов IME может прислать готовый текст вне keyDown.
+        // У обычной вставки, включая Tab, нет отмеченного слова для замены.
+        guard let mailCompletion, !suppressIMECommit, hasMarkedText(),
+              replacementRange.location == NSNotFound || replacementRange == markedRange(),
+              let value = (string as? NSAttributedString)?.string ?? (string as? String), !value.isEmpty else {
+            super.insertText(string, replacementRange: replacementRange)
+            return
+        }
+        let start = markedRange().location
+        super.insertText(string, replacementRange: replacementRange)
+        guard mailCompletion === self.mailCompletion, !hasMarkedText(), start != NSNotFound,
+              selectedRange().location == start + value.utf16.count else { return }
+        mailCompletion.didType()
+    }
 
     // У сочетания на кнопке нет контекста поля. При фокусе в теме,
     // поиске или чате нельзя менять оформление и уводить курсор в письмо.
@@ -930,6 +1062,9 @@ class PastingTextView: NSTextView {
 
     override func paste(_ sender: Any?) {
         guard isEditable else { return }
+        let previous = suppressIMECommit
+        suppressIMECommit = true
+        defer { suppressIMECommit = previous }
         if controller?.pasteSpecial(from: .general) == true { return }
         super.paste(sender)
     }

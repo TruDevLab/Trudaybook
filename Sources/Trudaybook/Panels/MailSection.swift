@@ -306,7 +306,8 @@ struct MailFolderTree: View {
                         ForEach(rows(Self.tree(group.folders, prefix: group.id), collapsed: collapsed)) { row in
                             let node = row.node
                             FolderRow(title: node.name, symbol: Self.symbol(node.folder?.role ?? .other), depth: row.depth,
-                                      count: node.folder?.id == model.inboxFolderID ? model.inboxUnread.count : nil,
+                                      count: node.folder.flatMap(model.mailFolderCountMode.count),
+                                      countMode: model.mailFolderCountMode,
                                       selected: node.folder.map { model.isListing(folderID: $0.id) } ?? false,
                                       expanded: node.children.isEmpty ? nil : !collapsed.contains(node.id),
                                       toggle: { withAnimation(Motion.quick) { toggle(node.id) } }) {
@@ -317,6 +318,7 @@ struct MailFolderTree: View {
                                     withAnimation(Motion.quick) { toggle(node.id) }
                                 }
                             }
+                            .contextMenu { FolderReadMenu(folder: node.folder) }
                         }
                     }
                 }
@@ -343,12 +345,25 @@ struct MailFolderTree: View {
     }
 }
 
+struct FolderReadMenu: View {
+    @EnvironmentObject private var model: AppModel
+    let folder: MailFolder?
+
+    var body: some View {
+        if let folder {
+            Button("Прочитать все", systemImage: "envelope.open") { model.markAllRead(in: folder) }
+                .disabled(model.markingReadFolders.contains(folder.id))
+        }
+    }
+}
+
 /// Строка папки: стрелка ветви, значок, имя и счётчик.
 private struct FolderRow: View {
     let title: String
     let symbol: String
     let depth: Int
     let count: Int?
+    let countMode: MailFolderCountMode
     let selected: Bool
     /// Есть ветви: раскрыта или нет. `nil` — листок.
     var expanded: Bool?
@@ -388,7 +403,8 @@ private struct FolderRow: View {
                         .truncationMode(.middle)
                     Spacer(minLength: 0)
                     if let count, count > 0 {
-                        Tag(text: "\(count)", tint: Palette.warning, style: .badge)
+                        Tag(text: count.formatted(), tint: Palette.warning, style: .badge)
+                            .accessibilityLabel(Text(countMode.label(count)))
                     }
                 }
                 .contentShape(Rectangle())

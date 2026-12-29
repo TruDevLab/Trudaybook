@@ -1,4 +1,5 @@
 import AppKit
+import TrudaybookCore
 
 /// `--key-probe "привет,esc,cmd+z"` (только с `--demo`) — нажатия клавиш
 /// по очереди, через полсекунды; после каждого в журнале «проба клавиш: …» —
@@ -103,6 +104,23 @@ enum KeyProbe {
                         DebugLog.write("проба списка: выбрано \(letters.count), отправленных \(sent), есть папки \(!folders.isEmpty), ожидают \(model.chatMoves.pendingIDs.count), в проектах \(moved)")
                     default: break
                     }
+                } else if model.options.demo, step.hasPrefix("typing-") {
+                    switch step {
+                    case "typing-focus":
+                        if let root = NSApp.keyWindow?.contentView { focusComposer(in: root) }
+                    case "typing-mark", "typing-commit":
+                        if let field = NSApp.keyWindow?.firstResponder as? PastingTextView {
+                            let here = NSRange(location: NSNotFound, length: 0)
+                            if step == "typing-mark" {
+                                field.setMarkedText("ganxie", selectedRange: NSRange(location: 6, length: 0), replacementRange: here)
+                            } else if field.hasMarkedText() {
+                                field.insertText("感谢", replacementRange: here)
+                            }
+                        }
+                    case "typing-off": model.ai.typingSuggestions = false
+                    case "typing-on": model.ai.typingSuggestions = true
+                    default: break
+                    }
                 } else if model.options.demo, step.hasPrefix("chat-") {
                     chatStep(step, model: model)
                 } else if model.options.demo, step == "capture-again", let sources = CaptureSources.current {
@@ -137,10 +155,25 @@ enum KeyProbe {
                     if let text = window?.firstResponder as? NSTextView, let history = text.undoManager {
                         DebugLog.write("проба истории поля: \(history.canUndo), повтор \(history.canRedo), группа \(history.groupingLevel)")
                     }
+                    if model.options.demo, let field = window?.firstResponder as? PastingTextView,
+                       let editor = field.controller, model.ai.typingSuggestions || step.hasPrefix("typing-") {
+                        let hint = editor.visibleCompletion ?? ""
+                        let word = MailCompletion.nextChunk(in: hint) ?? ""
+                        DebugLog.write("проба подсказки: включена \(editor.completionProvider != nil), в поле \(field.string.count), видно \(hint.count), шаг \(word.count)")
+                    }
                     DebugLog.write("проба клавиш: «\(step)» — окно «\(window?.title ?? "—")», фокус \(responder), выбрано \(model.selectedItem.map { "\($0.kind) «\($0.title.prefix(24))»" } ?? "ничего"), не разобрано \(model.unresolved.count), плашка «\(model.undoNotice?.text ?? "—")», ответ \(model.draft == nil ? "закрыт" : "открыт"), поиск «\(model.searchText)», главное окно \(NSApp.windows.first { $0 is MainWindow }?.isVisible == true ? "видно" : "спрятано"), лист \(window?.attachedSheet.map { String(describing: type(of: $0)) } ?? "—"), встреча \(model.eventEditor == nil ? "—" : "открыта"), чат \(model.assistantOpen ? "открыт" : "свёрнут"), вопросов \(model.assistant.dialogs.reduce(0) { $0 + $1.entries.filter { $0.role == .user }.count }), разговоров \(model.assistant.dialogs.filter { !$0.entries.isEmpty }.count), текст \((window?.firstResponder as? NSTextView).map { "\($0.string.count)" } ?? "—"), отменить: \(model.undo.canUndo ? model.undo.undoMenuItemTitle : "—"), повторить: \(model.undo.canRedo ? model.undo.redoMenuItemTitle : "—")")
                 }
             }
         }
+    }
+
+    @discardableResult
+    private static func focusComposer(in root: NSView) -> Bool {
+        guard !root.isHiddenOrHasHiddenAncestor else { return false }
+        if let field = root as? PastingTextView, field.controller?.completionProvider != nil {
+            return field.window?.makeFirstResponder(field) == true
+        }
+        return root.subviews.contains { focusComposer(in: $0) }
     }
 
     /// В тестовом ящике исходное письмо и ответ с телефона относятся к

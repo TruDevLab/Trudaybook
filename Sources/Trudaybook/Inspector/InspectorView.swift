@@ -197,12 +197,14 @@ struct MailDetail: View {
                         PaperToggle(letter: model.body, paper: paper)
                         PriorityMenu(item: item)
                         if model.canPinToday(item) || model.todayPinnedDates[item.id] != nil {
+                            let pinned = model.todayPinnedDates[item.id] != nil
                             Button { model.toggleTodayPin(item) } label: {
-                                Image(systemName: model.todayPinnedDates[item.id] == nil ? "pin" : "pin.fill")
+                                HeaderIcon(symbol: pinned ? "pin.fill" : "pin",
+                                           tint: pinned ? Color.accentColor : Palette.secondaryText)
                             }
                             .buttonStyle(.borderless)
-                            .foregroundStyle(model.todayPinnedDates[item.id] == nil ? Color.secondary : Color.accentColor)
-                            .labelHelp(model.todayPinnedDates[item.id] == nil ? String(localized: "Добавить в «Сегодня»") : String(localized: "Убрать из «Сегодня»"))
+                            .labelHelp(pinned ? String(localized: "Убрать из «Сегодня»") : String(localized: "Добавить в «Сегодня»"),
+                                       visibleOnHover: true)
                         }
                         if let body = model.body {
                             LetterFileButton(item: item, letter: body)
@@ -210,6 +212,7 @@ struct MailDetail: View {
                         OpenInWindowButton { LetterWindow.show(item, model: model) }
                     }
                 }
+                .zIndex(1)
                 Text(item.title)
                     .font(.title2.weight(.semibold))
                     .textSelection(.enabled)
@@ -367,9 +370,8 @@ struct PaperToggle: View {
             }
         }
         .buttonStyle(ToolbarPressStyle())
-        .labelHelp(current
-            ? (dark ? String(localized: "Белый лист включён — показать в тёмной теме") : String(localized: "Белый лист включён — показать без него"))
-            : String(localized: "Показать на белом листе (в цветах письма)"))
+        .labelHelp(current ? String(localized: "Выключить белый лист") : String(localized: "Показать на белом листе"),
+                   visibleOnHover: !showTitle)
     }
 }
 
@@ -386,7 +388,7 @@ struct OpenInWindowButton: View {
             HeaderIcon(symbol: "macwindow.on.rectangle")
         }
         .buttonStyle(ToolbarPressStyle())
-        .labelHelp(String(localized: "Открыть письмо в отдельном окне · ⌥⌘O"))
+        .labelHelp(String(localized: "Открыть письмо в отдельном окне · ⌥⌘O"), visibleOnHover: true)
     }
 }
 
@@ -599,6 +601,8 @@ struct MailBodyView: NSViewRepresentable {
     /// Высота документа после загрузки — где просмотр стоит внутри прокрутки
     /// (описание встречи) и своей высоты ему не дано.
     var onHeight: ((CGFloat) -> Void)?
+    var chatPresentation: ChatHTMLPresentation?
+    var onFormattingUnavailable: (() -> Void)?
     /// Поля у простого текста: описание встречи стоит в своём поле панели,
     /// и отступ письма сдвигал бы его вправо.
     var textMargin = 16
@@ -678,6 +682,7 @@ struct MailBodyView: NSViewRepresentable {
 
     func updateNSView(_ view: MailWebView, context: Context) {
         context.coordinator.onHeight = onHeight
+        context.coordinator.onFormattingUnavailable = onFormattingUnavailable
         let zoom = interfaceSize == .large ? 1.15 : 1.0
         if view.pageZoom != zoom { view.pageZoom = zoom }
         // Пересказ выделенного — только когда ИИ включён: иначе пункта в меню нет.
@@ -702,8 +707,9 @@ struct MailBodyView: NSViewRepresentable {
             view.isHidden = true
             return
         }
-        let input = ContentInput(messageID: messageID, html: body.html, text: body.text, allowRemote: allowRemote,
-                                 dark: dark, paper: paper, margin: textMargin)
+        let canLoadRemote = allowRemote && chatPresentation == nil
+        let input = ContentInput(messageID: messageID, html: body.html, text: body.text, allowRemote: canLoadRemote,
+                                 dark: dark, paper: paper, margin: textMargin, chat: chatPresentation)
         guard coordinator.loadedInput != input else { return }
         coordinator.loadedInput = input
         coordinator.generation += 1
@@ -712,10 +718,15 @@ struct MailBodyView: NSViewRepresentable {
         view.resetForNewDocument()
         view.isHidden = true
         let onPaper = paper ?? (dark && Self.hasOwnColors(body.html))
-        let html = (body.html ?? plainDocument(body.text ?? "")) + Self.linkStyle + (onPaper ? Self.paperStyle : dark ? Self.darkStyle : "")
+        let document = body.html ?? plainDocument(body.text ?? "")
+        let html = if chatPresentation == nil {
+            document + Self.linkStyle + (onPaper ? Self.paperStyle : dark ? Self.darkStyle : "")
+        } else {
+            ChatHTMLPresentation.head + document
+        }
 
         let controller = view.configuration.userContentController
-        if allowRemote {
+        if canLoadRemote {
             controller.removeAllContentRuleLists()
             coordinator.navigation = view.loadHTMLString(html, baseURL: nil)
         } else {
@@ -725,7 +736,10 @@ struct MailBodyView: NSViewRepresentable {
                 controller.removeAllContentRuleLists()
                 if let list {
                     controller.add(list)
+                    coordinator.acceptsChatDocument = input.chat != nil
                     coordinator.navigation = view.loadHTMLString(html, baseURL: nil)
+                } else if input.chat != nil {
+                    coordinator.onFormattingUnavailable?()
                 } else {
                     // Если WebKit не скомпилировал правило, остаётся безопасный простой текст.
                     let plain = body.text ?? MailModel.plainText(body)
@@ -743,6 +757,7 @@ struct MailBodyView: NSViewRepresentable {
         let dark: Bool
         let paper: Bool?
         let margin: Int
+        let chat: ChatHTMLPresentation?
     }
 
     private func plainDocument(_ text: String) -> String {
@@ -764,6 +779,8 @@ struct MailBodyView: NSViewRepresentable {
         var generation = 0
         var navigation: WKNavigation?
         var onHeight: ((CGFloat) -> Void)?
+        var onFormattingUnavailable: (() -> Void)?
+        var acceptsChatDocument = false
         private var measureTask: Task<Void, Never>?
 
         func scheduleMeasure(_ view: MailWebView) {
@@ -783,15 +800,41 @@ struct MailBodyView: NSViewRepresentable {
         /// мире (`defaultClient`), письму этот вызов не виден.
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard let navigation, navigation === self.navigation else { return }
+            if let input = loadedInput, let chat = input.chat {
+                let onPaper = input.paper ?? (input.dark && MailBodyView.hasOwnColors(input.html))
+                var arguments = chat.arguments
+                arguments["decoration"] = MailBodyView.linkStyle
+                    + (onPaper ? MailBodyView.paperStyle : input.dark ? MailBodyView.darkStyle : "")
+                    + ChatHTMLPresentation.style
+                webView.callAsyncJavaScript(ChatHTMLPresentation.prepare, arguments: arguments, in: nil,
+                                            in: .defaultClient) { [weak self, weak webView] result in
+                    guard let self, let webView, navigation === self.navigation else { return }
+                    guard case .success(let value) = result, value as? Bool == true else {
+                        self.onFormattingUnavailable?()
+                        return
+                    }
+                    webView.isHidden = false
+                    self.measure(webView)
+                }
+                return
+            }
             webView.isHidden = false
             measure(webView)
         }
 
         func measure(_ webView: WKWebView) {
-            guard let onHeight else { return }
-            webView.evaluateJavaScript("document.documentElement.scrollHeight", in: nil, in: .defaultClient) { result in
+            guard let onHeight, loadedInput?.chat == nil || !webView.isHidden else { return }
+            let generation = self.generation
+            let zoom = loadedInput?.chat == nil ? 1 : webView.pageZoom
+            let measurement = loadedInput?.chat == nil
+                ? "document.documentElement.scrollHeight"
+                : "Math.max(document.body.scrollHeight, document.body.getBoundingClientRect().height)"
+            webView.evaluateJavaScript(measurement, in: nil, in: .defaultClient) { [weak self] result in
                 if case .success(let value) = result, let height = value as? Double {
-                    MainActor.assumeIsolated { onHeight(CGFloat(height)) }
+                    MainActor.assumeIsolated {
+                        guard self?.generation == generation else { return }
+                        onHeight(CGFloat(height) * zoom)
+                    }
                 }
             }
         }
@@ -832,7 +875,13 @@ struct MailBodyView: NSViewRepresentable {
                 // Своя загрузка (`loadHTMLString`) — это about:blank; картинки
                 // `cid:` и `data:` — не переходы. Всё прочее — мимо.
                 let scheme = url?.scheme?.lowercased() ?? "about"
-                decisionHandler(scheme == "about" || scheme == "data" ? .allow : .cancel)
+                if loadedInput?.chat != nil {
+                    let accepts = acceptsChatDocument && url?.absoluteString == "about:blank" && action.targetFrame?.isMainFrame == true
+                    if accepts { acceptsChatDocument = false }
+                    decisionHandler(accepts ? .allow : .cancel)
+                } else {
+                    decisionHandler(scheme == "about" || scheme == "data" ? .allow : .cancel)
+                }
             }
         }
     }
@@ -1360,7 +1409,7 @@ struct ComposerView: View {
 
     private var composerLayout: some View {
         VStack(spacing: 0) {
-            composerActions
+            composerActions.zIndex(1)
             GeometryReader { available in
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -1380,6 +1429,9 @@ struct ComposerView: View {
 
     private var composerLifecycle: some View {
         composerTrackingRecipients
+            .modifier(MailTypingSuggestions(editor: editor, ai: model.ai, letter: completionLetter,
+                                            quote: draft?.quote?.text, subject: subject, signature: appliedSignature,
+                                            account: draft?.accountID, paused: isSending || transferring || writing.progress != nil))
             .onChange(of: includeQuote) { draftChanged() }
             .onChange(of: draft?.attachments.count) { draftChanged() }
             .onChange(of: draft) { _, new in if let new { base = new } }
@@ -1740,12 +1792,21 @@ struct ComposerView: View {
         keeper.changed()
     }
 
+    private var replyID: String? {
+        let matchesLetter = draft?.inReplyTo != nil && draft?.inReplyTo == item?.mail?.messageID
+        return reviewReplyID ?? recoveryReplyID ?? (matchesLetter ? item?.id : nil)
+    }
+
+    private var completionLetter: TimelineItem? {
+        // Новое письмо может открыться поверх выбранной в списке переписки.
+        guard let replyID else { return nil }
+        return item?.id == replyID ? item : model.item(replyID)
+    }
+
     private func checkMail() {
         guard let draft, !isSending, !transferring else { return }
         let people = to + cc + bcc + [toText, ccText, bccText].flatMap(Person.parseList)
         let valid = !people.isEmpty && people.allSatisfy(ConversationRecipients.isValid)
-        let matchesLetter = draft.inReplyTo != nil && draft.inReplyTo == item?.mail?.messageID
-        let replyID = reviewReplyID ?? recoveryReplyID ?? (matchesLetter ? item?.id : nil)
         writing.check(editor: editor, model: model, signature: appliedSignature, subject: subject,
                       hasRecipients: valid, attachments: draft.attachments, item: item,
                       replyID: replyID, quote: draft.quote)
@@ -1869,8 +1930,9 @@ struct PriorityMenu: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .accessibilityLabel(Text(current == .none ? String(localized: "Приоритет") : String(localized: "Приоритет: \(current.title.lowercased())")))
-        .help(String(localized: "Приоритет: ⌘1 высокий, ⌘2 средний, ⌘3 низкий, ⌘0 снять"))
+        .labelHelp(current == .none ? String(localized: "Приоритет") : String(localized: "Приоритет: \(current.title.lowercased())"),
+                   visibleOnHover: true)
+        .accessibilityHint(Text("Приоритет: ⌘1 высокий, ⌘2 средний, ⌘3 низкий, ⌘0 снять"))
     }
 }
 
@@ -1929,13 +1991,14 @@ struct LetterFileButton: View {
 
     var body: some View {
         HeaderIcon(symbol: "square.and.arrow.down")
-            .help(String(localized: "Сохранить письмо файлом · ⇧⌘S. Можно и перетащить — на полку Trunook или в Finder"))
             .onTapGesture { Self.save(item, letter, raw: raw) }
-            .actsAsButton(String(localized: "Сохранить")) { Self.save(item, letter, raw: raw) }
+            .actsAsButton { Self.save(item, letter, raw: raw) }
             .onDrag {
                 guard let url = Self.file(item, letter, raw: raw) else { return NSItemProvider() }
                 return NSItemProvider(contentsOf: url) ?? NSItemProvider()
             }
+            .labelHelp(String(localized: "Сохранить письмо · ⇧⌘S"), visibleOnHover: true)
+            .accessibilityHint(Text("Сохранить письмо файлом · ⇧⌘S. Можно и перетащить — на полку Trunook или в Finder"))
     }
 
     /// «Сохранить как…»: имя — по теме письма, файл — с карантинной

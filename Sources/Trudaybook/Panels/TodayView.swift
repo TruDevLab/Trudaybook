@@ -7,6 +7,7 @@ struct TodayView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var phone: PhoneService
     @ViewState private var expandedGroups: Set<TodayQueue.Group> = []
+    private static let columnWidth: CGFloat = 850
 
     private struct AgendaKey: Equatable {
         let day: Date
@@ -32,16 +33,24 @@ struct TodayView: View {
             GeometryReader { area in
                 let compact = area.size.width < 1020
                 let panelOpen = model.assistantOpen || model.phoneOpen || model.dayCalendarOpen || model.inspectorHasContent
+                let queueVisible = !compact || !panelOpen
                 let panelWidth = compact ? area.size.width : max(420, area.size.width * 0.48)
                 let leftWidth = compact || !panelOpen ? area.size.width : area.size.width - panelWidth - MainView.gap
                 ZStack(alignment: .trailing) {
-                    queue(entries, limit: area.size.height < 720 ? 3 : 4)
-                        .frame(width: leftWidth)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .opacity(compact && panelOpen ? 0 : 1)
-                        .allowsHitTesting(!compact || !panelOpen)
-                        .accessibilityHidden(compact && panelOpen)
-                        .disabled(model.draft != nil)
+                    VStack(spacing: 0) {
+                        queue(entries, limit: area.size.height < 720 ? 3 : 4)
+                            .disabled(model.draft != nil)
+                        if queueVisible, model.draft == nil, !model.options.tour {
+                            TodayGuideView(hasPhone: phone.account.isComplete)
+                                .id(model.calendar.startOfDay(for: model.now))
+                                .frame(maxWidth: Self.columnWidth)
+                        }
+                    }
+                    .frame(width: leftWidth)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .opacity(queueVisible ? 1 : 0)
+                    .allowsHitTesting(queueVisible)
+                    .accessibilityHidden(!queueVisible)
                     if panelOpen {
                         detail.frame(width: panelWidth)
                             .frame(maxHeight: .infinity)
@@ -112,7 +121,7 @@ struct TodayView: View {
                 }
             }
             .padding(Space.page)
-            .frame(maxWidth: 850, alignment: .leading)
+            .frame(maxWidth: Self.columnWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
             .tourSpot(.widgets)
         }

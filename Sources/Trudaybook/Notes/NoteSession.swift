@@ -167,6 +167,7 @@ final class NoteSession: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             self.updateTitle()
             guard let model = self.model, model.noteAITitles, model.ai.problem == nil, !self.triedAI,
+                  model.ai.backend == .ollama || model.ai.builtinLoaded,
                   self.loadedText.count > 30, let key = self.key else { return }
             self.triedAI = true
             let text = self.loadedText

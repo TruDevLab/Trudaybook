@@ -64,6 +64,24 @@ struct IMAPParserTests {
         #expect(values[3].text == "Say \"hi\"")
     }
 
+    @Test func unreadInListedMailboxes() throws {
+        let responses = try [
+            #"* LIST (\HasChildren) "/" INBOX"#,
+            #"* STATUS "inbox" (MESSAGES 900 UNSEEN 0)"#,
+            #"* STATUS "INBOX/&BBAEQARFBDgEMg- 2025" (UNSEEN 417 UIDNEXT 709)"#,
+            "* STATUS {12}\r\nWork/Project (UNSEEN 2)",
+            #"* STATUS "Work/project" (UNSEEN 3)"#,
+            #"* LIST (\Noselect) "/" Virtual"#,
+            #"* STATUS Missing (MESSAGES 10)"#,
+            #"* STATUS Invalid (UNSEEN -1)"#,
+        ].map(parse)
+        let counts = IMAPClient.folderCounts(in: responses)
+        #expect(counts.compactMapValues(\.unread) == [
+            "INBOX": 0, "INBOX/&BBAEQARFBDgEMg- 2025": 417, "Work/Project": 2, "Work/project": 3,
+        ])
+        #expect(counts.compactMapValues(\.total) == ["INBOX": 900, "Missing": 10])
+    }
+
     @Test func unbalancedListThrows() {
         #expect(throws: IMAPParseError.self) { try parse("* 1 FETCH (UID 5\r\n") }
     }

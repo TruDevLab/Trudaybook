@@ -140,6 +140,9 @@ public enum MailModel {
         text = text.replacingOccurrences(of: "<(br|/p|/div|/li|/tr|/h[1-6]|/blockquote)[^>]*>", with: "\n",
                                          options: [.regularExpression, .caseInsensitive])
         text = text.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+        // HTML-письма часто передают эмодзи и другие символы числовыми ссылками.
+        // Сначала разбираем числа, чтобы &amp;#64; осталось видимой строкой &#64;.
+        text = decodeNumericEntities(text)
         let entities = ["&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"",
                         "&#39;": "'", "&apos;": "'", "&laquo;": "«", "&raquo;": "»", "&mdash;": "—",
                         "&ndash;": "–", "&hellip;": "…"]
@@ -147,6 +150,22 @@ public enum MailModel {
             text = text.replacingOccurrences(of: entity, with: value, options: .caseInsensitive)
         }
         return text
+    }
+
+    private static let numericEntity = try! NSRegularExpression(pattern: #"&#(?:([0-9]{1,10})|[xX]([0-9a-fA-F]{1,8}));"#)
+
+    private static func decodeNumericEntities(_ source: String) -> String {
+        guard source.contains("&#") else { return source }
+        let value = NSMutableString(string: source)
+        for match in numericEntity.matches(in: source, range: NSRange(source.startIndex..., in: source)).reversed() {
+            let decimal = match.range(at: 1)
+            let numberRange = decimal.location == NSNotFound ? match.range(at: 2) : decimal
+            let number = value.substring(with: numberRange)
+            guard let code = UInt32(number, radix: decimal.location == NSNotFound ? 16 : 10),
+                  let scalar = Unicode.Scalar(code), code != 0 else { continue }
+            value.replaceCharacters(in: match.range, with: String(scalar))
+        }
+        return value as String
     }
 
     /// Пробелы — в один, пустые строки — не больше одной подряд.

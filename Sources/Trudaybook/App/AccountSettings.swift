@@ -360,6 +360,14 @@ struct AccountSettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 SettingsHint(String(localized: "Метки показывают адресацию: «Мне», «Только мне» или «Копия»."))
             }
+            SettingsCard(title: String(localized: "Счётчики папок"), icon: "folder") {
+                CapsulePicker("Счётчики папок", selection: $model.mailFolderCountMode, values: MailFolderCountMode.allCases) { mode in
+                    switch mode {
+                    case .unread: Text("Непрочитанные")
+                    case .total: Text("Все письма")
+                    }
+                }
+            }
             SettingsCard(title: String(localized: "Прочитанность писем"), icon: "envelope.open") {
                 CapsulePicker("Режим прочтения", selection: $model.mailReadMode,
                               values: [MailReadMode.selection, .manual, .delay], axis: .vertical) { value in
@@ -675,6 +683,8 @@ struct GeneralSettingsView: View {
                 .disabled(model.draft != nil)
                 .help(model.draft == nil ? String(localized: "Главный экран")
                       : String(localized: "Сохраните или завершите письмо перед сменой главного экрана"))
+                Toggle("Показывать совет дня в «Сегодня»", isOn: $model.todayGuide.tipsEnabled)
+                    .toggleStyle(GlassSwitchStyle())
             }
             SettingsCard(title: String(localized: "Язык"), icon: "globe") {
                 HStack {
@@ -1292,12 +1302,13 @@ enum MeCard {
     }
 }
 
-/// Уведомления о новых письмах: куда (macOS, вырез Trunook) и что показывать.
+/// Настройки своих окон для встреч и уведомлений о новых письмах.
 struct NotificationSettingsView: View {
     @ObservedObject var notifier: MailNotifier
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xxl) {
+            MeetingAlertSettingsCard()
             SettingsCard(title: String(localized: "Новые письма"), icon: "envelope.badge") {
                 Toggle("Сообщать о новых письмах", isOn: $notifier.isEnabled)
                     .toggleStyle(GlassSwitchStyle())
@@ -1310,6 +1321,7 @@ struct NotificationSettingsView: View {
 
             Group {
                 SettingsCard(title: String(localized: "Куда отправлять уведомления"), icon: "bell") {
+                    Toggle("Во всплывающем окне Trudaybook", isOn: $notifier.toPopup)
                     VStack(alignment: .leading, spacing: Space.xs) {
                         Toggle("В Центре уведомлений macOS", isOn: $notifier.toMac)
                             .onChange(of: notifier.toMac) { _, on in
@@ -1342,10 +1354,10 @@ struct NotificationSettingsView: View {
                 SettingsCard(title: String(localized: "Содержание и звук"), icon: "text.bubble") {
                     Toggle("Показывать отправителя и тему", isOn: $notifier.showPreview)
                     Toggle("Со звуком", isOn: $notifier.playSound)
-                        .disabled(!notifier.toMac)
+                        .disabled(!notifier.toMac && !notifier.toPopup)
                     HStack {
                         Button("Прислать пробное") { notifier.sendTest() }
-                            .disabled(!notifier.toMac && !notifier.toTrunook)
+                            .disabled(!notifier.toMac && !notifier.toPopup && !notifier.toTrunook)
                         Spacer()
                     }
                     SettingsHint(String(localized: "«Ответить» в уведомлении macOS отправляет ответ, не открывая окна."))
@@ -1451,6 +1463,35 @@ private struct MenuBarSettingsCard: View {
                 InlineNotice(String(localized: "Не удалось назначить ⌃⌥⌘J. Проверьте сочетания клавиш в других программах."))
             }
             SettingsHint(String(localized: "Из любой программы: идущая или ближайшая сегодня онлайн-встреча открывается в Zoom, Teams, Телемосте… Подключаться не к чему — откроется окошко с днём."))
+        }
+    }
+}
+
+private struct MeetingAlertSettingsCard: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        SettingsCard(title: String(localized: "Уведомления о встречах"), icon: "bell.badge") {
+            Toggle("Показывать уведомления о встречах", isOn: $model.meetingAlertSettings.enabled)
+                .toggleStyle(GlassSwitchStyle())
+            VStack(alignment: .leading, spacing: Space.xl) {
+                Picker("Напомнить заранее", selection: $model.meetingAlertSettings.lead) {
+                    Text("Выкл.").tag(MeetingAlertSchedule.Lead.none)
+                    ForEach(MeetingAlertSchedule.Lead.allCases.filter { $0 != .none }, id: \.rawValue) { lead in
+                        Text("За \(lead.rawValue) мин").tag(lead)
+                    }
+                }
+                Toggle("Напоминать в момент начала", isOn: $model.meetingAlertSettings.atStart)
+                    .toggleStyle(GlassSwitchStyle())
+                Toggle("Показывать начало встречи на весь экран", isOn: $model.meetingAlertSettings.fullScreen)
+                    .toggleStyle(GlassSwitchStyle())
+                    .disabled(!model.meetingAlertSettings.atStart)
+                Toggle("Воспроизводить звук уведомления", isOn: $model.meetingAlertSettings.sound)
+                    .toggleStyle(GlassSwitchStyle())
+            }
+            .disabled(!model.meetingAlertSettings.enabled)
+            Button("Прослушать сигнал") { AlertSound.meeting.play() }
+            SettingsHint(String(localized: "Уведомления работают, пока Trudaybook запущен, даже если его окно закрыто."))
         }
     }
 }

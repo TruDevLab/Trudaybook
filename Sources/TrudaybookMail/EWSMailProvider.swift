@@ -28,6 +28,8 @@ public actor EWSMailProvider: AccountMailProvider {
     private var headers: [String: ParsedMessage] = [:]
     private var folderList: [MailFolder] = []
     private var foldersLoadedAt = Date.distantPast
+    private var folderReload: Task<[MailFolder], Error>?
+    private var dirtyUnread = Set<String>()
     private var changeHandler: (@Sendable () -> Void)?
     private var statusHandler: (@Sendable (MailSyncStatus) -> Void)?
     private var status = MailSyncStatus()
@@ -87,6 +89,7 @@ public actor EWSMailProvider: AccountMailProvider {
     public func stop() {
         pollTask?.cancel()
         pollTask = nil
+        folderReload?.cancel()
         client = nil
     }
 
@@ -239,9 +242,11 @@ public actor EWSMailProvider: AccountMailProvider {
 
     /// Дозапросить подробности писем (кто, кому, тема) и положить в кэш.
     private func store(_ items: [EWSItem], in folder: String) async throws {
+        let revision = moveRevision[folder]
         let found = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for batch in items.map(\.id).chunked(into: 50) {
             let detailed = try EWSRequest.parseGet(try await call("GetItem", EWSRequest.getItems(batch)))
+            guard revision == moveRevision[folder] else { return }
             var messages: [CachedMessage] = []
             for var item in detailed {
                 // Время и «ответ» — из поиска, если подробный ответ их не дал.
@@ -291,6 +296,10 @@ public actor EWSMailProvider: AccountMailProvider {
         try await loadBody(itemID, markRead: false)
     }
 
+    public func cachedExcerpt(of itemID: String) async -> String? {
+        await cache.excerpt(of: itemID, account: account.id)
+    }
+
     private func loadBody(_ itemID: String, markRead: Bool) async throws -> MailBody {
         let (folder, uid) = try locate(itemID)
         if let raw = cache.body(uid: uid, mailbox: folder, account: account.id) {
@@ -324,11 +333,19 @@ public actor EWSMailProvider: AccountMailProvider {
             throw MailNetworkError.server(String(localized: "письма больше нет на сервере"))
         }
         try EWSRequest.requireSuccess(try await call("UpdateItem", EWSRequest.markRead(try remoteID(uid), read: read)))
+        dirtyUnread.insert(folder)
         if let latest = cache.message(uid: uid, mailbox: folder, account: account.id) {
             var flags = latest.flags.filter { $0.caseInsensitiveCompare("\\Seen") != .orderedSame }
             if read { flags.append("\\Seen") }
             try cache.updateFlags([uid: flags], mailbox: folder, account: account.id)
         }
+    }
+
+    public func markAllRead(inFolder folderID: String) async throws {
+        try EWSRequest.requireSuccess(try await call("MarkAllItemsAsRead", EWSRequest.markAllRead(inFolder: folderID)))
+        moveRevision[folderID, default: 0] += 1
+        dirtyUnread.insert(folderID)
+        try cache.markFolderRead(folderID, account: account.id)
     }
 
     private func markSeen(folder: String, uid: UInt32) async {
@@ -344,6 +361,7 @@ public actor EWSMailProvider: AccountMailProvider {
         let (folder, uid) = try locate(itemID)
         try EWSRequest.requireSuccess(try await call("CreateItem",
             EWSRequest.respond(to: try remoteID(uid), response: response, comment: comment)))
+        dirtyUnread.formUnion([folder, "deleteditems"])
         log("ответ на приглашение отправлен")
         try forgetHandled(uid, in: folder)
     }
@@ -365,6 +383,7 @@ public actor EWSMailProvider: AccountMailProvider {
             try forgetHandled(uid, in: folder)
             throw MailNetworkError.gone(text)
         }
+        dirtyUnread.formUnion([folder, target])
         try forgetHandled(uid, in: folder)
     }
 
@@ -393,6 +412,7 @@ public actor EWSMailProvider: AccountMailProvider {
         defer { movingUIDs.remove(uid) }
         let response = try await call("MoveItem", EWSRequest.move([try remoteID(uid)], to: target))
         var movedID = try EWSRequest.parseMovedID(response)
+        dirtyUnread.formUnion([folder, target])
         if movedID == nil, let messageID = ParsedMessage(headerData: source.header).messageID, !messageID.isEmpty {
             let query = EWSRequest.findMovedItem(in: target, messageID: messageID)
             movedID = try? EWSRequest.parseFoundMove(try await call("FindItem", query),
@@ -425,6 +445,7 @@ public actor EWSMailProvider: AccountMailProvider {
         let (folder, uid) = try locate(itemID)
         guard folder != Self.inbox else { return }
         try EWSRequest.requireSuccess(try await call("MoveItem", EWSRequest.move([try remoteID(uid)], to: Self.inbox)))
+        dirtyUnread.formUnion([folder, Self.inbox])
         // После переноса у письма другой Id: старую строку — забыть,
         // во Входящих оно придёт сверкой под новым номером.
         try cache.delete([uid], mailbox: folder, account: account.id)
@@ -452,6 +473,7 @@ public actor EWSMailProvider: AccountMailProvider {
     public func trash(_ itemID: String) async throws {
         let (folder, uid) = try locate(itemID)
         try EWSRequest.requireSuccess(try await call("MoveItem", EWSRequest.move([try remoteID(uid)], to: "deleteditems")))
+        dirtyUnread.formUnion([folder, "deleteditems"])
         try cache.delete([uid], mailbox: folder, account: account.id)
         try cache.forgetRemoteIDs([uid], account: account.id)
         headers[key(folder, uid)] = nil
@@ -474,6 +496,7 @@ public actor EWSMailProvider: AccountMailProvider {
         // его из уходящего письма, оставляя в копии «Отправленных».
         let data = MessageBuilder.build(mail, from: account.me, messageID: messageID, includeBcc: true)
         try EWSRequest.requireSuccess(try await call("CreateItem", EWSRequest.send(mime: data)))
+        dirtyUnread.insert("sentitems")
         log("отправлено: \((mail.to + mail.cc + mail.bcc).count) получателям")
 
         if let itemID, let (folder, uid) = try? locate(itemID), let remote = cache.remoteID(uid: uid, account: account.id) {
@@ -501,6 +524,7 @@ public actor EWSMailProvider: AccountMailProvider {
         if let old = mail.draftHandle {
             try? EWSRequest.requireSuccess(try await call("DeleteItem", EWSRequest.deleteDraft(old)))
         }
+        dirtyUnread.insert("drafts")
         log("черновик сохранён")
         changeHandler?()
         return id
@@ -508,6 +532,7 @@ public actor EWSMailProvider: AccountMailProvider {
 
     public func deleteDraft(_ handle: String) async throws {
         try EWSRequest.requireSuccess(try await call("DeleteItem", EWSRequest.deleteDraft(handle)))
+        dirtyUnread.insert("drafts")
         log("черновик убран")
         changeHandler?()
     }
@@ -520,11 +545,41 @@ public actor EWSMailProvider: AccountMailProvider {
     // MARK: - Папки и поиск
 
     public func folders() async throws -> [MailFolder] {
-        if folderList.isEmpty || Date().timeIntervalSince(foldersLoadedAt) > Self.folderListLifetime {
-            folderList = try await loadFolders()
-            foldersLoadedAt = Date()
+        while let folderReload { _ = try await folderReload.value }
+        let full = Date().timeIntervalSince(foldersLoadedAt) >= Self.folderListLifetime
+        let dirty = dirtyUnread
+        guard full || !dirty.isEmpty else { return folderList }
+        dirtyUnread.subtract(dirty)
+        let reload = Task {
+            defer { folderReload = nil }
+            do {
+                if full {
+                    folderList = try await loadFolders()
+                    foldersLoadedAt = Date()
+                } else {
+                    try await loadFolderUnread(dirty)
+                }
+            } catch {
+                dirtyUnread.formUnion(dirty)
+                // Даже если сервер временно недоступен, уже известные папки нужны интерфейсу.
+                if folderList.isEmpty || error is CancellationError { throw error }
+            }
+            return folderList
         }
-        return folderList
+        folderReload = reload
+        return try await reload.value
+    }
+
+    private func loadFolderUnread(_ dirty: Set<String>) async throws {
+        let ids = folderList.map(\.id).filter(dirty.contains)
+        guard !ids.isEmpty else { return }
+        let counts = try EWSRequest.parseFolderCounts(await call("GetFolder", EWSRequest.getFolders(ids, withCounts: true)))
+        let fresh = Dictionary(uniqueKeysWithValues: zip(ids, counts).compactMap { id, count in count.map { (id, $0) } })
+        for index in folderList.indices {
+            if let counts = fresh[folderList[index].id] {
+                folderList[index].counts = folderList[index].counts.merging(counts)
+            }
+        }
     }
 
     /// Папки ящика. Особые (Входящие, Отправленные…) получают идентификатор-
@@ -540,7 +595,15 @@ public actor EWSMailProvider: AccountMailProvider {
         for (index, id) in ids.enumerated() where index < special.count {
             if let id { roles[id] = (special[index].0, special[index].1) }
         }
-        let all = try EWSRequest.parseFolders(try await call("FindFolder", EWSRequest.findFolders()))
+        var all: [EWSFolder] = []
+        var next: Int? = 0
+        while let offset = next {
+            try Task.checkCancellation()
+            let response = try await call("FindFolder", EWSRequest.findFolders(offset: offset))
+            let page = try EWSRequest.parseFolderPage(response, offset: offset)
+            all.append(contentsOf: page.folders)
+            next = page.next
+        }
         return Self.mailFolders(all, roles: roles, archive: account.archiveFolder)
     }
 
@@ -551,31 +614,37 @@ public actor EWSMailProvider: AccountMailProvider {
         let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         func path(_ folder: EWSFolder) -> String {
             var names = [folder.name]
+            var visited: Set<String> = [folder.id]
             var parent = folder.parentID.flatMap { byID[$0] }
-            while let current = parent, names.count < 10 {
-                names.insert(current.name, at: 0)
+            while let current = parent, visited.insert(current.id).inserted {
+                names.append(current.name)
                 parent = current.parentID.flatMap { byID[$0] }
             }
-            return names.joined(separator: " / ")
+            return names.reversed().joined(separator: " / ")
         }
         let order: [MailFolder.Role] = [.inbox, .sent, .archive, .drafts, .junk, .trash, .other]
         // Выбранная папка есть — она и архив, угадывать по имени не нужно.
         var archiveTaken = chosen.map { id in all.contains { $0.id == id } } ?? false
-        return all.filter(\.isMail).map { folder -> MailFolder in
+        var seen = Set<String>()
+        return all.filter { $0.isMail && seen.insert($0.id).inserted }.map { folder -> MailFolder in
+            let folderPath = path(folder)
             if folder.id == chosen {
-                return MailFolder(id: folder.id, name: folder.name, role: .archive, path: path(folder))
+                return MailFolder(id: folder.id, name: folder.name, role: .archive, path: folderPath,
+                                  unreadCount: folder.unreadCount, totalCount: folder.totalCount)
             }
             if let special = roles[folder.id] {
                 return MailFolder(id: special.key, name: IMAPMailProvider.title(for: special.role) ?? folder.name,
-                                  role: special.role, path: path(folder))
+                                  role: special.role, path: folderPath, unreadCount: folder.unreadCount, totalCount: folder.totalCount)
             }
             // Архив Outlook — обычная папка верхнего уровня «Архив» / «Archive».
             let isTopLevel = folder.parentID.flatMap { byID[$0] } == nil
             if !archiveTaken, isTopLevel, ["archive", "архив"].contains(folder.name.lowercased()) {
                 archiveTaken = true
-                return MailFolder(id: folder.id, name: "Архив", role: .archive, path: path(folder))
+                return MailFolder(id: folder.id, name: "Архив", role: .archive, path: folderPath,
+                                  unreadCount: folder.unreadCount, totalCount: folder.totalCount)
             }
-            return MailFolder(id: folder.id, name: folder.name, role: .other, path: path(folder))
+            return MailFolder(id: folder.id, name: folder.name, role: .other, path: folderPath,
+                              unreadCount: folder.unreadCount, totalCount: folder.totalCount)
         }
         .sorted { lhs, rhs in
             let left = order.firstIndex(of: lhs.role) ?? order.count
@@ -594,6 +663,7 @@ public actor EWSMailProvider: AccountMailProvider {
             throw MailNetworkError.server(String(localized: "не удалось создать папку «Архив»"))
         }
         folderList = []
+        foldersLoadedAt = .distantPast
         return id
     }
 

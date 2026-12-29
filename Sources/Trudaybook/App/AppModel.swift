@@ -13,6 +13,29 @@ enum MailReadMode: String, CaseIterable {
     case selection, manual, delay
 }
 
+enum MailFolderCountMode: String, CaseIterable {
+    case unread, total
+
+    func count(_ folder: MailFolder) -> Int? {
+        switch self {
+        case .unread: folder.unreadCount
+        case .total: folder.totalCount
+        }
+    }
+
+    func label(_ count: Int) -> String {
+        switch self {
+        case .unread: String(localized: "Непрочитанные: \(count)")
+        case .total: String(localized: "Всего писем: \(count)")
+        }
+    }
+}
+
+struct ListMailPreview: Sendable {
+    let text: String
+    let mentionsMe: Bool
+}
+
 struct MailReadExposure: Hashable {
     let id: String
     let ready: Bool
@@ -142,6 +165,10 @@ struct LaunchOptions {
     }
     /// Пропущенные звонки в тестовом режиме — плитка слева: `--missed 2`.
     var missed = 0
+    /// `--meeting-alert advance|start|fullscreen` — окно на демоданных.
+    var meetingAlertPreview: String?
+    /// `--mail-alert single|batch|private` — окно почты на демоданных.
+    var mailAlertPreview: String?
     /// Письмо из файла `.eml` — отдельным окном: `--open-file /путь/письмо.eml`.
     var openFile: String?
     /// Выделить первые N строк списка, как ⇧-щелчком: `--multi 3`.
@@ -250,6 +277,8 @@ struct LaunchOptions {
             case "--drag-probe-inactive": options.dragProbeInactive = true
             case "--click-probe": options.clickProbe = iterator.next()
             case "--key-probe": options.keyProbe = iterator.next()
+            case "--meeting-alert": options.meetingAlertPreview = iterator.next()
+            case "--mail-alert": options.mailAlertPreview = iterator.next()
             case "--capture-sample": options.captureSample = iterator.next()
             case "--resize-probe": options.resizeProbe = true
             case "--mail-switch-probe": options.mailSwitchProbe = true
@@ -369,6 +398,9 @@ final class AppModel: ObservableObject {
     private var selectionEdge: String?
     @Published var mailReadMode = MailReadMode(rawValue: UserDefaults.standard.string(forKey: "mailReadMode") ?? "") ?? .selection {
         didSet { if !options.demo { UserDefaults.standard.set(mailReadMode.rawValue, forKey: "mailReadMode") } }
+    }
+    @Published var mailFolderCountMode = MailFolderCountMode(rawValue: UserDefaults.standard.string(forKey: "mailFolderCountMode") ?? "") ?? .unread {
+        didSet { if !options.demo { UserDefaults.standard.set(mailFolderCountMode.rawValue, forKey: "mailFolderCountMode") } }
     }
     @Published var mailReadDelay = UserDefaults.standard.object(forKey: "mailReadDelay") == nil
         ? 5 : UserDefaults.standard.integer(forKey: "mailReadDelay") {
@@ -519,6 +551,45 @@ final class AppModel: ObservableObject {
         closeDashboardList()
         savedFiltersOpen = false
         deactivateDashboard()
+    }
+
+    private static let todayGuideKey = "todayGuide"
+    @Published var todayGuide = TodayGuide() {
+        didSet {
+            guard !options.demo, todayGuide != oldValue, let data = try? JSONEncoder().encode(todayGuide) else { return }
+            UserDefaults.standard.set(data, forKey: Self.todayGuideKey)
+        }
+    }
+
+    private func configureTodayGuide() {
+        if options.demo {
+            if options.todayPreview == "setup" || options.todayPreview == "setup-mail" {
+                todayGuide = TodayGuide(newUser: true)
+                if options.todayPreview == "setup" {
+                    phone.enabled = false
+                    phone.update(SIPAccount(), password: nil)
+                }
+            }
+            return
+        }
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: Self.todayGuideKey),
+           let saved = try? JSONDecoder().decode(TodayGuide.self, from: data) {
+            todayGuide = saved
+        } else if !defaults.bool(forKey: TourWindow.shownKey) {
+            // Обучение меняет свой флаг уже при открытии. Сохраняем признак
+            // нового профиля заранее, даже если главное окно пока в фоне.
+            todayGuide = TodayGuide(newUser: true)
+        }
+    }
+
+    func visitToday() -> TodayGuide.Tip? {
+        let preview = options.demo ? options.todayPreview.flatMap(TodayGuide.Tip.init(rawValue:)) : nil
+        if options.demo, preview == nil, options.todayPreview != "setup", options.todayPreview != "setup-mail" { return nil }
+        var guide = todayGuide
+        let tip = guide.visit(now: now, calendar: calendar, firstTip: preview ?? .search)
+        if guide != todayGuide { todayGuide = guide }
+        return tip
     }
 
     @Published private(set) var todayAgenda: [TimelineItem] = []
@@ -892,7 +963,7 @@ final class AppModel: ObservableObject {
     /// от письма, и хранить его на диске незачем.
     @Published private(set) var summaries: [String: SummaryState] = [:]
     @Published private(set) var labeling: LabelingState = .idle
-    /// Местная модель (Ollama на этом Mac) — для всего ИИ в приложении.
+    /// Общая очередь встроенной модели и Ollama.
     let ai: LocalAI
     /// Чат с ассистентом в правой панели.
     let assistant = AssistantSession()
@@ -1288,6 +1359,13 @@ final class AppModel: ObservableObject {
     @Published var autoJoinMeetings: Bool = UserDefaults.standard.bool(forKey: "autoJoinMeetings") {
         didSet { if !options.demo { UserDefaults.standard.set(autoJoinMeetings, forKey: "autoJoinMeetings") } }
     }
+    @Published var meetingAlertSettings = MeetingAlertSettings() {
+        didSet {
+            guard meetingAlertSettings != oldValue, !options.demo else { return }
+            meetingAlertSettings.save()
+            meetingAlerts.settingsChanged()
+        }
+    }
     /// Своя отметка встреч: ключи — `AutoJoinRules.keys`, в state.sqlite.
     @Published private(set) var autoJoinOverrides: [String: Bool] = [:]
     /// Свои постоянные ссылки на созвон (личная комната Zoom, Телемост…) —
@@ -1401,6 +1479,7 @@ final class AppModel: ObservableObject {
     /// Плашки в вырезе Trunook сверх писем: приглашения, встречи, отложенное.
     let trunook = TrunookBridge()
     let autoJoin = MeetingAutoJoin()
+    let meetingAlerts = MeetingAlerts()
     /// Проверка и установка новых версий с GitHub.
     private(set) var updates = UpdateService()
     /// Письма, о которых уже известно, — новые сверх них и есть «пришло письмо».
@@ -1512,7 +1591,7 @@ final class AppModel: ObservableObject {
     private var mail: MailProvider
     var quickMailProvider: any MailProvider { mail }
     var quickMailExclusions: Set<String> { trashed.union(archiving) }
-    var quickMailPreviews: [String: String] { listPreviews }
+    var quickMailPreviews: [String: String] { listPreviews.mapValues(\.text) }
     private var providers: [String: any AccountMailProvider] = [:]
     private var mailCache: MailCache?
     private var recoveryStore = DraftRecoveryStore()
@@ -1551,6 +1630,7 @@ final class AppModel: ObservableObject {
         self.options = options
         telemost = TelemostService(demo: options.demo)
         if !options.demo {
+            meetingAlertSettings = MeetingAlertSettings.load()
             mailMCPAccountID = UserDefaults.standard.string(forKey: Self.mailMCPAccountKey)
             calendarMCPEnabled = UserDefaults.standard.bool(forKey: Self.calendarMCPKey)
         }
@@ -1641,6 +1721,12 @@ final class AppModel: ObservableObject {
         autoJoin.model = self
         assistant.app = self
         assistant.persists = !options.demo
+        ai.onBackendChange = { [weak self] in
+            // Сбор вложений может ещё идти, когда запрос не попал в очередь.
+            self?.assistant.stop()
+            self?.assistant.refreshCapabilities()
+            self?.objectWillChange.send()
+        }
         directWeather.trunookFresh = { [weak self] in self?.trunookWeatherFresh ?? false }
         directWeather.onUpdate = { [weak self] in self?.loadWeather() }
         if options.demo {
@@ -1698,6 +1784,7 @@ final class AppModel: ObservableObject {
 
         calendarSource.onChange = { [weak self] in
             Task {
+                self?.meetingAlerts.refresh(force: true)
                 self?.loadCalendarSources()
                 self?.publishWidgets(forceCalendar: true)
                 await self?.reload()
@@ -1723,6 +1810,7 @@ final class AppModel: ObservableObject {
             rebuildMail()
             rebuildCalendars()
         }
+        configureTodayGuide()
     }
 
     /// Адрес ящика Exchange — основной почтовый, а не имя входа: вход часто
@@ -1770,6 +1858,7 @@ final class AppModel: ObservableObject {
         }
         let ordered = exchange.compactMap { exchangeCalendars[$0.id] }
         calendarSource.replaceSources([systemCalendar] + ordered)
+        meetingAlerts.refresh(force: true)
         if !options.demo { scheduling = ordered.first?.service }
     }
 
@@ -1783,9 +1872,10 @@ final class AppModel: ObservableObject {
         }
         loadWeather()
         phone.start(model: self)
-        // Есть ли Ollama и какие модели — чтобы кнопки ИИ знали, что сказать.
+        // Проверяем только выбранный движок.
         Task { await ai.refresh() }
         await calendarSource.requestAccess()
+        meetingAlerts.start(model: self)
         loadCalendarSources()
         for account in accounts {
             if let provider = providers[account.id] { await startSync(provider) }
@@ -1814,6 +1904,7 @@ final class AppModel: ObservableObject {
                 if !self.options.tour {
                     Task { await self.trunook.tick() }
                     Task { await self.autoJoin.tick() }
+                    self.meetingAlerts.refresh()
                 }
             }
         }
@@ -1827,6 +1918,7 @@ final class AppModel: ObservableObject {
     func stop() {
         timer?.invalidate()
         timer = nil
+        meetingAlerts.stop()
     }
 
     // MARK: - Данные
@@ -2066,6 +2158,7 @@ final class AppModel: ObservableObject {
     func setCalendar(_ id: String, visible: Bool) {
         if visible { hiddenCalendars.remove(id) } else { hiddenCalendars.insert(id) }
         calendarSource.hiddenCalendarIDs = hiddenCalendars
+        meetingAlerts.refresh(force: true)
         // Тестовый режим настоящие настройки не трогает.
         if !options.demo {
             UserDefaults.standard.set(Array(hiddenCalendars).sorted(), forKey: Self.hiddenCalendarsKey)
@@ -2115,6 +2208,7 @@ final class AppModel: ObservableObject {
             providers[account.id].map { CombinedMailProvider.Box(accountID: account.id, name: account.email, provider: $0) }
         }
         mail = boxes.isEmpty ? DemoMailProvider(clock: clock) : CombinedMailProvider(boxes)
+        listPreviews.removeAll()
         resetConversationHistory()
         dashboardLoadGeneration += 1
         dashboardLoadTask?.cancel()
@@ -2531,14 +2625,21 @@ final class AppModel: ObservableObject {
         folderTabs = nil
     }
 
+    private var folderLoadSequence = 0
+
     func loadFolders() async {
+        await updateFolderList()
+        await loadReplyDrafts()
+    }
+
+    private func updateFolderList() async {
+        folderLoadSequence += 1
+        let sequence = folderLoadSequence
+        let source = mail
+        let updated = (try? await source.folders()) ?? []
+        guard sequence == folderLoadSequence, source === mail else { return }
         let inboxBefore = inboxFolderID
-        do {
-            folders = try await mail.folders()
-        } catch {
-            // Папки подождут следующей синхронизации — ошибку покажет строка состояния.
-            folders = []
-        }
+        if folders != updated { folders = updated }
         // Папка отключённого ящика (или удалённая на сервере) — назад во Входящие.
         if case .folder(let id) = listMode, !folders.contains(where: { $0.id == id }), !folders.isEmpty || accounts.isEmpty {
             show(list: .inbox)
@@ -2547,7 +2648,6 @@ final class AppModel: ObservableObject {
             // понятно, какую папку показывать.
             await reloadList()
         }
-        await loadReplyDrafts()
     }
 
     /// Входящие — общие для всех ящиков, если их несколько.
@@ -3056,7 +3156,7 @@ final class AppModel: ObservableObject {
         showDayOverview()
     }
 
-    private var listPreviews: [String: String] = [:]
+    private var listPreviews: [String: ListMailPreview] = [:]
     private var previewTask: Task<MailBody?, Never>?
     private var bodyLoads: [String: Task<MailBody?, Never>] = [:]
     private var selectionBodyTask: Task<Void, Never>?
@@ -3096,13 +3196,23 @@ final class AppModel: ObservableObject {
         return nil
     }
 
-    func listPreview(of id: String) async -> String {
+    func listMailPreview(for item: TimelineItem) async -> ListMailPreview? {
+        let id = item.id
         if let preview = listPreviews[id] { return preview }
-        guard let body = await previewBody(of: id, skipCached: true) else { return listPreviews[id] ?? "" }
+        let source = mail
+        guard let info = item.mail, let body = await previewBody(of: id, skipCached: true) else { return listPreviews[id] }
+        let addresses = source.ownAddresses
+        let recipients = (info.to + info.cc).filter { $0.normalizedAddress.map(addresses.contains) == true }
+        let configuredNames = accounts.map(\.me).compactMap(\.name)
+        let names = configuredNames + recipients.compactMap(\.name)
         let preview = await Task.detached(priority: .utility) {
             let text = ReplyHistory.stripQuoted(MailModel.plainText(body))
-            return String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(360))
+            let excerpt = String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(360))
+            let mentionsMe = info.from.normalizedAddress.map(addresses.contains) != true
+                && MailMention.matches(body, addresses: addresses, names: names)
+            return ListMailPreview(text: excerpt, mentionsMe: mentionsMe)
         }.value
+        guard source === mail else { return nil }
         if listPreviews.count >= 1000 { listPreviews.removeAll() }
         listPreviews[id] = preview
         return preview
@@ -3730,7 +3840,7 @@ final class AppModel: ObservableObject {
         let reader = ModelPrompts.Reader(name: account?.me.name, addresses: ownAddresses)
         let prompt = ModelPrompts.summary(subject: item.title, from: info.map { recipients([$0.from])[0].display } ?? "",
                                           to: recipients(info?.to ?? []), cc: recipients(info?.cc ?? []),
-                                          reader: reader, text: text, language: AppLanguage.code)
+                                          reader: reader, text: text, language: AppLanguage.code, compact: ai.backend == .builtin)
         // В журнал — только где стоит читающий, без адресов и текста.
         let toList = recipients(info?.to ?? []), ccList = recipients(info?.cc ?? [])
         let inTo = toList.contains(where: \.isReader), inCc = ccList.contains(where: \.isReader), alone = toList.count == 1
@@ -3794,9 +3904,30 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func completionHistory(for letter: TimelineItem, quote: String?) async -> [String] {
+        guard let account = letter.mail?.accountID, !trashed.contains(letter.id) else { return [] }
+        let provider = (providers[account] as (any MailProvider)?) ?? mail
+        let combined = mail is CombinedMailProvider
+        let allowed = Set(folders.filter { [.inbox, .sent, .archive, .other].contains($0.role) }.map(\.id))
+        let excluded = trashed.union(archiving)
+        var known = chatContext.chain?.letters ?? []
+        known += chatMoves.context
+        known += conversationSent
+        known += folderItems
+        known += liveMatches
+        known += searchResults ?? []
+        known += allMail
+        let original = quote ?? (selectedID == letter.id ? body?.text : nil)
+        return await MailCompletionHistory.texts(for: letter, original: original, among: known, provider: provider) { item in
+            guard !excluded.contains(item.id), let folder = Self.chatFolderID(item, combined: combined) else { return false }
+            return allowed.contains(folder)
+        }
+    }
+
     /// Шаблон опирается на последнее письмо и прошлую переписку. Непрочитанные
     /// письма из истории берём по фрагменту, чтобы не менять их отметку.
     func prepareReplyTemplate(for item: TimelineItem, body: MailBody? = nil, model: String? = nil) async -> Result<String, ReplyTemplateError> {
+        let generation = ai.generation
         guard item.kind == .mail, let info = item.mail else {
             return .failure(.init(code: "kind", message: String(localized: "Шаблон ответа готовится только на письмо.")))
         }
@@ -3837,6 +3968,9 @@ final class AppModel: ObservableObject {
             }
         }
         let history = ReplyHistory.letters(older: older, texts: texts, isMine: isMine)
+        guard ai.generation == generation, !Task.isCancelled else {
+            return .failure(.init(code: "cancelled", message: String(localized: "Остановлено.")))
+        }
 
         let prompt = ModelPrompts.reply(subject: item.title, from: info.from.formatted, text: text, history: history,
                                         date: { ISO8601DateFormatter().string(from: $0) }, language: AppLanguage.code)
@@ -3876,11 +4010,13 @@ final class AppModel: ObservableObject {
             return
         }
         labeling = .running(done: 0, total: pending.count)
+        let generation = ai.generation
         DebugLog.write("ИИ: разметка — писем \(pending.count)")
         Task {
             var done = 0
             var labelled = 0
             for start in stride(from: 0, to: pending.count, by: MailModel.batchSize) {
+                guard generation == ai.generation else { labeling = .idle; return }
                 let batch = Array(pending[start ..< min(start + MailModel.batchSize, pending.count)])
                 let (letters, ids) = MailModel.letters(batch)
                 let prompt = ModelPrompts.labels(letters, language: AppLanguage.code)
@@ -3911,7 +4047,7 @@ final class AppModel: ObservableObject {
     private func autoLabel() {
         guard ai.enabled, ai.autoLabel || options.labelMail, !options.demo || options.labelMail else { return }
         if let lastAutoLabel, now.timeIntervalSince(lastAutoLabel) < 600 { return }
-        // Сама разметка Ollama не будит: модель на гигабайты в памяти ради
+        // Сама разметка движок не будит: модель на гигабайты в памяти ради
         // меток в фоне — не то, чего ждут от почты.
         guard ai.isRunning, ai.activeModel != nil else { return }
         lastAutoLabel = now
@@ -4084,6 +4220,7 @@ final class AppModel: ObservableObject {
         todayAgenda = decorate(todayAgenda, fresh: false)
         recompute()
         calendarRevision += 1
+        meetingAlerts.refresh(force: true)
     }
 
     // MARK: - Свой цвет встречи
@@ -4385,6 +4522,12 @@ final class AppModel: ObservableObject {
     /// Сейчас — с учётом `--now`: точный таймер автоподключения срабатывает
     /// между тиками часов, когда `now` ещё старое.
     var currentTime: Date { Date().addingTimeInterval(clockOffset) }
+
+    func meetingAlertCandidates(now: Date) async -> [TimelineItem] {
+        let meetings = await calendarSource.events(from: now.addingTimeInterval(-MeetingAlertSchedule.grace),
+                                                   to: now.addingTimeInterval(30 * 60))
+        return decorate(meetings).filter(MeetingAlertSchedule.isEligible)
+    }
 
     /// Встречи вокруг этой минуты — для автоподключения: начавшиеся не позже
     /// `AutoJoinRules.grace` назад и начинающиеся в ближайшую минуту.
@@ -6159,6 +6302,20 @@ final class AppModel: ObservableObject {
 
     // MARK: - Уведомления
 
+    func previewMailAlert(_ mode: String) {
+        guard options.demo else { return }
+        notifier.isEnabled = true
+        notifier.toPopup = true
+        notifier.toMac = false
+        notifier.toTrunook = false
+        notifier.playSound = false
+        notifier.showPreview = mode != "private"
+        let count = mode == "batch" ? 5 : 1
+        let letters = Array(dayItems.filter { $0.kind == .mail }.prefix(count))
+        if letters.isEmpty { notifier.sendTest() }
+        else { notifier.notify(letters, account: { self.accountName(of: $0) }) }
+    }
+
     /// Новые письма с прошлой загрузки: непрочитанные, не свои и свежие —
     /// дозагрузка старых дней при листании назад уведомлять не должна.
     private func noticeNewMail() {
@@ -6251,9 +6408,12 @@ final class AppModel: ObservableObject {
 
     /// Щелчок по строке списка: с ⇧ — выделить подряд от прежней строки,
     /// с ⌘ — добавить или убрать одну, без них — выбрать одну.
-    func click(_ item: TimelineItem, extend: Bool, toggle: Bool) {
+    func click(_ item: TimelineItem, extend: Bool, toggle: Bool, thread: MailThread? = nil) {
         // Обычный щелчок не требует повторной группировки всех писем и прокрутки.
         if !extend && !toggle {
+            if let thread, thread.head.id == item.id, !showsMailConversations, !isThreadOpen(thread.key) {
+                toggleThread(thread.key)
+            }
             if selectedID != item.id { clickedSelectionID = item.id; selectedID = item.id }
             else if !multiSelection.isEmpty { multiSelection = [] }
             return
@@ -6603,6 +6763,42 @@ final class AppModel: ObservableObject {
         requestRead(item, read: !isRead(item))
     }
 
+    @Published private(set) var markingReadFolders: Set<String> = []
+
+    private func isMarkingFolder(of item: TimelineItem) -> Bool {
+        guard !markingReadFolders.isEmpty, let folder = chatFolder(for: item) else { return false }
+        return markingReadFolders.contains(folder.id) || markingReadFolders.contains("all:\(folder.role.rawValue)")
+    }
+
+    func markAllRead(in folder: MailFolder) {
+        guard markingReadFolders.insert(folder.id).inserted else { return }
+        let source = mail
+        let folderIDs = folder.id.hasPrefix("all:")
+            ? Set(folders.filter { $0.accountName != nil && $0.role == folder.role }.map(\.id))
+            : [folder.id]
+        let combined = source is CombinedMailProvider
+        func includes(_ item: TimelineItem) -> Bool {
+            guard item.mail?.movedAway != true, let id = Self.chatFolderID(item, combined: combined) else { return false }
+            return folderIDs.contains(id)
+        }
+        let workers = readWorkers.filter { id, _ in item(id).map(includes) == true }.values
+        Task {
+            defer { markingReadFolders.remove(folder.id) }
+            for worker in workers { await worker.value }
+            guard source === mail else { return }
+            do {
+                try await source.markAllRead(inFolder: folder.id)
+                guard source === mail else { return }
+                let ids = Set(byID.values.filter(includes).map(\.id))
+                applyReadFlag(true, ids: ids)
+            } catch {
+                guard source === mail else { return }
+                errorMessage = String(localized: "Не удалось прочитать все письма в папке: \(MailAccounts.describe(error))")
+            }
+            await mailChanged()
+        }
+    }
+
     /// Таймер принадлежит видимой области чтения: при смене письма SwiftUI
     /// отменяет задачу. Ручная отметка также отменяет автоматическую для этой области.
     func readAfterExposure(_ item: TimelineItem, key: MailReadExposure) async {
@@ -6615,7 +6811,8 @@ final class AppModel: ObservableObject {
     }
 
     private func requestRead(_ item: TimelineItem, read: Bool) {
-        guard item.kind == .mail, !EmailFile.isFileItem(item.id), !chatMoves.needsSync(item.id), isRead(item) != read else { return }
+        guard item.kind == .mail, !EmailFile.isFileItem(item.id), !chatMoves.needsSync(item.id),
+              !isMarkingFolder(of: item), isRead(item) != read else { return }
         let id = item.id
         pendingReadFlags[id] = read
         guard readWorkers[id] == nil else { return }
@@ -6649,12 +6846,17 @@ final class AppModel: ObservableObject {
             self.readPublication = nil
             self.trunook.publishState()
             self.publishWidgets()
+            await self.updateFolderList()
         }
     }
 
     private func applyReadFlag(_ read: Bool, id: String) {
+        applyReadFlag(read, ids: [id])
+    }
+
+    private func applyReadFlag(_ read: Bool, ids: Set<String>) {
         func changed(_ item: TimelineItem) -> TimelineItem? {
-            guard item.id == id, case .mail(var info) = item.detail, info.isRead != read else { return nil }
+            guard ids.contains(item.id), case .mail(var info) = item.detail, info.isRead != read else { return nil }
             info.isRead = read
             var result = item
             result.detail = .mail(info)
@@ -6669,7 +6871,11 @@ final class AppModel: ObservableObject {
             }
             return result
         }
-        if let item = byID[id], let value = changed(item) { byID[id] = value }
+        for id in ids {
+            if let item = byID[id], let value = changed(item) { byID[id] = value }
+            chatHistory?.setRead(read, id: id)
+            if chatMoves.item(id) != nil { chatMoves.setRead(read, id: id) }
+        }
         if let value = updated(allMail) { allMail = value }
         if let value = updated(dashboardInboxHistory) { dashboardInboxHistory = value }
         if let item = detachedDashboardItem, let value = changed(item) { detachedDashboardItem = value }
@@ -6679,9 +6885,7 @@ final class AppModel: ObservableObject {
         if let searchResults, let value = updated(searchResults) { self.searchResults = value }
         if let value = updated(relatedResults) { relatedResults = value }
         if let value = updated(conversationSent) { conversationSent = value }
-        chatHistory?.setRead(read, id: id)
         if let chain = chatContext.chain, let value = updated(chain.letters) { chatContext.chain?.letters = value }
-        if chatMoves.item(id) != nil { chatMoves.setRead(read, id: id) }
         for (key, items) in dashboardFolderItems {
             if let value = updated(items) { dashboardFolderItems[key] = value }
         }
@@ -6949,7 +7153,8 @@ final class AppModel: ObservableObject {
             if (2...4).contains(parts.count) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + (parts.count >= 3 ? parts[2] : 2)) {
                     // Снимок редактора или настроек должен проверять именно это окно.
-                    guard let window = QuickPanel.current ?? CaptureCoordinator.shared?.window ?? EventEditorWindow.current ?? SettingsWindow.current ?? NSApp.keyWindow
+                    guard let window = QuickPanel.current ?? CaptureCoordinator.shared?.window ?? EventEditorWindow.current ?? SettingsWindow.current
+                            ?? self.notifier.popup.window ?? NSApp.keyWindow
                             ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }),
                           let height = window.contentView?.bounds.height else { return }
                     NSApp.activate(ignoringOtherApps: true)

@@ -1,4 +1,5 @@
 import Foundation
+import TrudaybookCore
 
 public enum MailNetworkError: LocalizedError, Equatable {
     case closed
@@ -229,15 +230,64 @@ public actor IMAPClient {
 
     public func listMailboxes() async throws -> [IMAPMailbox] {
         let responses = try await run(#"LIST "" "*""#)
-        return responses.compactMap { response in
+        return Self.mailboxes(in: responses)
+    }
+
+    func listMailboxesWithCounts() async throws -> (mailboxes: [IMAPMailbox], counts: [String: MailFolder.Counts])? {
+        guard capabilities.contains("LIST-STATUS") || capabilities.contains("IMAP4REV2") else { return nil }
+        let responses = try await run(#"LIST "" "*" RETURN (STATUS (MESSAGES UNSEEN))"#)
+        return (Self.mailboxes(in: responses), Self.folderCounts(in: responses))
+    }
+
+    func folderCounts(in mailbox: String) async throws -> MailFolder.Counts? {
+        let responses: [IMAPResponse]
+        if IMAPArgument.needsLiteral(mailbox) {
+            // В команде после литерала ещё остаётся список атрибутов.
+            responses = try await run("STATUS", literals: [Data(mailbox.utf8)], literalSuffix: " (MESSAGES UNSEEN)")
+        } else {
+            responses = try await run("STATUS \(IMAPArgument.quoted(mailbox)) (MESSAGES UNSEEN)")
+        }
+        return Self.folderCounts(in: responses)[Self.mailboxStatusKey(mailbox)]
+    }
+
+    private static func mailboxes(in responses: [IMAPResponse]) -> [IMAPMailbox] {
+        responses.compactMap { response in
             if case .data(let values) = response { return IMAPMailbox(values) }
             return nil
         }
     }
 
+    static func mailboxStatusKey(_ name: String) -> String {
+        name.uppercased() == "INBOX" ? "INBOX" : name
+    }
+
+    static func folderCounts(in responses: [IMAPResponse]) -> [String: MailFolder.Counts] {
+        var counts: [String: MailFolder.Counts] = [:]
+        for response in responses {
+            guard case .data(let values) = response, values.count == 3,
+                  values[0].text?.uppercased() == "STATUS", let name = values[1].text,
+                  let fields = values[2].list else { continue }
+            let key = mailboxStatusKey(name)
+            for index in stride(from: 0, to: fields.count - 1, by: 2) {
+                guard let number = fields[index + 1].number, let count = UInt32(exactly: number) else { continue }
+                switch fields[index].text?.uppercased() {
+                case "UNSEEN": counts[key, default: .init()].unread = Int(count)
+                case "MESSAGES": counts[key, default: .init()].total = Int(count)
+                default: break
+                }
+            }
+        }
+        return counts
+    }
+
     @discardableResult
     public func select(_ mailbox: String, readOnly: Bool = false) async throws -> IMAPSelection {
-        let responses = try await run("\(readOnly ? "EXAMINE" : "SELECT") \(IMAPArgument.quoted(mailbox))")
+        let command = readOnly ? "EXAMINE" : "SELECT"
+        let responses = if IMAPArgument.needsLiteral(mailbox) {
+            try await run(command, literals: [Data(mailbox.utf8)], includeCompletion: true)
+        } else {
+            try await run("\(command) \(IMAPArgument.quoted(mailbox))", includeCompletion: true)
+        }
         var selection = IMAPSelection(readOnly: readOnly)
         for response in responses {
             switch response {
@@ -247,6 +297,8 @@ public actor IMAPClient {
                 let parts = code.split(separator: " ")
                 if parts.first?.uppercased() == "UIDVALIDITY", parts.count > 1 { selection.uidValidity = UInt32(parts[1]) ?? 0 }
                 if parts.first?.uppercased() == "UIDNEXT", parts.count > 1 { selection.uidNext = UInt32(parts[1]) ?? 0 }
+            case .tagged(_, "OK", let code?, _):
+                if code.uppercased() == "READ-ONLY" { selection.readOnly = true }
             default:
                 break
             }
@@ -297,6 +349,10 @@ public actor IMAPClient {
     public func uidStore(_ uids: [UInt32], _ change: String) async throws {
         guard !uids.isEmpty else { return }
         try await run("UID STORE \(IMAPArgument.uidSet(uids)) \(change)")
+    }
+
+    func markSelectedMailboxRead() async throws {
+        try await run("UID STORE 1:* +FLAGS.SILENT (\\Seen)")
     }
 
     /// Переложить письма в другую папку. Без расширения MOVE — копией,
@@ -367,7 +423,7 @@ public actor IMAPClient {
     /// Литералы дописываются в конец команды: ` {n}`, ожидание `+` от сервера,
     /// байты; следующий литерал — так же, с пробелом перед `{`.
     @discardableResult
-    func run(_ command: String, literals: [Data] = [], redacted: Bool = false,
+    func run(_ command: String, literals: [Data] = [], literalSuffix: String = "", redacted: Bool = false,
              includeCompletion: Bool = false) async throws -> [IMAPResponse] {
         guard let stream else { throw MailNetworkError.closed }
         tagCounter += 1
@@ -388,6 +444,9 @@ public actor IMAPClient {
                     switch response {
                     case .continuation:
                         break waiting
+                    case .status("BYE", _, _):
+                        disconnect()
+                        throw MailNetworkError.closed
                     case .tagged(tag, let status, _, let text):
                         throw status == "OK" ? MailNetworkError.protocolError(text) : MailNetworkError.server(text)
                     default:
@@ -397,7 +456,7 @@ public actor IMAPClient {
                 try await stream.write(literal)
                 prefix = ""
             }
-            try await stream.write(Data("\r\n".utf8))
+            try await stream.write(Data("\(literalSuffix)\r\n".utf8))
         }
 
         while true {

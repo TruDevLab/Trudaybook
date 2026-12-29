@@ -47,6 +47,12 @@ public final class CombinedCalendar: CalendarProvider {
         return result
     }
 
+    public func events(from: Date, to: Date) async -> [TimelineItem] {
+        var result: [TimelineItem] = []
+        for source in sources { result += await source.events(from: from, to: to) }
+        return result
+    }
+
     public func overdueReminders(before date: Date) async -> [TimelineItem] {
         var result: [TimelineItem] = []
         for source in sources { result += await source.overdueReminders(before: date) }
